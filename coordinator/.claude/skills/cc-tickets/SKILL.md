@@ -20,3 +20,5 @@ Delete only on an explicit request naming the ticket, with `delete --ticket UUID
 Launch preparation, launch, check and release are separately documented capabilities. This skill does not authorize them, agent input, approvals, restarts or tmux mutations. A ticket status change never starts an agent. Report the returned UUID, CC-number, status and new revision after a successful write.
 
 For an explicit human request to start an agent for a ticket, use `cc-launch` and the coordinator launch playbook. This is a separate authorized workflow; no ticket CRUD operation implies launch consent.
+
+For durable infrastructure facts and cross-ticket handoff context, use `cc-memory`. Search the shared catalog, follow sourced relationships and include relevant record references plus verification limits in the handoff. Ticket status or historical setup does not establish live state or authorize changes.

@@ -10,3 +10,5 @@ For relevant machines read `inventory` and `projects`. For each relevant agent r
 Read only files necessary to substantiate the current user goal and recent assistant plan using `list` and `file`. Record canonical machine/path/version and truncation. Do not infer a diff or file ownership from current contents alone.
 
 Report a compact table: agent/card, machine and tmux target, current goal, observed activity with source/time, project, conversation association and evidence references. Separate unavailable, incomplete and uncertain entries. End with concrete questions or candidate overlap investigations, not automatic actions. Do not save raw conversation contents.
+
+For durable infrastructure facts and cross-ticket handoff context, use `cc-memory`. Search the shared catalog, follow sourced relationships and include relevant record references plus verification limits in the handoff. Ticket status or historical setup does not establish live state or authorize changes.

@@ -1270,3 +1270,17 @@ button:disabled { opacity: .5; cursor: default; }
 
 .slack-history-pagination {display:block;margin:6px auto 10px;padding:4px 10px;min-height:28px;font-size:12px;line-height:20px;background:transparent;border-color:transparent;color:var(--cc-blue);}
 .slack-history-pagination:hover,.slack-history-pagination:focus-visible {background:var(--cc-hover);border-color:var(--cc-border);}
+
+#memory-pane { flex:1; min-width:0; min-height:0; width:100%; overflow:auto; padding:14px; }
+.memory-toolbar { display:flex; flex-wrap:wrap; gap:8px; }
+.memory-toolbar input { flex:1; min-width:8rem; }
+.memory-body { display:grid; grid-template-columns:minmax(10rem,1fr) minmax(0,3fr); gap:16px; }
+.memory-results { display:flex; flex-direction:column; gap:6px; }
+.memory-results button { text-align:left; overflow-wrap:anywhere; }
+.memory-note { white-space:pre-wrap; overflow-wrap:anywhere; margin:12px 0; }
+#memory-pane pre, #memory-pane p { white-space:pre-wrap; overflow-wrap:anywhere; }
+#memory-pane dialog { width:min(48rem,94vw); max-height:90dvh; overflow:auto; }
+#memory-pane dialog label { display:flex; flex-direction:column; gap:4px; margin:8px 0; }
+.memory-relation-edit { display:flex; flex-wrap:wrap; gap:4px; margin:8px 0; }
+.memory-relation-edit input { min-width:0; max-width:100%; }
+@media(max-width:650px) { .memory-body { grid-template-columns:minmax(0,1fr); } .memory-results { max-height:28dvh; overflow:auto; } }

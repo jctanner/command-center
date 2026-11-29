@@ -16,6 +16,7 @@ mod folder_trust;
 mod jira;
 mod launch;
 mod machines;
+mod memory;
 mod outbox;
 mod questions;
 mod queue;
@@ -177,6 +178,7 @@ pub fn router(state: Arc<AppState>, web_dir: std::path::PathBuf) -> Router {
         )))
         .merge(acp::routes())
         .merge(board::routes())
+        .merge(memory::routes())
         .merge(whiteboard::routes())
         .merge(whiteboard_images::routes())
         .merge(whiteboard_events::routes())

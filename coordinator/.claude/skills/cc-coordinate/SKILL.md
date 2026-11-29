@@ -20,3 +20,5 @@ For a human restart request or maintenance task explicitly including restarts, s
 For container Goose profile discovery, host/container path mapping and explicitly requested configuration or launch overrides, use cc-container-profiles and repository-root docs/reference/acp-containers.md. Profile edits are separate configuration actions, never implicit launches or restarts. Existing v2 agents retain saved runtime settings on restart.
 
 When a scoped coordination task involves tickets, include their known `upstream` Jira/GitHub keys and supplied URLs in the handoff context. Preserve these separately from CC ticket IDs. Use cc-tickets for authorized metadata edits; upstream references do not authorize external tracker changes.
+
+For durable infrastructure facts and cross-ticket handoff context, use `cc-memory`. Search the shared catalog, follow sourced relationships and include relevant record references plus verification limits in the handoff. Ticket status or historical setup does not establish live state or authorize changes.

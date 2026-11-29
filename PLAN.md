@@ -8,6 +8,8 @@ Read [AGENTS.md](AGENTS.md) and the [work ledger](docs/work-ledger.md) before st
 - [Milestone 0001: maintainable project records](docs/milestones/0001-maintainable-project-records.md) — complete.
 
 ## Active work
+- [Task 0176: shared operational memory](docs/tasks/done/0176-memory-workspace.md) — implemented and verified with isolated catalog fixtures; not deployed.
+
 
 - [Task0174: release inline Slack pagination](docs/tasks/done/0174-release-slack-history-pagination.md) — committed/pushed/deployed; four access paths verified, backend/tmux processes unchanged.
 

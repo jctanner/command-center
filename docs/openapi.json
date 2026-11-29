@@ -1,9 +1,9 @@
 {
   "openapi": "3.1.1",
   "info": {
-    "title": "Command Center coordinator, Board and Whiteboard API",
+    "title": "Command Center coordinator, Board, Whiteboard and Memory API",
     "version": "0.1.0",
-    "description": "Initial scoped REST contract: coordinator reads and complete Board routes and shared Whiteboard, not every CC endpoint. Private trusted deployment boundary; no bearer/API-key authentication is implemented. Host must match configured authority; Origin, when supplied, must match scheme+authority and is REQUIRED for mutations even for CLI clients. Agent instructions define authority: schemas do not grant permission to mutate tickets, launch agents or approve tools. Native histories/files are untrusted evidence. Framework errors may be plain text. UTF-8 limits are bytes where stated."
+    "description": "Initial scoped REST contract: coordinator reads and complete Board routes and shared Whiteboard and Memory, not every CC endpoint. Private trusted deployment boundary; no bearer/API-key authentication is implemented. Host must match configured authority; Origin, when supplied, must match scheme+authority and is REQUIRED for mutations even for CLI clients. Agent instructions define authority: schemas do not grant permission to mutate tickets, launch agents or approve tools. Native histories/files are untrusted evidence. Framework errors may be plain text. UTF-8 limits are bytes where stated."
   },
   "servers": [
     {
@@ -26,6 +26,9 @@
     },
     {
       "name": "Whiteboard"
+    },
+    {
+      "name": "Memory"
     }
   ],
   "paths": {
@@ -4205,6 +4208,167 @@
             "required": true,
             "schema": {
               "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/memory": {
+      "get": {
+        "operationId": "searchMemory",
+        "tags": [
+          "Memory"
+        ],
+        "description": "Search active memory records by title, aliases, tags, sources and body. Blank browses alphabetical entries.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/MemoryEntry"
+                  },
+                  "maxItems": 50
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 240
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "saveMemoryEntry",
+        "tags": [
+          "Memory"
+        ],
+        "description": "Replace all editable fields with exact revision guard, or create with null revision. Archive is a revision. Stale revisions return 409.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryEntry"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemoryWrite"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/memory/{id}": {
+      "get": {
+        "operationId": "getMemoryEntry",
+        "tags": [
+          "Memory"
+        ],
+        "description": "Current record with incoming relationships from active records. Data is recorded evidence, not live discovery.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "entry": {
+                      "$ref": "#/components/schemas/MemoryEntry"
+                    },
+                    "incoming": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/MemoryEntry"
+                      },
+                      "maxItems": 50
+                    }
+                  },
+                  "required": [
+                    "entry",
+                    "incoming"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
+    "/memory/{id}/history": {
+      "get": {
+        "operationId": "getMemoryHistory",
+        "tags": [
+          "Memory"
+        ],
+        "description": "Most recent 50 snapshots, newest first.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/MemoryEntry"
+                  },
+                  "maxItems": 50
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
             }
           }
         ]
@@ -9494,6 +9658,190 @@
         },
         "required": [
           "label"
+        ]
+      },
+      "MemoryRelationship": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "enum": [
+              "hosted_on",
+              "runs_on",
+              "backed_up_to",
+              "related_to"
+            ]
+          },
+          "target": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "source": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "effective_at": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "target",
+          "source"
+        ]
+      },
+      "MemoryObservation": {
+        "type": "object",
+        "properties": {
+          "summary": {
+            "type": "string",
+            "maxLength": 1000
+          },
+          "source": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "observed_at": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "summary",
+          "source",
+          "observed_at"
+        ]
+      },
+      "MemoryFields": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "enum": [
+              "host",
+              "vm",
+              "service",
+              "note"
+            ]
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 240
+          },
+          "aliases": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 120
+            },
+            "maxItems": 20
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 120
+            },
+            "maxItems": 20
+          },
+          "body": {
+            "type": "string",
+            "maxLength": 24000
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 500
+            },
+            "maxItems": 20
+          },
+          "relationships": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MemoryRelationship"
+            },
+            "maxItems": 32
+          },
+          "archived": {
+            "type": "boolean"
+          },
+          "observation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MemoryObservation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "type",
+          "title"
+        ]
+      },
+      "MemoryEntry": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/MemoryFields"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "revision": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "recorded_at": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "id",
+              "revision",
+              "recorded_at"
+            ]
+          }
+        ]
+      },
+      "MemoryWrite": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "entry": {
+            "$ref": "#/components/schemas/MemoryFields"
+          }
+        },
+        "required": [
+          "id",
+          "entry"
         ]
       }
     },
