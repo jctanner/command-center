@@ -130,7 +130,12 @@ def tmux(request, *args):
     command = ['tmux']
     if request.get('socket'):
         command += ['-S', request['socket']]
-    result = subprocess.run(command + list(args), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=8)
+    # Use the configured socket or tmux's default, never the backend shell's pane.
+    env = os.environ.copy()
+    env.pop('TMUX', None)
+    env.pop('TMUX_PANE', None)
+    result = subprocess.run(command + list(args), env=env, stdin=subprocess.DEVNULL,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=8)
     if result.returncode:
         raise ValueError('tmux operation failed; check the same broker UUID before any new launch')
     return result.stdout.decode().strip()

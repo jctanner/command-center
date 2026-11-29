@@ -12,6 +12,17 @@ class RemoteTests(unittest.TestCase):
  def setUp(self):
   self.tmp=tempfile.TemporaryDirectory(prefix='cc-acp-remote-');self.home=Path(self.tmp.name);self.patch=patch.dict(os.environ,HOME=str(self.home));self.patch.start()
  def tearDown(self):self.patch.stop();self.tmp.cleanup()
+ def test_tmux_ignores_inherited_socket_and_retains_explicit_socket(self):
+  with patch.dict(os.environ,TMUX='/tmp/stale-work,99,0',TMUX_PANE='%1'),patch.object(M.subprocess,'run') as run:
+   run.return_value.returncode=0
+   run.return_value.stdout=b'%24\n'
+   for request,command in [({},['tmux']),({'socket':'/tmp/configured'},['tmux','-S','/tmp/configured'])]:
+    self.assertEqual(M.tmux(request,'list-panes'),'%24')
+    self.assertEqual(run.call_args.args[0],command+['list-panes'])
+    self.assertNotIn('TMUX',run.call_args.kwargs['env'])
+    self.assertNotIn('TMUX_PANE',run.call_args.kwargs['env'])
+   self.assertEqual(os.environ['TMUX'],'/tmp/stale-work,99,0')
+
  def test_host_goose_uses_exact_executable_without_container_source(self):
   executable=self.home/'goose';executable.write_text('#!/bin/sh\nexit 0\n');executable.chmod(0o700)
   with patch.object(M.shutil,'which',side_effect=lambda name:str(executable)if name=='goose'else'/usr/bin/tmux'),patch.object(M,'container_helpers',side_effect=AssertionError('container path used')):

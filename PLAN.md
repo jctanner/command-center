@@ -8,8 +8,12 @@ Read [AGENTS.md](AGENTS.md) and the [work ledger](docs/work-ledger.md) before st
 - [Milestone 0001: maintainable project records](docs/milestones/0001-maintainable-project-records.md) — complete.
 
 ## Active work
-- [Task 0176: shared operational memory](docs/tasks/done/0176-memory-workspace.md) — implemented and verified with isolated catalog fixtures; not deployed.
+- [Task 0179: ACP tmux socket isolation](docs/tasks/done/0179-acp-tmux-socket-isolation.md) — verified, not deployed.
+- [Task 0178: stale restart receipt](docs/tasks/done/0178-restart-stale-mode-receipt.md) — complete, live preflight verified.
+- [Task 0177: restart SSH agent selection](docs/tasks/done/0177-restart-ssh-agent-selection.md) — complete, seven isolated tests passed.
+- [Task 0176: shared operational memory](docs/tasks/done/0176-memory-workspace.md) — deployed and verified on four access paths.
 
+- [Task0175: restart helper](docs/tasks/done/0175-restart-helper.md) — complete;6 isolated restart tests pass; private production arguments saved without restart.
 
 - [Task0174: release inline Slack pagination](docs/tasks/done/0174-release-slack-history-pagination.md) — committed/pushed/deployed; four access paths verified, backend/tmux processes unchanged.
 

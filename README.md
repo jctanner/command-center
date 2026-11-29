@@ -42,6 +42,8 @@ cp config.example.toml config.toml
 
 Open http://127.0.0.1:8080. Use **Settings → Machines** to add local/SSH endpoints, including jump hosts. See [config.example.toml](config.example.toml). Existing installs should preserve their config rather than copying over it.
 
+After updates or a host reboot, use `./RESTART.sh` to build and restart/start CC with saved private launch arguments. Run it from a shell with your SSH key unlocked. See [Restarting CC](docs/reference/restarting.md) for setup, checks and recovery.
+
 The backend serves built assets from `web/dist`. Live configuration, integration settings, ticket/message databases, build outputs and reference checkouts are excluded from Git. Back up private runtime data separately.
 
 ## Remote and phone access

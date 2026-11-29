@@ -1,0 +1,11 @@
+# Task0175: Repeatable restart/start helper
+
+Claimed2026-11-29 by CC-dev. Human requests RESTART.sh for updates/reboots. Provide Linux helper preserving active arguments/environment, saved private arguments for cold start, caller SSH agent override, builds before stop, backups, guarded shutdown, health/assets and tmux process verification. Test isolated backend without restarting production.
+
+## Completed2026-11-29
+
+Added executable RESTART.sh delegating to tools/restart_cc.py (Linux). Builds locked release and staged frontend before stopping; saves owner-only launch arguments, supports --remember/--dry-run/--no-build and explicit cold-start arguments. Warm start retains running environment with caller SSH_AUTH_SOCK override; cold start uses caller environment without persisting secrets. Stale sockets, missing config/settings, busy primary port, duplicate processes, concurrent helper and in-flight mutations refuse safely. Private backups preserve prior binary/config metadata/frontend/SQLite; SIGTERM via pidfd with start identity guard, bounded exit wait, supervisor race check, detached logging, access-path/asset validation and default-local tmux pane/PID comparison. No agent control. Docs/reference/restarting.md and concise README link added.
+
+Validation: bash -n, Python compile and help passed; six integration tests passed using disposable copies of the real release backend (cold start, saved-argument restart and simulated reboot, dry-run/remember, failed build leaves live process, in-flight delivery refusal, busy port/missing settings, retained environment/caller agent precedence, successful staged asset update using stub build commands). Initial tests found backup naming collisions and TIME_WAIT port refusal; fixed with unique timestamp names and SO_REUSEADDR probe. Existing detached Popen ResourceWarnings in test process reflect intentionally running children; all disposable children cleaned up. Actual full Rust/npm build path not re-run; commands are established project build commands.
+
+Saved actual production launch args using --remember and checked --dry-run: four existing access paths retained. These commands did not stop/restart production. Private settings .local/restart.json; tests log .local/restart-helper-tests.log. No commit/push/deploy requested.
