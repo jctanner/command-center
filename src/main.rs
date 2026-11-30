@@ -121,6 +121,7 @@ async fn run(args: Args) -> Result<()> {
     tracing::info!("Command Center at http://{address}");
     let shutdown = state.shutdown.clone();
     let app = router(state.clone(), args.web_dir);
+    let scheduler = command_center::start_scheduler(state.clone());
     let mut additional_servers = Vec::new();
     for (kind, listener) in [("tailnet", tailnet_listener), ("LAN", lan_listener)] {
         let Some(listener) = listener else {
@@ -148,6 +149,7 @@ async fn run(args: Args) -> Result<()> {
             let _ = shutdown.send(true);
         })
         .await?;
+    scheduler.await.context("schedule worker task")?;
     for server in additional_servers {
         server.await.context("additional listener task")??;
     }

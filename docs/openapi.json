@@ -29,6 +29,10 @@
     },
     {
       "name": "Memory"
+    },
+    {
+      "name": "Schedules",
+      "description": "Human-configured scheduled launches."
     }
   ],
   "paths": {
@@ -1850,7 +1854,7 @@
           "Whiteboard"
         ],
         "summary": "Freeze and render an immutable drawing export",
-        "description": "Exact scene revision and named-region revision required. Selection includes exactly requested members; external arrow bindings become frozen free endpoints. Creates CC-managed PNG/SVG/native JSON/text, not a message attachment. Same UUID/same request returns retained status; changed reuse is 409. One bounded worker; busy 429 starts no job. HTTP disconnect does not replay/cancel the durable job. Failed rendering is a failed manifest with no download artifacts. Defaults: 24-hour retention, 8 megapixels, 8192 px per side, scale .25\u20134, 8 MiB/artifact, 64 MiB store, 10,000 retained export UUIDs. Render process hard timeout 12 seconds; native QuickJS budget 6s/64 MiB and Unix 8s CPU/512 MiB address space. HTTP body 128 KiB. No deployment or outward delivery is implied.",
+        "description": "Exact scene revision and named-region revision required. Selection includes exactly requested members; external arrow bindings become frozen free endpoints. Creates CC-managed PNG/SVG/native JSON/text, not a message attachment. Same UUID/same request returns retained status; changed reuse is 409. One bounded worker; busy 429 starts no job. HTTP disconnect does not replay/cancel the durable job. Failed rendering is a failed manifest with no download artifacts. Defaults: 24-hour retention, 8 megapixels, 8192 px per side, scale .25–4, 8 MiB/artifact, 64 MiB store, 10,000 retained export UUIDs. Render process hard timeout 12 seconds; native QuickJS budget 6s/64 MiB and Unix 8s CPU/512 MiB address space. HTTP body 128 KiB. No deployment or outward delivery is implied.",
         "parameters": [
           {
             "name": "id",
@@ -4372,6 +4376,134 @@
             }
           }
         ]
+      }
+    },
+    "/schedules": {
+      "get": {
+        "operationId": "listSchedules",
+        "tags": [
+          "Schedules"
+        ],
+        "description": "List durable schedule configurations. Timestamps are Unix seconds.",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Schedule"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "saveSchedule",
+        "tags": [
+          "Schedules"
+        ],
+        "description": "Create with a new UUID and null or omitted revision, or update with exactly the current revision. An enabled schedule authorizes future fresh launches on the chosen machine.",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Schedule"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid settings or no future occurrence"
+          },
+          "409": {
+            "description": "Revision conflict or schedule limit reached"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScheduleWrite"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/schedules/preview": {
+      "post": {
+        "operationId": "previewSchedule",
+        "tags": [
+          "Schedules"
+        ],
+        "description": "Read-only validation and next five future occurrences in Unix seconds, or up to one for Once.",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SchedulePreview"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid cron, timezone or local date/time"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScheduleTiming"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/schedules/{id}/runs": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "get": {
+        "operationId": "listScheduleRuns",
+        "tags": [
+          "Schedules"
+        ],
+        "description": "Up to 50 most recent occurrence receipts, newest first, without automatic retries.",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ScheduleRun"
+                  }
+                }
+              }
+            }
+          }
+        }
       }
     }
   },
@@ -9842,6 +9974,294 @@
         "required": [
           "id",
           "entry"
+        ]
+      },
+      "ScheduleTiming": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "cron"
+              },
+              "expression": {
+                "type": "string",
+                "description": "Five cron fields: minute, hour, day of month, month, day of week."
+              },
+              "timezone": {
+                "type": "string",
+                "description": "IANA timezone, such as America/New_York."
+              }
+            },
+            "required": [
+              "kind",
+              "expression",
+              "timezone"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "once"
+              },
+              "local": {
+                "type": "string",
+                "description": "Local date and time as YYYY-MM-DDTHH:MM; no UTC offset."
+              },
+              "timezone": {
+                "type": "string",
+                "description": "IANA timezone, such as America/New_York."
+              }
+            },
+            "required": [
+              "kind",
+              "local",
+              "timezone"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "ScheduleFields": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "timing": {
+            "$ref": "#/components/schemas/ScheduleTiming"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "singleton": {
+            "type": "boolean"
+          },
+          "host": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "provider": {
+            "enum": [
+              "codex",
+              "claude",
+              "pi",
+              "goose"
+            ]
+          },
+          "prompt": {
+            "type": "string",
+            "maxLength": 24000
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "python_venv": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "title",
+          "timing",
+          "enabled",
+          "singleton",
+          "host",
+          "path",
+          "provider",
+          "prompt"
+        ],
+        "additionalProperties": false
+      },
+      "ScheduleWrite": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "revision": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "entry": {
+            "$ref": "#/components/schemas/ScheduleFields"
+          }
+        },
+        "required": [
+          "id",
+          "entry"
+        ],
+        "additionalProperties": false
+      },
+      "Schedule": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "timing": {
+            "$ref": "#/components/schemas/ScheduleTiming"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "singleton": {
+            "type": "boolean"
+          },
+          "host": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "provider": {
+            "enum": [
+              "codex",
+              "claude",
+              "pi",
+              "goose"
+            ]
+          },
+          "prompt": {
+            "type": "string",
+            "maxLength": 24000
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "python_venv": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "endpoint": {
+            "type": "string"
+          },
+          "next_at": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "title",
+          "timing",
+          "enabled",
+          "singleton",
+          "host",
+          "path",
+          "provider",
+          "prompt",
+          "model",
+          "python_venv",
+          "id",
+          "revision",
+          "endpoint",
+          "next_at"
+        ]
+      },
+      "SchedulePreview": {
+        "type": "object",
+        "properties": {
+          "next_runs": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          "description": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "next_runs",
+          "description"
+        ]
+      },
+      "ScheduleRun": {
+        "type": "object",
+        "properties": {
+          "due": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "phase": {
+            "enum": [
+              "missed",
+              "claimed",
+              "attempted",
+              "skipped",
+              "failed",
+              "uncertain",
+              "launched",
+              "finished"
+            ]
+          },
+          "note": {
+            "type": "string"
+          },
+          "host": {
+            "type": "string"
+          },
+          "endpoint": {
+            "type": "string"
+          },
+          "launch_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "window": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "pane": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "due",
+          "phase",
+          "note",
+          "host",
+          "endpoint",
+          "launch_id",
+          "window",
+          "pane"
         ]
       }
     },

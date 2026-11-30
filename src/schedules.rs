@@ -1,0 +1,562 @@
+//! Durable schedule occurrences. Claim before launch, never replay a claimed occurrence.
+use crate::{ApiError, AppState, launch};
+use axum::{
+    Json, Router,
+    extract::{Path, State},
+    http::StatusCode,
+    routing::{get, post},
+};
+use chrono::{LocalResult, NaiveDateTime, TimeZone, Utc};
+use chrono_tz::Tz;
+use croner::Cron;
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{sync::Arc, time::Duration};
+
+pub(crate) fn init(c: &Connection) -> rusqlite::Result<()> {
+    c.execute_batch("CREATE TABLE IF NOT EXISTS schedules(id TEXT PRIMARY KEY, revision INTEGER NOT NULL, next_at INTEGER, data TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS schedule_runs(id TEXT NOT NULL, due INTEGER NOT NULL, phase TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY(id,due));")
+}
+pub(crate) fn routes() -> Router<Arc<AppState>> {
+    Router::new()
+        .route("/api/v1/schedules", get(list).post(save))
+        .route("/api/v1/schedules/preview", post(preview))
+        .route("/api/v1/schedules/{id}/runs", get(history))
+}
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+enum Timing {
+    Once {
+        local: String,
+        timezone: String,
+    },
+    Cron {
+        expression: String,
+        timezone: String,
+    },
+}
+impl Timing {
+    fn next(&self, after: i64) -> Result<Option<i64>, ApiError> {
+        let zone = match self {
+            Self::Once { timezone, .. } | Self::Cron { timezone, .. } => timezone,
+        };
+        let tz: Tz = zone
+            .parse()
+            .map_err(|_| bad("Choose an IANA timezone, for example America/New_York"))?;
+        match self {
+            Self::Once { local, .. } => {
+                let naive = NaiveDateTime::parse_from_str(local, "%Y-%m-%dT%H:%M")
+                    .map_err(|_| bad("Enter a local date and time"))?;
+                match tz.from_local_datetime(&naive) {
+                    LocalResult::Single(at) => {
+                        Ok((at.timestamp() > after).then_some(at.timestamp()))
+                    }
+                    _ => Err(bad(
+                        "This local time is ambiguous or does not exist due to daylight saving. Choose another time.",
+                    )),
+                }
+            }
+            Self::Cron { expression, .. } => {
+                if expression.len() > 120
+                    || expression.split_whitespace().count() != 5
+                    || !expression
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b" *,/-\t".contains(&b))
+                {
+                    return Err(bad("Enter five cron fields: minute hour day month weekday"));
+                }
+                let cron: Cron = expression
+                    .parse()
+                    .map_err(|_| bad("Invalid cron expression"))?;
+                let cursor = tz
+                    .timestamp_opt(after, 0)
+                    .single()
+                    .ok_or_else(|| bad("Invalid schedule time"))?;
+                Ok(Some(
+                    cron.find_next_occurrence(&cursor, false)
+                        .map_err(|_| bad("Cron expression has no supported upcoming occurrence"))?
+                        .timestamp(),
+                ))
+            }
+        }
+    }
+}
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Fields {
+    title: String,
+    timing: Timing,
+    enabled: bool,
+    singleton: bool,
+    host: String,
+    path: String,
+    provider: String,
+    model: Option<String>,
+    python_venv: Option<String>,
+    prompt: String,
+}
+#[derive(Clone, Serialize, Deserialize)]
+struct Schedule {
+    id: String,
+    revision: i64,
+    endpoint: String,
+    #[serde(flatten)]
+    fields: Fields,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Write {
+    id: String,
+    revision: Option<i64>,
+    entry: Fields,
+}
+#[derive(Clone, Serialize, Deserialize)]
+struct Run {
+    due: i64,
+    phase: String,
+    note: String,
+    host: String,
+    endpoint: String,
+    launch_id: Option<String>,
+    window: Option<String>,
+    pane: Option<String>,
+}
+fn bad(s: &str) -> ApiError {
+    ApiError(StatusCode::BAD_REQUEST, s.into())
+}
+fn db(_: impl std::fmt::Display) -> ApiError {
+    ApiError(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "Schedule storage unavailable".into(),
+    )
+}
+fn conflict(s: &str) -> ApiError {
+    ApiError(StatusCode::CONFLICT, s.into())
+}
+fn now() -> i64 {
+    Utc::now().timestamp()
+}
+fn decode<T: serde::de::DeserializeOwned>(s: String) -> Result<T, ApiError> {
+    serde_json::from_str(&s).map_err(db)
+}
+fn checked<T: serde::Serialize>(v: &T) -> Result<String, ApiError> {
+    serde_json::to_string(v).map_err(db)
+}
+fn read_rows<T: serde::de::DeserializeOwned>(
+    c: &Connection,
+    sql: &str,
+    p: impl rusqlite::Params,
+) -> Result<Vec<T>, ApiError> {
+    let mut stmt = c.prepare(sql).map_err(db)?;
+    stmt.query_map(p, |r| r.get::<_, String>(0))
+        .map_err(db)?
+        .map(|r| decode(r.map_err(db)?))
+        .collect()
+}
+fn dates(t: &Timing, start: i64) -> Result<Vec<i64>, ApiError> {
+    let mut out = vec![];
+    let mut at = start;
+    for _ in 0..5 {
+        let Some(next) = t.next(at)? else { break };
+        out.push(next);
+        at = next;
+    }
+    Ok(out)
+}
+async fn preview(Json(t): Json<Timing>) -> Result<Json<Value>, ApiError> {
+    let runs = dates(&t, now())?;
+    let description = match t {
+        Timing::Cron { expression, .. } => expression
+            .parse::<Cron>()
+            .map_err(|_| bad("Invalid cron expression"))?
+            .describe(),
+        Timing::Once { .. } => "Runs once at the selected local time.".into(),
+    };
+    Ok(Json(json!({"next_runs": runs, "description": description})))
+}
+async fn list(State(s): State<Arc<AppState>>) -> Result<Json<Vec<Value>>, ApiError> {
+    Ok(Json(s.board.with(|c|{
+        let mut stmt=c.prepare("SELECT data,next_at FROM schedules ORDER BY json_extract(data,'$.title') COLLATE NOCASE").map_err(db)?;
+        stmt.query_map([],|r|Ok((r.get::<_,String>(0)?,r.get::<_,Option<i64>>(1)?))).map_err(db)?
+            .map(|r|{let (raw,next)=r.map_err(db)?; let mut item:Value=decode(raw)?;item["next_at"]=json!(next);Ok(item)}).collect()
+    }).await?))
+}
+async fn history(
+    State(s): State<Arc<AppState>>,
+    Path(id): Path<String>,
+) -> Result<Json<Vec<Run>>, ApiError> {
+    Ok(Json(
+        s.board
+            .with(move |c| {
+                read_rows(
+                    c,
+                    "SELECT data FROM schedule_runs WHERE id=? ORDER BY due DESC LIMIT 50",
+                    [id],
+                )
+            })
+            .await?,
+    ))
+}
+fn validate(w: &Write) -> Result<(), ApiError> {
+    let e = &w.entry;
+    if !uuid::Uuid::parse_str(&w.id).is_ok_and(|u| u.to_string() == w.id)
+        || e.title.trim().is_empty()
+        || e.title.len() > 120
+        || e.title.chars().any(char::is_control)
+        || !e.path.starts_with('/')
+        || e.path.len() > 4096
+        || e.path.chars().any(char::is_control)
+        || !matches!(e.provider.as_str(), "codex" | "claude" | "pi" | "goose")
+        || e.prompt.trim().is_empty()
+        || e.prompt.len() > 24000
+        || e.prompt
+            .chars()
+            .any(|c| c.is_control() && c != '\n' && c != '\t')
+    {
+        return Err(bad(
+            "Schedule needs a title, absolute project directory, supported harness and nonempty prompt",
+        ));
+    }
+    if e.model.as_ref().is_some_and(|s| {
+        s.len() > 200
+            || s.starts_with('-')
+            || s.chars().any(|c| c.is_whitespace() || c.is_control())
+    }) || e
+        .python_venv
+        .as_ref()
+        .is_some_and(|s| s.len() > 4096 || s.chars().any(char::is_control))
+    {
+        return Err(bad("Invalid model or Python venv"));
+    }
+    Ok(())
+}
+async fn save(
+    State(s): State<Arc<AppState>>,
+    Json(w): Json<Write>,
+) -> Result<Json<Value>, ApiError> {
+    validate(&w)?;
+    let next = w.entry.timing.next(now())?;
+    if w.entry.enabled && next.is_none() {
+        return Err(bad("Enabled schedules need a future occurrence"));
+    }
+    let m = s.registry.get(&w.entry.host).await?;
+    let endpoint = crate::attention::scope(&m.config, "", "", "").0;
+    let out=s.board.with(move|c|{
+        let tx=c.transaction().map_err(db)?;
+        let current:Option<i64>=tx.query_row("SELECT revision FROM schedules WHERE id=?",[&w.id],|r|r.get(0)).optional().map_err(db)?;
+        if current!=w.revision{return Err(conflict("Schedule changed. Refresh before saving."));}
+        if current.is_none() && tx.query_row("SELECT count(*)>=100 FROM schedules",[],|r|r.get::<_,bool>(0)).map_err(db)? {return Err(conflict("Schedule limit reached"));}
+        let v=Schedule{id:w.id,revision:current.unwrap_or(0)+1,endpoint,fields:w.entry};
+        let next=next.filter(|_|v.fields.enabled);
+        tx.execute("INSERT INTO schedules VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,next_at=excluded.next_at,data=excluded.data",params![v.id,v.revision,next,checked(&v)?]).map_err(db)?;
+        tx.commit().map_err(db)?;
+        let mut out=serde_json::to_value(v).map_err(db)?;out["next_at"]=json!(next);Ok(out)
+    }).await?;
+    Ok(Json(out))
+}
+fn claim(c: &mut Connection, at: i64) -> Result<Option<(Schedule, Run)>, ApiError> {
+    let tx = c.transaction().map_err(db)?;
+    let row: Option<(String, i64)> = tx
+        .query_row(
+            "SELECT data,next_at FROM schedules WHERE next_at<=? ORDER BY next_at,id LIMIT 1",
+            [at],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .map_err(db)?;
+    let Some((raw, due)) = row else {
+        return Ok(None);
+    };
+    let mut config: Schedule = decode(raw)?;
+    // No catch-up storm. A delayed occurrence is recorded but never launched.
+    let missed = at.saturating_sub(due) > 90;
+    let next = config.fields.timing.next(at).unwrap_or(None);
+    if next.is_none() {
+        config.fields.enabled = false;
+        config.revision += 1;
+    }
+    let run = Run {
+        due,
+        phase: if missed { "missed" } else { "claimed" }.into(),
+        note: if missed {
+            "Outside the 90-second dispatch window; no launch."
+        } else {
+            "Occurrence claimed; not replayable."
+        }
+        .into(),
+        host: config.fields.host.clone(),
+        endpoint: config.endpoint.clone(),
+        launch_id: None,
+        window: None,
+        pane: None,
+    };
+    tx.execute(
+        "UPDATE schedules SET next_at=?,revision=?,data=? WHERE id=?",
+        params![next, config.revision, checked(&config)?, config.id],
+    )
+    .map_err(db)?;
+    let inserted = tx
+        .execute(
+            "INSERT OR IGNORE INTO schedule_runs VALUES(?,?,?,?)",
+            params![config.id, run.due, run.phase, checked(&run)?],
+        )
+        .map_err(db)?;
+    tx.commit().map_err(db)?;
+    Ok((inserted == 1 && !missed).then_some((config, run)))
+}
+async fn record(s: &AppState, id: String, r: Run) -> Result<(), ApiError> {
+    s.board
+        .with(move |c| {
+            c.execute(
+                "UPDATE schedule_runs SET phase=?,data=? WHERE id=? AND due=?",
+                params![r.phase, checked(&r)?, id, r.due],
+            )
+            .map_err(db)?;
+            Ok(())
+        })
+        .await
+}
+async fn dispatch(s: &Arc<AppState>, cfg: &Schedule, run: &mut Run) -> Result<(), ApiError> {
+    let m = s.registry.get(&run.host).await?;
+    if crate::attention::scope(&m.config, "", "", "").0 != run.endpoint {
+        return Err(conflict(
+            "Machine connection changed; review and save the schedule again",
+        ));
+    }
+    if cfg.fields.singleton {
+        let id = cfg.id.clone();
+        let prior:Vec<Run>=s.board.with(move|c|read_rows(c,"SELECT data FROM schedule_runs WHERE id=? AND phase IN ('attempted','uncertain','launched') LIMIT 101",[id])).await?;
+        if prior.len() > 100 {
+            return Err(conflict(
+                "Too many unresolved runs to verify singleton safety",
+            ));
+        }
+        for mut old in prior {
+            let launch_id = old
+                .launch_id
+                .clone()
+                .ok_or_else(|| conflict("Previous launch identity unavailable"))?;
+            let Json(v) = launch::status(
+                State(s.clone()),
+                Path(old.host.clone()),
+                axum::extract::Query(launch::Recovery {
+                    connection_revision: None,
+                    endpoint: Some(old.endpoint.clone()),
+                    launch_id,
+                }),
+            )
+            .await?;
+            let gone = if v["found"] == false && old.phase == "launched" {
+                if let Some(window) = &old.window {
+                    let machine = s.registry.get(&old.host).await?;
+                    let inventory = crate::tmux::inventory(&machine.transport).await?;
+                    crate::attention::scope(&machine.config, "", "", "").0 == old.endpoint
+                        && !inventory
+                            .sessions
+                            .iter()
+                            .any(|ss| ss.windows.iter().any(|w| &w.id == window))
+                } else {
+                    false
+                }
+            } else {
+                false
+            };
+            if v["exited"] == true || gone {
+                old.phase = "finished".into();
+                old.note = "Previous launch is no longer active.".into();
+                record(s, cfg.id.clone(), old).await?;
+            } else {
+                run.phase = "skipped".into();
+                run.note =
+                    "Singleton: previous run is active or could not be proven finished.".into();
+                return Ok(());
+            }
+        }
+    }
+    let e = &cfg.fields;
+    let Json(p) = launch::prepare(
+        State(s.clone()),
+        Path(run.host.clone()),
+        axum::extract::Query(launch::Prepare {
+            pre_trust: false,
+            python_venv: e.python_venv.clone(),
+            connection_revision: m.connection_revision.clone(),
+            path: e.path.clone(),
+            provider: e.provider.clone(),
+            model: e.model.clone(),
+            approval_policy: None,
+            target_session: None,
+            target_session_name: None,
+            window_name: Some(e.title.clone()),
+            card_name: None,
+        }),
+    )
+    .await?;
+    if p["endpoint"].as_str() != Some(&run.endpoint) {
+        return Err(conflict("Endpoint changed during preparation"));
+    }
+    let token = p["token"]
+        .as_str()
+        .ok_or_else(|| db("Missing token"))?
+        .to_owned();
+    run.launch_id = Some(
+        p["launch_id"]
+            .as_str()
+            .ok_or_else(|| db("Missing launch ID"))?
+            .to_owned(),
+    );
+    run.phase = "attempted".into();
+    run.note = "Launch attempted once; verify the original receipt if uncertain.".into();
+    let id = cfg.id.clone();
+    let revision = cfg.revision;
+    let attempt = run.clone();
+    let marked=s.board.with(move|c|Ok(c.execute("UPDATE schedule_runs SET phase=?,data=? WHERE id=? AND due=? AND EXISTS(SELECT 1 FROM schedules WHERE id=? AND revision=?)",
+        params![attempt.phase,checked(&attempt)?,id,attempt.due,id,revision]).map_err(db)?==1)).await?;
+    if !marked || *s.shutdown.borrow() {
+        run.phase = "skipped".into();
+        run.note = "Schedule changed or CC stopped before launch.".into();
+        return Ok(());
+    }
+    let Json(v) = launch::start(
+        State(s.clone()),
+        Path(run.host.clone()),
+        Json(launch::Start {
+            token,
+            conversation: None,
+            initial_prompt: Some(e.prompt.clone()),
+        }),
+    )
+    .await?;
+    run.window = v["window"].as_str().map(str::to_owned);
+    run.pane = v["pane"].as_str().map(str::to_owned);
+    run.phase = "launched".into();
+    run.note = if v["folder_trust"].is_object() {
+        "Agent needs human folder trust."
+    } else {
+        "Launch accepted. See Agents for live state."
+    }
+    .into();
+    Ok(())
+}
+
+pub(crate) fn worker(s: Arc<AppState>) -> tokio::task::JoinHandle<()> {
+    let mut stop = s.shutdown.subscribe();
+    tokio::spawn(async move {
+        loop {
+            if *stop.borrow() {
+                break;
+            }
+            match s.board.with(|c| claim(c, now())).await {
+                Ok(Some((cfg, mut run))) => {
+                    if let Err(err) = dispatch(&s, &cfg, &mut run).await {
+                        run.phase = if run.phase == "attempted" {
+                            "uncertain"
+                        } else {
+                            "failed"
+                        }
+                        .into();
+                        run.note = err.1.chars().take(500).collect();
+                    }
+                    if record(&s, cfg.id, run).await.is_err() {
+                        tracing::warn!("Could not record scheduled launch outcome");
+                    }
+                }
+                Ok(None) => {}
+                Err(_) => tracing::warn!("Could not claim scheduled occurrence"),
+            }
+            tokio::select! {_=stop.changed()=>break,_=tokio::time::sleep(Duration::from_secs(5))=>{}}
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn utc(s: &str) -> i64 {
+        chrono::DateTime::parse_from_rfc3339(s).unwrap().timestamp()
+    }
+
+    #[test]
+    fn cron_preview_preserves_local_hour_across_dst_and_rejects_extra_fields() {
+        let mut timing = Timing::Cron {
+            expression: "0 9 * * 1-5".into(),
+            timezone: "America/New_York".into(),
+        };
+        let next = dates(&timing, utc("2026-03-06T00:00:00Z")).unwrap();
+        assert_eq!(next.len(), 5);
+        assert_eq!(next[0], utc("2026-03-06T14:00:00Z"));
+        assert_eq!(next[1], utc("2026-03-09T13:00:00Z"));
+        if let Timing::Cron { expression, .. } = &mut timing {
+            *expression = "0 0 9 * * 1-5".into();
+        }
+        assert!(dates(&timing, 0).is_err());
+    }
+
+    #[test]
+    fn once_rejects_ambiguous_and_nonexistent_local_times() {
+        for local in ["2026-03-08T02:30", "2026-11-01T01:30"] {
+            let timing = Timing::Once {
+                local: local.into(),
+                timezone: "America/New_York".into(),
+            };
+            assert!(timing.next(0).is_err());
+        }
+    }
+
+    #[test]
+    fn occurrence_is_durable_and_missed_once_is_not_dispatched() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("board.sqlite");
+        let mut conn = Connection::open(&file).unwrap();
+        init(&conn).unwrap();
+        let due = utc("2026-03-06T14:00:00Z");
+        for (id, late) in [("on-time", 0), ("late", 91)] {
+            let config = Schedule {
+                id: id.into(),
+                revision: 1,
+                endpoint: "local".into(),
+                fields: Fields {
+                    title: id.into(),
+                    timing: Timing::Once {
+                        local: "2026-03-06T14:00".into(),
+                        timezone: "UTC".into(),
+                    },
+                    enabled: true,
+                    singleton: true,
+                    host: "local".into(),
+                    path: "/tmp".into(),
+                    provider: "codex".into(),
+                    model: None,
+                    python_venv: None,
+                    prompt: "Test".into(),
+                },
+            };
+            conn.execute(
+                "INSERT INTO schedules VALUES(?,?,?,?)",
+                params![id, 1, due, checked(&config).unwrap()],
+            )
+            .unwrap();
+            if late == 0 {
+                let (claimed, run) = claim(&mut conn, due).unwrap().unwrap();
+                assert_eq!(claimed.revision, 2);
+                assert!(!claimed.fields.enabled);
+                assert_eq!(run.phase, "claimed");
+            } else {
+                assert!(claim(&mut conn, due + late).unwrap().is_none());
+            }
+        }
+        drop(conn);
+        let mut conn = Connection::open(&file).unwrap();
+        assert!(claim(&mut conn, due + 300).unwrap().is_none());
+        let phases: Vec<String> = conn
+            .prepare("SELECT phase FROM schedule_runs ORDER BY id")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert_eq!(phases, ["missed", "claimed"]);
+    }
+}

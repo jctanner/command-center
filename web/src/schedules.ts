@@ -1,0 +1,99 @@
+type Timing={kind:'cron';expression:string;timezone:string}|{kind:'once';local:string;timezone:string};
+type Fields={title:string;timing:Timing;enabled:boolean;singleton:boolean;host:string;path:string;provider:string;model:string|null;python_venv:string|null;prompt:string};
+type Schedule=Fields&{id:string;revision:number;next_at:number|null};
+type Run={due:number;phase:string;note:string;launch_id:string|null;window:string|null;pane:string|null};
+type Host={id:string;name:string};
+const el=<K extends keyof HTMLElementTagNameMap>(tag:K,text='')=>{const n=document.createElement(tag);n.textContent=text;return n;};
+const button=(text:string,action:()=>void)=>{const n=el('button',text);n.type='button';n.onclick=action;return n;};
+async function api<T>(path:string,body?:unknown):Promise<T>{
+ const response=await fetch('/api/v1/'+path,body===undefined?{cache:'no-store'}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+ const data=await response.json();if(!response.ok)throw Error(data.error||'Schedule request failed');return data as T;
+}
+function uuid(){
+ const b=crypto.getRandomValues(new Uint8Array(16));b[6]=(b[6]&15)|64;b[8]=(b[8]&63)|128;
+ return Array.from(b,n=>n.toString(16).padStart(2,'0')).join('').replace(/^(........)(....)(....)(....)(............)$/,'$1-$2-$3-$4-$5');
+}
+const time=(seconds:number,timeZone:string)=>new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeStyle:'short',timeZone}).format(new Date(seconds*1000));
+const label=(t:Timing)=>t.kind==='cron'?t.expression+' · '+t.timezone:t.local.replace('T',' ')+' · '+t.timezone;
+export class SchedulesWorkspace {
+ private root=document.getElementById('schedules-pane')!;
+ private list=el('div');private status=el('p');private dialog=el('dialog');private history=el('section');
+ private hosts:Host[]=[];private visible=false;private seq=0;private historySeq=0;
+ constructor(){
+  const head=el('div');head.className='schedules-toolbar';head.append(el('h2','Schedules'),button('New schedule',()=>void this.openNew()),button('Refresh',()=>void this.refresh()));
+  this.status.setAttribute('role','status');this.list.className='schedules-list';this.dialog.setAttribute('aria-label','Schedule editor');
+  this.root.append(head,this.status,this.list,this.history,this.dialog);
+ }
+ private async openNew(){
+  try{this.hosts=await api<Host[]>('hosts');this.edit();}catch(e){this.status.textContent=String(e);}
+ }
+ setVisible(value:boolean){if(this.visible===value)return;this.visible=value;if(value)void this.refresh();}
+ private async refresh(){
+  const seq=++this.seq;
+  try{
+   const [items,hosts]=await Promise.all([api<Schedule[]>('schedules'),api<Host[]>('hosts')]);if(seq!==this.seq)return;this.hosts=hosts;
+   this.status.textContent=items.length?'':'No schedules yet.';
+   this.list.replaceChildren(...items.map(item=>{
+    const row=el('article');row.append(el('h3',item.title),el('p',label(item.timing)),el('p',[(hosts.find(h=>h.id===item.host)?.name||item.host),item.provider,item.singleton?'Singleton':'Overlap allowed'].join(' · ')),el('p',item.next_at!=null?'Next run '+time(item.next_at,item.timing.timezone):item.enabled?'No next run':'Paused or completed'));
+    row.append(button('Edit',()=>this.edit(item)),button('Run history',()=>void this.runs(item)));
+    return row;
+   }));
+  }catch(e){if(seq===this.seq)this.status.textContent=String(e);}
+ }
+ private async runs(item:Schedule){
+  const seq=++this.historySeq;this.history.replaceChildren(el('h3',item.title+' · Run history'),el('p','Loading…'));
+  try{const rows=await api<Run[]>('schedules/'+item.id+'/runs');if(seq!==this.historySeq)return;
+   this.history.replaceChildren(el('h3',item.title+' · Run history'),...rows.map(r=>el('p',time(r.due,item.timing.timezone)+' · '+r.phase+' · '+r.note+(r.launch_id?' · Launch '+r.launch_id:''))));
+   if(!rows.length)this.history.append(el('p','No runs yet.'));
+  }catch(e){if(seq===this.historySeq)this.history.append(el('p',String(e)));}
+ }
+ private edit(item?:Schedule){
+  if(this.dialog.open)return;
+  const form=el('form'), feedback=el('p');feedback.setAttribute('role','status');const previewList=el('ul');
+  const field=(name:string,control:HTMLElement)=>{const label=el('label',name);label.append(control);form.append(label);return label;};
+  const input=(name:string,value:string,kind='text')=>{const node=el('input');node.type=kind;node.value=value;return {node,label:field(name,node)};};
+  const select=(name:string,choices:[string,string][],value:string)=>{const node=el('select');for(const [id,text] of choices){const option=el('option',text);option.value=id;node.append(option);}node.value=value;field(name,node);return node;};
+  const title=input('Name',item?.title||'').node;title.required=true;title.maxLength=120;
+  const kind=select('Repeat',[['cron','Recurring'],['once','Once']],item?.timing.kind||'cron');
+  const cron=input('Cron expression',item?.timing.kind==='cron'?item.timing.expression:'0 9 * * 1-5');cron.node.maxLength=120;
+  const once=input('Run at',item?.timing.kind==='once'?item.timing.local:'','datetime-local');
+  const timezone=input('IANA timezone',item?.timing.timezone||Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC').node;timezone.required=true;
+  const metadata=el('p','Cron fields: minute, hour, day of month, month, day of week.');form.append(metadata);
+  const toggle=()=>{cron.label.hidden=kind.value!=='cron';once.label.hidden=kind.value!=='once';metadata.hidden=kind.value!=='cron';};
+  toggle();
+  const timing=():Timing=>kind.value==='cron'?{kind:'cron',expression:cron.node.value.trim(),timezone:timezone.value.trim()}:{kind:'once',local:once.node.value,timezone:timezone.value.trim()};
+  let check=0;
+  const invalidate=()=>{check++;previewList.replaceChildren();feedback.textContent='';};
+  for(const n of [kind,cron.node,once.node,timezone])n.addEventListener('input',()=>{toggle();invalidate();});
+  const preview=button('Preview next runs',()=>{
+   const generation=++check;const t=timing();
+   void api<{next_runs:number[];description:string}>('schedules/preview',t).then(({next_runs:rows,description})=>{
+    if(generation!==check)return;
+    previewList.replaceChildren(...rows.map(row=>el('li',time(row,t.timezone))));
+    feedback.textContent=rows.length?description:'No future run.';
+   }).catch(e=>{if(generation===check){previewList.replaceChildren();feedback.textContent=String(e);}});
+  });
+  form.append(preview,previewList);
+  const choices:[string,string][]=this.hosts.map(h=>[h.id,h.name]);
+  if(item&&!choices.some(([id])=>id===item.host))choices.push([item.host,item.host+' (unavailable)']);
+  const host=select('Machine',choices,item?.host||choices[0]?.[0]||'');host.required=true;
+  const path=input('Absolute project directory',item?.path||'').node;path.required=true;
+  const provider=select('Harness',['codex','claude','pi','goose'].map(x=>[x,x]),item?.provider||'codex');
+  const model=input('Model (optional)',item?.model||'').node;
+  const venv=input('Python venv (blank inherits project default)',item?.python_venv||'').node;
+  const prompt=el('textarea');prompt.rows=6;prompt.required=true;prompt.maxLength=24000;prompt.value=item?.prompt||'';field('Prompt for each new agent',prompt);
+  const singleton=input('Singleton (skip while an earlier run is active)', '', 'checkbox').node;singleton.checked=item?.singleton??true;
+  const enabled=input('Enabled (allow CC to launch at the configured times)', '', 'checkbox').node;enabled.checked=item?.enabled??false;
+  const save=el('button','Save schedule'), cancel=button('Cancel',()=>this.dialog.close());form.append(feedback,save,cancel);
+  this.dialog.replaceChildren(el('h2',item?'Edit schedule':'New schedule'),form);this.dialog.showModal();
+  const id=item?.id||uuid();let saving=false;
+  this.dialog.oncancel=e=>{if(saving)e.preventDefault();};
+  form.onsubmit=async e=>{
+   e.preventDefault();if(saving)return;saving=true;check++;save.disabled=cancel.disabled=true;feedback.textContent='Saving…';
+   try{
+    const entry:Fields={title:title.value.trim(),timing:timing(),enabled:enabled.checked,singleton:singleton.checked,host:host.value,path:path.value.trim(),provider:provider.value,model:model.value.trim()||null,python_venv:venv.value.trim()||null,prompt:prompt.value};
+    await api('schedules',{id,revision:item?.revision??null,entry});this.dialog.close();await this.refresh();
+   }catch(e){feedback.textContent=String(e);}finally{saving=false;save.disabled=cancel.disabled=false;}
+  };
+ }
+}

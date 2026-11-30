@@ -126,9 +126,9 @@ pub(crate) async fn prepare(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Start {
-    token: String,
-    conversation: Option<String>,
-    initial_prompt: Option<String>,
+    pub(crate) token: String,
+    pub(crate) conversation: Option<String>,
+    pub(crate) initial_prompt: Option<String>,
 }
 fn validate_initial_prompt(value: Option<String>) -> Result<Option<String>, ApiError> {
     let Some(value) = value else {

@@ -20,6 +20,7 @@ mod memory;
 mod outbox;
 mod questions;
 mod queue;
+mod schedules;
 mod slack;
 mod slack_inbox;
 mod slack_send;
@@ -146,6 +147,9 @@ impl From<anyhow::Error> for ApiError {
     }
 }
 
+pub fn start_scheduler(state: Arc<AppState>) -> tokio::task::JoinHandle<()> {
+    schedules::worker(state)
+}
 pub fn router(state: Arc<AppState>, web_dir: std::path::PathBuf) -> Router {
     outbox::start(state.clone());
     Router::new()
@@ -179,6 +183,7 @@ pub fn router(state: Arc<AppState>, web_dir: std::path::PathBuf) -> Router {
         .merge(acp::routes())
         .merge(board::routes())
         .merge(memory::routes())
+        .merge(schedules::routes())
         .merge(whiteboard::routes())
         .merge(whiteboard_images::routes())
         .merge(whiteboard_events::routes())

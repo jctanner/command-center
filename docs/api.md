@@ -1,6 +1,6 @@
 # API v1
 
-The [OpenAPI contract](openapi.json) is served at `GET /api/v1/openapi.json` by updated backends. It covers coordinator reads and all Board routes. See the [agent ticket guide](reference/agent-ticket-api.md) for full ticket CRUD, optimistic revisions, machine binding and recovery examples. Other APIs remain documented below and in the feature reference.
+The [OpenAPI contract](openapi.json) is served at `GET /api/v1/openapi.json` by updated backends. It covers coordinator reads, Board, Whiteboard, Memory and Schedules. See [Scheduled agents](reference/schedules.md) for cron, singleton behavior and run receipts. See the [agent ticket guide](reference/agent-ticket-api.md) for full ticket CRUD, optimistic revisions, machine binding and recovery examples. Other APIs remain documented below and in the feature reference.
 
 All paths begin `/api/v1`. The primary listener is loopback; optional explicit private LAN/tailnet listeners and an exact HTTPS reverse-proxy origin are supported. Host must match a configured authority. Browser Origin, when present, must match its configured scheme and authority; mutations require Origin. This is an origin check, not authentication: private network membership/access rules remain the deployment boundary. See [HTTPS setup](reference/features.md#private-https).
 

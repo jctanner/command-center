@@ -1,0 +1,13 @@
+# Scheduled agents
+
+Open **Schedules → New schedule** to set a name, machine, absolute project directory, harness and prompt. A run starts a fresh native agent in a detached tmux session. It appears in **Agents** through normal discovery. Schedules don't require a ticket, resume existing conversations, switch agents to ACP, install anything, or approve trust prompts.
+
+- **Recurring** uses five cron fields: minute, hour, day of month, month and day of week. For example, `0 9 * * 1-5` runs at 9 a.m. Monday through Friday in the chosen IANA timezone. Preview shows a description and the next five actual dates.
+- **Once** takes a date and local time in the chosen timezone. Ambiguous or nonexistent times around daylight-saving changes are rejected. It pauses after its occurrence is claimed, even if the launch fails.
+- **Singleton** is independent of recurrence and defaults on. If an earlier run of the same schedule is still active or cannot be proven finished, the due occurrence is skipped. A disappeared or unreachable endpoint does not prove a run finished.
+- **Enabled** is off for new schedules. Turn it on to authorize that exact scheduled launch configuration. Edit and disable a schedule to pause future runs. Pausing does not stop a running agent. Re-saving an edited machine configuration explicitly binds the schedule to that endpoint.
+- **Run history** shows the latest 50 receipts, including skips, failures and uncertain launches. A launch receipt means CC started the pane, not that the harness finished its task. Use Agents for live state and trust requests.
+
+The scheduler runs in the CC backend and requires it to be running. It advances to the next future slot rather than replaying each missed occurrence. A due slot more than 90 seconds old is marked missed. Each occurrence is claimed durably before launch and never replayed after a failure or restart. For an uncertain receipt, inspect the original launch ID before taking any further action.
+
+The OpenAPI contract documents `GET/POST /api/v1/schedules`, `POST /api/v1/schedules/preview` and `GET /api/v1/schedules/{id}/runs`. An API write takes a UUID and exact revision when editing. Schedule prompts persist with the schedule in CC's local Board database, so don't put credentials in them. Coordinators must not create or enable schedules from inventory findings or ticket status alone.

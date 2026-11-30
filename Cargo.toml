@@ -28,6 +28,9 @@ rquickjs = { version = "0.14", default-features = false, features = ["std"] }
 resvg = { version = "0.49", default-features = false, features = ["text", "raster-images"] }
 base64 = "0.22"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+chrono = "0.4"
+chrono-tz = "0.10"
+croner = "4.0.1"
 
 [dev-dependencies]
 tokio-tungstenite = "0.29"
