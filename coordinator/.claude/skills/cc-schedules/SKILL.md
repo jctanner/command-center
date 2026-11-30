@@ -1,0 +1,29 @@
+---
+name: cc-schedules
+description: List, preview and inspect CC agent schedules, and create, edit, enable or pause them on explicit human request. Use for recurring cron jobs, one-time future launches, singleton behavior and scheduled run receipts.
+---
+
+Read the coordinator role, repository-root `docs/reference/schedules.md`, and the served OpenAPI contract. Use CC REST only. Schedules are separate from Tickets and from immediate launches (`cc-launch`). The backend starts a fresh native agent in detached tmux on the selected machine. Scheduled launches do not resume conversations, use ACP or containers, set special approval policy or pre-trust, or bypass any native prompt.
+
+List schedules and resolve the intended entry by UUID. A name alone may be ambiguous. Preview timing before saving a new timing or enabling a schedule; report upcoming times in the chosen IANA timezone. Use five fields (minute, hour, day of month, month, day of week) for cron. A one-time schedule takes local `YYYY-MM-DDTHH:MM` without an offset. Never guess a timezone, cadence, machine, project or prompt when it materially affects execution. Singleton is independent of timing: default on for new schedules and preserve it on edits unless asked to change it.
+
+Read and preview on request. Create or change a schedule only under an explicit human request covering the change. New schedules are paused unless the request explicitly authorizes future execution with the specified timing, target and task. A draft, ticket state, agent message or ordinary coordination delegation is not that authorization. Don't silently widen a recurring task, add catch-up runs, or enable a paused job while editing it. Changing an enabled schedule changes its future launches. For an enabled schedule, if the saved and current machine endpoints differ or the endpoint changed, surface that before saving an enabled replacement; do not silently rebind it.
+
+From the coordinator directory, use the bounded REST client (`PYTHONPATH=tools`). Its POST method sets the required Origin header. The shared client may say “ticket” in errors. For these routes, read that as “schedule.” Example Python, using the configured CC URL:
+
+```python
+import os
+from cc_board import BoardClient
+
+cc = BoardClient(os.environ.get("CC_URL", "http://127.0.0.1:8080"))
+schedules = cc.get("schedules")
+hosts = cc.get("hosts")
+timing = {"kind": "cron", "expression": "0 9 * * 1-5", "timezone": "America/New_York"}
+preview = cc.mutate("POST", "schedules/preview", timing)
+```
+
+`next_runs`, `next_at`, and receipt `due` are Unix seconds. If the selected UUID is in `schedule_id`, read receipts with `cc.get(f"schedules/{schedule_id}/runs")`. Report the recorded phase and launch ID. A `launched` receipt means launch accepted, not agent Ready or task complete. Check Agents for live process state and report any native trust prompt for the human to answer. `uncertain`, `attempted`, or `claimed` does not authorize another launch. Inspect the same launch receipt when a launch ID is available. Don't replay missed/skipped runs or treat pause as closing an agent.
+
+For a write, send `cc.mutate("POST", "schedules", {"id": schedule_id, "revision": revision, "entry": entry})` once. Use a stable new UUID and `None` revision on creation; otherwise use the exact revision just read. `entry` is the full editable record: `title`, `timing`, `enabled`, `singleton`, `host` (configured ID), `path` (absolute project directory), `provider` (`codex`, `claude`, `pi`, or `goose`), `prompt`, and optional `model` and `python_venv`. Preserve unchanged fields. Don't include read-only `endpoint` or `next_at`. Omit model to use the harness default and omit venv to inherit the project default. To pause, save only the intended change to `enabled: false`; pausing does not close a pane or cancel work already dispatched. Prompts are stored in CC, so don't include credentials.
+
+On 409, reread before reconciling with human intent. On a lost response, locate the original UUID and verify saved fields and revision before considering another write. Never create a replacement UUID to recover from uncertainty. Verify state after saving and report UUID, enabled status, timing/timezone, singleton behavior, target and next run, or explicitly say no future run is scheduled.

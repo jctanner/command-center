@@ -11,7 +11,7 @@ claude
 
 Complete normal provider authentication/trust prompts yourself. This does not create a built-in CC agent or install MCP tools. No `.mcp.json` is needed yet.
 
-The project skills are `cc-inventory`, `cc-overlap-review`, `cc-coordinate`, `cc-tickets`, `cc-launch`, `cc-message`, `cc-close` and `cc-restart`. Ask, for example: “Inventory the running agents and identify possible overlapping work. Read their existing conversations and relevant files; draft recommendations without messaging anyone.”
+The project skills are `cc-inventory`, `cc-overlap-review`, `cc-coordinate`, `cc-tickets`, `cc-launch`, `cc-schedules`, `cc-message`, `cc-close` and `cc-restart`. Ask, for example: “Inventory the running agents and identify possible overlapping work. Read their existing conversations and relevant files; draft recommendations without messaging anyone.”
 
 ## Read helper
 
@@ -64,6 +64,8 @@ Writes are human-directed, carry exact revisions and never retry automatically. 
 The coordinator may launch new agents on configured machines when you explicitly ask. Use the `cc-launch` skill and [launch playbook](../docs/reference/coordinator-launches.md): it covers the existing ticket-bound and standalone REST workflows, machine/project/provider/model, new session versus new window, names, initial prompt and recovery. A clear request is sufficient authorization; only missing or materially changed scope needs clarification. Inventory and ticket status changes do not start agents.
 
 Example request: “Launch a pi agent for CC-12 on the ticket's machine and directory, in a new window of its development session. Use the default model and give it the ticket's task and acceptance criteria.” The coordinator must resolve actual IDs, inspect preparation and preserve receipts rather than guessing or issuing SSH commands.
+
+For scheduled launches, use [cc-schedules](.claude/skills/cc-schedules/SKILL.md) and the [Schedule guide](../docs/reference/schedules.md). It covers listing, previewing and reviewing receipts, plus explicitly requested edits, enabling and pausing.
 
 For an already-running coordinator, tell it to reread `CLAUDE.md`, `AGENTS.md` and `.claude/skills/cc-launch/SKILL.md` before its first launch request. This update does not send it a message or start any live agents itself. The CRUD/read CLI commands stay unchanged; launch calls use the documented Python REST methods or equivalent structured HTTP.
 

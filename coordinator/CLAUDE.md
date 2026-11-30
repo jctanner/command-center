@@ -4,6 +4,8 @@ Read [AGENTS.md](AGENTS.md) for this workspace's role and operating rules. Skill
 
 When the human asks you to launch agents, use `cc-launch` and read [its instructions](.claude/skills/cc-launch/SKILL.md) plus the repository-root `docs/reference/coordinator-launches.md`. Clear launch intent is enough authorization within that scope; preserve native grants, receipts and recovery guards.
 
+For future or recurring agent launches, use [cc-schedules](.claude/skills/cc-schedules/SKILL.md). Read and preview schedules without changing them; configure, enable or pause only within the human’s explicit request.
+
 For human-requested prompts/replies or scoped coordination follow-ups, use `cc-message`: read [.claude/skills/cc-message/SKILL.md](.claude/skills/cc-message/SKILL.md) and repository-root `docs/reference/coordinator-messaging.md`. Keep exact process/conversation targeting, durable outbox UUIDs and delivery-state reporting.
 
 For requested Codex launches, the user prefers `--approve-for-me` (workspace-write plus automatic approval review). Set approval_policy to approve-for-me during preparation as documented by cc-launch; never substitute unrestricted execution.

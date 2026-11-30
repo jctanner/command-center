@@ -8,7 +8,8 @@ Read [AGENTS.md](AGENTS.md) and the [work ledger](docs/work-ledger.md) before st
 - [Milestone 0001: maintainable project records](docs/milestones/0001-maintainable-project-records.md) — complete.
 
 ## Active work
-- [Task 0180: scheduled agents](docs/tasks/done/0180-scheduled-agent-launches.md) — verified locally, not deployed.
+- [Task 0181: coordinator Schedules skill](docs/tasks/done/0181-coordinator-schedules-skill.md) — documented and verified against the deployed API.
+- [Task 0180: scheduled agents](docs/tasks/done/0180-scheduled-agent-launches.md) — deployed as `97b1bd1`, four access paths healthy.
 - [Task 0179: ACP tmux socket isolation](docs/tasks/done/0179-acp-tmux-socket-isolation.md) — verified, not deployed.
 - [Task 0178: stale restart receipt](docs/tasks/done/0178-restart-stale-mode-receipt.md) — complete, live preflight verified.
 - [Task 0177: restart SSH agent selection](docs/tasks/done/0177-restart-ssh-agent-selection.md) — complete, seven isolated tests passed.
