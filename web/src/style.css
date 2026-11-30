@@ -226,6 +226,10 @@ button:disabled { opacity: .5; cursor: default; }
 .agent-history { flex:1; min-height:200px; overflow:auto; overscroll-behavior:contain; padding:0; border:0; border-radius:0; }
 .agent-message { padding:14px; margin-bottom:12px; border-radius:8px; background:var(--cc-raised); }
 .agent-message.user { background:var(--cc-accent-soft); margin-left:0; }
+.queue-detail.has-chat-color .agent-message.user:not([data-agent-command]) {
+  background:color-mix(in srgb,var(--agent-chat-color) 12%,var(--cc-raised));
+  box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--agent-chat-color) 38%,var(--cc-border));
+}
 .agent-message small { display:block; color:var(--cc-muted); margin-bottom:8px; font-size:11px; }
 .agent-message div { white-space:pre-wrap; overflow-wrap:anywhere; font-size:14px; line-height:1.65; }
 .agent-screen { color:var(--cc-muted); font-size:12px; }

@@ -19,6 +19,21 @@ for(const provider of ['claude','codex','goose'])for(const width of [1440,393])t
  await page.getByRole('button',{name:'Start agent',exact:true}).click();const launcher=page.getByRole('dialog',{name:'Start an agent',exact:true});await expect(launcher.getByLabel('Agent connection protocol')).toHaveValue('native');await launcher.getByLabel('Agent connection protocol').selectOption(provider==='goose'?'acp-goose-host':provider==='codex'?'acp-codex':'acp');await launcher.getByLabel('Project directory',{exact:true}).fill(dir);await launcher.getByLabel('Initial prompt',{exact:true}).fill('initial hello');await expect(launcher.getByRole('button',{name:'Check project',exact:true})).toBeHidden();
  const launched=page.waitForResponse(r=>r.url().endsWith('/acp/start')&&r.request().method()==='POST');await launcher.getByRole('button',{name:`Start ${provider==='goose'?'Goose':provider==='codex'?'Codex':'Claude'} (ACP)`,exact:true}).click();const launch=await(await launched).json();broker=launch.broker;expect(launch.provider).toBe(provider);await expect.poll(async()=>{const queue=await(await fetch(base+'/api/v1/queue')).json();return queue.hosts[0].items.find((item:any)=>item.acp?.broker===broker)?.agent;},{timeout:15000}).toBe(provider);
  await expect(launcher).toBeHidden({timeout:20000});const card=page.locator('.queue-card').filter({hasText:'ACP'}).first();if(width>900){await expect(card).toBeVisible();await card.click();}else await expect(card).toHaveCount(1);const chat=page.locator('.acp-integrated-chat');await expect(chat.getByLabel('ACP conversation messages')).toContainText('initial hello');await expect(chat.getByLabel('ACP conversation messages')).toContainText('Fixture reply');await expect(chat.getByRole('status').first()).toContainText('Ready');
+ if(provider==='claude'){
+  const user=chat.locator('.agent-message.user').first(), assistant=chat.locator('.agent-message.assistant').first();
+  const themeBackground=await user.evaluate(e=>getComputedStyle(e).backgroundColor), assistantBackground=await assistant.evaluate(e=>getComputedStyle(e).backgroundColor);
+  const details=page.getByRole('button',{name:'Details',exact:true}), cardEditor=page.getByRole('dialog',{name:'Edit agent card'});
+  const edit=async()=>{const button=page.getByRole('button',{name:'Edit card',exact:true});if(!await button.isVisible())await details.click();await button.click();await expect(cardEditor.getByRole('button',{name:'Save card'})).toBeEnabled();};
+  await edit();const tint=cardEditor.getByLabel('Use card color in chat');await expect(tint).toBeChecked();
+  await cardEditor.getByLabel('Agent card color').fill('#ff385c');
+  await cardEditor.getByRole('button',{name:'Save card'}).click();await expect(cardEditor).toBeHidden();
+  await expect(user).not.toHaveCSS('background-color',themeBackground);await expect(assistant).toHaveCSS('background-color',assistantBackground);
+  await edit();await tint.uncheck();await cardEditor.getByRole('button',{name:'Save card'}).click();await expect(cardEditor).toBeHidden();
+  await expect(user).toHaveCSS('background-color',themeBackground);
+  await edit();await expect(tint).not.toBeChecked();await cardEditor.getByRole('button',{name:'Cancel'}).click();
+  const closeDetails=page.getByRole('button',{name:'Close details'});if(await closeDetails.isVisible())await closeDetails.click();else if(await chat.getByRole('button',{name:'Edit card',exact:true}).isVisible())await details.click();
+ }
+
  const input=chat.getByRole('textbox',{name:'Message to ACP agent'});await input.fill('!pwd');await expect(chat.locator('.acp-command-hint')).toContainText('does not expose native harness shell commands');await expect(chat.getByRole('button',{name:'Harness command unavailable',exact:true})).toBeDisabled();let accidental=0;const watch=(r:any)=>{if(r.method()==='POST'&&/\/acp\/[0-9a-f-]+$/.test(r.url()))accidental++;};page.on('request',watch);await input.press('Enter');await expect(input).toHaveValue('!pwd');expect(accidental).toBe(0);page.off('request',watch);await input.fill('');await expect(chat.locator('.acp-command-hint')).toBeHidden();
  if(width===1440){
   await expect(page.locator('.queue-chat-tabbar .queue-chat-header')).toBeVisible();await expect(chat.locator('.queue-chat-header')).toHaveCount(0);

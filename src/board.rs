@@ -163,12 +163,15 @@ impl Board {
         db.busy_timeout(std::time::Duration::from_secs(3))?;
         let version: i64 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
         anyhow::ensure!(
-            version <= 2,
+            version <= 3,
             "Board database schema is newer than this backend"
         );
         db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS tickets(id TEXT NOT NULL UNIQUE, version TEXT NOT NULL, data TEXT NOT NULL); CREATE TABLE IF NOT EXISTS ticket_deletions(id TEXT PRIMARY KEY, revision TEXT NOT NULL, deleted_at INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS agent_cards(scope TEXT PRIMARY KEY, revision INTEGER NOT NULL, name TEXT NOT NULL, notes TEXT NOT NULL); CREATE TABLE IF NOT EXISTS agent_outbox(seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, scope TEXT NOT NULL, phase TEXT NOT NULL, revision INTEGER NOT NULL, data TEXT NOT NULL); CREATE INDEX IF NOT EXISTS agent_outbox_scope ON agent_outbox(scope,seq); CREATE TABLE IF NOT EXISTS agent_restarts(id TEXT PRIMARY KEY,data TEXT NOT NULL); CREATE TABLE IF NOT EXISTS agent_mode_switches(id TEXT PRIMARY KEY,data TEXT NOT NULL); UPDATE agent_outbox SET phase='uncertain', revision=revision+1, data=json_set(data,'$.status','uncertain','$.revision',revision+1,'$.note','Backend restarted during submission; delivery is uncertain. No retry was made.') WHERE phase='submitting';")?;
         if version < 2 {
             db.execute_batch("BEGIN IMMEDIATE; ALTER TABLE agent_cards ADD COLUMN color TEXT NOT NULL DEFAULT ''; ALTER TABLE agent_cards ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0 CHECK(pinned IN (0,1)); PRAGMA user_version=2; COMMIT;")?;
+        }
+        if version < 3 {
+            db.execute_batch("BEGIN IMMEDIATE; ALTER TABLE agent_cards ADD COLUMN chat_color INTEGER NOT NULL DEFAULT 1 CHECK(chat_color IN (0,1)); PRAGMA user_version=3; COMMIT;")?;
         }
         crate::agent_layout::init(&db)?;
         crate::memory::init(&db)?;
@@ -989,22 +992,24 @@ mod tests {
         board.with(|c| {
             let row:(u64,String,String,String,bool)=c.query_row("SELECT revision,name,notes,color,pinned FROM agent_cards WHERE scope='legacy'",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?))).map_err(db_error)?;
             assert_eq!(row,(7,"Existing card".into(),"Existing notes".into(),String::new(),false));
-            c.execute("UPDATE agent_cards SET color='#b34fff',pinned=1 WHERE scope='legacy'",[]).map_err(db_error)?;
-            assert_eq!(c.pragma_query_value(None,"user_version",|r|r.get::<_,i64>(0)).map_err(db_error)?,2);
+            let chat_color: bool = c.query_row("SELECT chat_color FROM agent_cards WHERE scope='legacy'", [], |r| r.get(0)).map_err(db_error)?;
+            assert!(chat_color);
+            c.execute("UPDATE agent_cards SET color='#b34fff',pinned=1,chat_color=0 WHERE scope='legacy'",[]).map_err(db_error)?;
+            assert_eq!(c.pragma_query_value(None,"user_version",|r|r.get::<_,i64>(0)).map_err(db_error)?,3);
             Ok(())
         }).await.unwrap();
         drop(board);
         let reopened = Board::new(Some(path)).unwrap();
         reopened
             .with(|c| {
-                let value: (String, bool) = c
+                let value: (String, bool, bool) = c
                     .query_row(
-                        "SELECT color,pinned FROM agent_cards WHERE scope='legacy'",
+                        "SELECT color,pinned,chat_color FROM agent_cards WHERE scope='legacy'",
                         [],
-                        |r| Ok((r.get(0)?, r.get(1)?)),
+                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
                     )
                     .map_err(db_error)?;
-                assert_eq!(value, ("#b34fff".into(), true));
+                assert_eq!(value, ("#b34fff".into(), true, false));
                 Ok(())
             })
             .await

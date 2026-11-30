@@ -10,14 +10,28 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
-#[derive(Clone, Default, Serialize)]
+#[derive(Clone, Serialize)]
 pub(crate) struct Card {
     pub revision: u64,
     pub name: String,
     pub notes: String,
     pub color: String,
     pub pinned: bool,
+    pub chat_color: bool,
     pub order_key: String,
+}
+impl Default for Card {
+    fn default() -> Self {
+        Self {
+            revision: 0,
+            name: String::new(),
+            notes: String::new(),
+            color: String::new(),
+            pinned: false,
+            chat_color: true,
+            order_key: String::new(),
+        }
+    }
 }
 fn key(scope: &str, instance: &str) -> String {
     format!("{:x}", Sha256::digest(format!("{scope}/{instance}")))
@@ -30,7 +44,7 @@ fn storage(_: impl std::fmt::Display) -> ApiError {
 }
 fn read(c: &rusqlite::Connection, key: &str) -> Result<Card, ApiError> {
     Ok(c.query_row(
-        "SELECT revision,name,notes,color,pinned FROM agent_cards WHERE scope=?1",
+        "SELECT revision,name,notes,color,pinned,chat_color FROM agent_cards WHERE scope=?1",
         [key],
         |r| {
             Ok(Card {
@@ -40,6 +54,7 @@ fn read(c: &rusqlite::Connection, key: &str) -> Result<Card, ApiError> {
                 notes: r.get(2)?,
                 color: r.get(3)?,
                 pinned: r.get(4)?,
+                chat_color: r.get(5)?,
             })
         },
     )
@@ -98,7 +113,7 @@ pub(crate) fn transfer_restart(
             "Agent card metadata limit reached; original settings retained".into(),
         ));
     }
-    c.execute("INSERT OR IGNORE INTO agent_cards(scope,revision,name,notes,color,pinned) VALUES(?1,1,?2,?3,?4,?5)",params![key(scope,new),card.name,card.notes,card.color,card.pinned]).map_err(storage)?;
+    c.execute("INSERT OR IGNORE INTO agent_cards(scope,revision,name,notes,color,pinned,chat_color) VALUES(?1,1,?2,?3,?4,?5,?6)",params![key(scope,new),card.name,card.notes,card.color,card.pinned,card.chat_color]).map_err(storage)?;
     crate::agent_layout::transfer(c, &key(scope, old), &key(scope, new))?;
     Ok(())
 }
@@ -232,6 +247,7 @@ pub(crate) struct Change {
     notes: String,
     color: Option<String>,
     pinned: Option<bool>,
+    chat_color: Option<bool>,
 }
 pub(crate) async fn save(
     State(s): State<Arc<AppState>>,
@@ -282,9 +298,9 @@ pub(crate) async fn save(
             let count:i64=tx.query_row("SELECT count(*) FROM agent_cards",[],|r|r.get(0)).map_err(storage)?;
             if count>=4096 {return Err(ApiError(StatusCode::CONFLICT,"Agent card metadata limit reached".into()));}
         }
-        let card=Card{order_key:scope.clone(),revision:old.revision+1,name:b.name,notes:b.notes,color:b.color.unwrap_or(old.color),pinned:b.pinned.unwrap_or(old.pinned)};
+        let card=Card{order_key:scope.clone(),revision:old.revision+1,name:b.name,notes:b.notes,color:b.color.unwrap_or(old.color),pinned:b.pinned.unwrap_or(old.pinned),chat_color:b.chat_color.unwrap_or(old.chat_color)};
         if card.pinned&&!old.pinned{crate::agent_layout::pin(&tx,&scope)?;}
-        tx.execute("INSERT INTO agent_cards(scope,revision,name,notes,color,pinned) VALUES(?1,?2,?3,?4,?5,?6) ON CONFLICT(scope) DO UPDATE SET revision=excluded.revision,name=excluded.name,notes=excluded.notes,color=excluded.color,pinned=excluded.pinned",params![scope,card.revision,card.name,card.notes,card.color,card.pinned]).map_err(storage)?;
+        tx.execute("INSERT INTO agent_cards(scope,revision,name,notes,color,pinned,chat_color) VALUES(?1,?2,?3,?4,?5,?6,?7) ON CONFLICT(scope) DO UPDATE SET revision=excluded.revision,name=excluded.name,notes=excluded.notes,color=excluded.color,pinned=excluded.pinned,chat_color=excluded.chat_color",params![scope,card.revision,card.name,card.notes,card.color,card.pinned,card.chat_color]).map_err(storage)?;
         tx.commit().map_err(storage)?;
         Ok(card)
     }).await?;
@@ -297,15 +313,16 @@ mod restart_tests {
     #[test]
     fn restart_handoff_copies_preferences_once_and_keeps_subsequent_edits() {
         let c = rusqlite::Connection::open_in_memory().unwrap();
-        c.execute_batch("CREATE TABLE agent_cards(scope TEXT PRIMARY KEY, revision INTEGER NOT NULL,name TEXT NOT NULL,notes TEXT NOT NULL,color TEXT NOT NULL,pinned INTEGER NOT NULL);").unwrap();
+        c.execute_batch("CREATE TABLE agent_cards(scope TEXT PRIMARY KEY, revision INTEGER NOT NULL,name TEXT NOT NULL,notes TEXT NOT NULL,color TEXT NOT NULL,pinned INTEGER NOT NULL,chat_color INTEGER NOT NULL);").unwrap();
         crate::agent_layout::init(&c).unwrap();
         c.execute(
-            "INSERT INTO agent_cards VALUES(?1,7,'Named','Notes','#46acec',1)",
+            "INSERT INTO agent_cards VALUES(?1,7,'Named','Notes','#46acec',1,0)",
             [key("scope", "old")],
         )
         .unwrap();
         transfer_restart(&c, "scope", "old", "new").unwrap();
         let copied = read(&c, &key("scope", "new")).unwrap();
+        assert!(!copied.chat_color);
         assert_eq!(
             (
                 copied.name.as_str(),

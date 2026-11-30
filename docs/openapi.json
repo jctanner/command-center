@@ -8866,6 +8866,11 @@
           "pinned": {
             "type": "boolean"
           },
+          "chat_color": {
+            "type": "boolean",
+            "default": true,
+            "description": "Tint the user’s chat bubbles with the custom card color when set."
+          },
           "order_key": {
             "type": "string",
             "description": "Opaque process-scoped metadata key for shared pinned-card ordering. Not an agent control capability."
@@ -8876,7 +8881,8 @@
           "name",
           "notes",
           "color",
-          "pinned"
+          "pinned",
+          "chat_color"
         ]
       },
       "AgentCardChange": {
@@ -8904,6 +8910,10 @@
               "null"
             ],
             "pattern": "^$|^#[a-fA-F0-9]{6}$"
+          },
+          "chat_color": {
+            "type": ["boolean", "null"],
+            "description": "Omit to preserve the current setting."
           },
           "pinned": {
             "type": [
