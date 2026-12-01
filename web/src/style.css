@@ -1299,7 +1299,8 @@ button:disabled { opacity: .5; cursor: default; }
 #schedules-pane dialog input,#schedules-pane dialog textarea { min-width:0; }
 #schedules-pane p { overflow-wrap:anywhere; }
 
-.needs-you-dialog { width:min(42rem,calc(100vw - 24px));max-height:85dvh;overflow:auto; }
+.needs-you-dialog { width:min(42rem,calc(100vw - 24px));max-height:85dvh;box-sizing:border-box;overflow:auto;padding:22px; }
+@media (max-width:900px), (pointer:coarse) and (max-width:1100px) { .needs-you-dialog { padding:16px; } }
 .needs-you-dialog > header { display:flex;align-items:center;flex-wrap:wrap;gap:8px;position:static;height:auto;padding:0;border:0;background:none; }
 .needs-you-dialog h2 { margin:0 auto 0 0; }
 .needs-you-dialog section { margin-top:18px; }

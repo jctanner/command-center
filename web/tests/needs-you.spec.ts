@@ -38,6 +38,13 @@ test('Needs You separates recorded actions, verified prompts and uncertainty',as
  const writes:string[]=[];page.on('request',r=>{if(r.method()!=='GET')writes.push(r.url());});
  await page.goto(base+'/#/queue');await page.locator('#agents-needs-you').click();
  const modal=page.getByRole('dialog',{name:'Needs You'});
+ for(const [width,padding] of [[393,'16px'],[1440,'22px'],[393,'16px']] as const){
+  await page.setViewportSize({width,height:852});
+  for(const edge of ['top','right','bottom','left'])await expect(modal).toHaveCSS('padding-'+edge,padding);
+  const bounds=await modal.boundingBox();
+  expect(bounds!.x).toBeGreaterThanOrEqual(12);
+  expect(bounds!.x+bounds!.width).toBeLessThanOrEqual(width-12);
+ }
  const section=(name:string)=>modal.locator('section').filter({has:page.getByRole('heading',{name,exact:true})});
  await expect(section('Waiting on you')).toContainText('Verified ACP');
  await expect(section('Waiting on you')).toContainText('Approve PR after checking tests');
