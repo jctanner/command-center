@@ -289,7 +289,7 @@ Claude can store pasted human messages inside a matching pasted_content envelope
 
 ### Agent report file links
 
-Assistant Markdown file links are explicit Files actions scoped to the agent’s machine and connection. Absolute paths open there; relative paths resolve from its project directory. Markdown opens in Preview with the existing TOC, editor and shared unsaved-document bank. File contents are fetched only after a click. External HTTP/HTTPS/mail links retain their safe browser behavior; unsupported schemes, network paths, fragments-only destinations and malformed paths remain non-navigable. File links never become raw browser filesystem or CC API navigation. Stale machine references/responses are rejected, and compact navigation sends no terminal traffic. File line/section fragments are not scrolled to automatically.
+Assistant Markdown file links are explicit Files actions scoped to the agent’s machine and connection. Absolute paths, including Markdown destinations written as `sandbox:/absolute/path`, open there. Relative paths resolve from the agent’s project directory. Markdown opens in Preview with the existing TOC, editor and shared unsaved-document bank. File contents are fetched only after a click. External HTTP/HTTPS/mail links retain their safe browser behavior; unsupported schemes, network paths (including `sandbox://host/path`), fragments-only destinations and malformed paths remain non-navigable. File links never become raw browser filesystem or CC API navigation. Stale machine references/responses are rejected, and compact navigation sends no terminal traffic. File line/section fragments are not scrolled to automatically.
 
 ### Machine connection diagnostics
 

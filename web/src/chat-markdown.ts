@@ -18,11 +18,17 @@ function filePath(href:string,project:string,literal=false):string|null{
     return '/'+parts.join('/');
   }catch{return null;}
 }
+// Rewrite only Markdown link tokens, before sanitizing. The browser never
+// receives a custom-scheme URL, and raw HTML keeps the normal sanitizer rules.
+function sandboxHref(href:string):string{
+  const match=/^sandbox:(\/(?!\/).*)$/i.exec(href);
+  return match&&filePath(match[1],'')?match[1]:href;
+}
 function explicitFilePaths(text:string):string[]{
   const paths=new Set<string>();
   const source=text.replace(/```[\s\S]*?```|~~~[\s\S]*?~~~/g,'');
   for(const m of source.matchAll(/`([^`\n]+)`|\[[^\]\n]*\]\(([^)\n]+)\)/g)){
-    const raw=m[1]??m[2];if(!raw.startsWith('/')&&!raw.startsWith('~/'))continue;
+    const raw=m[1]??sandboxHref(m[2]);if(!raw.startsWith('/')&&!raw.startsWith('~/'))continue;
     const path=filePath(raw,'',!!m[1]);if(path&&/\.[a-z0-9]{1,12}$/i.test(path))paths.add(path);
     if(paths.size>=256)break;
   }
@@ -67,7 +73,7 @@ function fileButton(content:HTMLElement,files:ChatFileContext,path:string):HTMLE
 }
 export function chatMarkdown(text: string,files?:ChatFileContext): HTMLElement {
   const body = document.createElement('div'); body.className = 'agent-markdown';
-  body.append(markdownContent(text, ['input', 'select', 'textarea', 'option']));
+  body.append(markdownContent(text, ['input', 'select', 'textarea', 'option'], files?sandboxHref:undefined));
   for (const link of body.querySelectorAll<HTMLAnchorElement>('a')) {
     const href = link.getAttribute('href') || '';
     if (/^(https?:|mailto:)/i.test(href)) {link.target='_blank';link.rel='noopener noreferrer';continue;}

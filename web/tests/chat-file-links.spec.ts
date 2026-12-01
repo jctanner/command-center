@@ -69,3 +69,16 @@ for(const acp of [false,true])for(const width of [1280,393])test(`table artifact
 for(const intro of ["They're in `/one/` and `/two/`.","A directory reference: `/one/`.","They're in `/one/`.\n\nAnother paragraph with no directory."])test(`table folder is not inferred from ambiguous or detached introduction: ${intro}`,async({page})=>{
  await fixture(page,{contextMessages:[{id:'ambiguous',role:'assistant',text:intro+'\n\n| Clip |\n|---|\n| `quote.mp3` |'}],expectedLinks:1});await page.getByRole('button',{name:'Open file actions for quote.mp3 on Remote machine',exact:true}).click();const href=await page.getByRole('menuitem',{name:'Download file'}).getAttribute('href');expect(new URL(href||'',base).searchParams.get('path')).toBe('/remote/project/quote.mp3');
 });
+
+for(const acp of [false,true])test(`sandbox Markdown links use the agent machine in ${acp?'ACP':'native'} chat`,async({page})=>{
+ const messages=[{id:'sandbox-links',role:'assistant',text:'[Play revised demo](sandbox:/remote/project/demo%20clip.mp4) · [Notes](sandbox:/remote/project/notes.md) · [Network](sandbox://elsewhere/clip.mp4) · [Encoded network](sandbox:/%2Felsewhere/clip.mp4) · [Relative sandbox](sandbox:clip.mp4) · [Bad escape](sandbox:/remote/%ZZ.mp4) · [Control](sandbox:/remote/%00.mp4)'}];
+ const {reads}=await fixture(page,{acp,contextMessages:messages,expectedLinks:2});
+ const history=page.locator('[data-message-id=sandbox-links]');
+ await expect(history.locator('a[href]')).toHaveCount(0);
+ await history.getByRole('button',{name:'Open file actions for Play revised demo on Remote machine',exact:true}).click();
+ const href=await page.getByRole('menuitem',{name:'Download file'}).getAttribute('href');
+ const url=new URL(href||'',base);expect(url.pathname).toBe('/api/v1/hosts/remote/file/download');expect(url.searchParams.get('path')).toBe('/remote/project/demo clip.mp4');
+ await page.keyboard.press('Escape');
+ await history.getByRole('button',{name:'Open Notes in Files on Remote machine',exact:true}).click();
+ await expect.poll(()=>reads.at(-1)?.path).toBe('/remote/project/notes.md');expect(reads.at(-1)?.host).toBe('remote');
+});

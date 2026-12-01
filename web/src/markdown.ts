@@ -2,8 +2,11 @@ import { marked } from 'marked';
 import DOMPurify from 'dompurify';
 
 const slug = (text: string) => text.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, '').trim().replace(/\s+/g, '-') || 'section';
-export function markdownContent(text: string, extraForbidden: string[] = []): DocumentFragment {
-  const html = marked.parse(text.replace(/^\uFEFF/, ''), { async: false, gfm: true });
+export function markdownContent(text: string, extraForbidden: string[] = [], rewriteLink?: (href: string) => string): DocumentFragment {
+  const html = marked.parse(text.replace(/^\uFEFF/, ''), {
+    async: false, gfm: true,
+    ...(rewriteLink && { walkTokens(token) { if(token.type==='link')token.href=rewriteLink(token.href); } }),
+  });
   const content = DOMPurify.sanitize(html, {
     RETURN_DOM_FRAGMENT: true,
     USE_PROFILES: { html: true },
