@@ -212,6 +212,13 @@ impl Transport {
         self.helper_request(include_str!("filesystem_remote.py"), request)
             .await
     }
+    pub(crate) async fn pi_bridge_request(
+        &self,
+        request: serde_json::Value,
+    ) -> Result<serde_json::Value> {
+        self.helper_request(include_str!("pi_bridge_remote.py"), request)
+            .await
+    }
     pub(crate) async fn agent_request(
         &self,
         mut request: serde_json::Value,

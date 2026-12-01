@@ -33,6 +33,9 @@
     {
       "name": "Schedules",
       "description": "Human-configured scheduled launches."
+    },
+    {
+      "name": "Pi Bridge"
     }
   ],
   "paths": {
@@ -4505,6 +4508,115 @@
           }
         }
       }
+    },
+    "/hosts/{host}/pi-bridge": {
+      "parameters": [
+        {
+          "name": "host",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "operationId": "inspectPiBridge",
+        "tags": [
+          "Pi Bridge"
+        ],
+        "description": "Inspect the bundled native pi extension in the machine account’s default pi home.",
+        "responses": {
+          "200": {
+            "description": "Bridge status or original receipt. A verified receipt confirms only the file on disk.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PiBridgeStatus"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Connection, file review or install UUID conflict. Inspect before any further action."
+          }
+        }
+      },
+      "post": {
+        "operationId": "installPiBridge",
+        "tags": [
+          "Pi Bridge"
+        ],
+        "description": "Install only the bundled extension after explicit review. Never reload or restart an agent.",
+        "responses": {
+          "200": {
+            "description": "Bridge status or original receipt. A verified receipt confirms only the file on disk.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PiBridgeReceipt"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Connection, file review or install UUID conflict. Inspect before any further action."
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PiBridgeInstall"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/hosts/{host}/pi-bridge/installs/{id}": {
+      "parameters": [
+        {
+          "name": "host",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "get": {
+        "operationId": "readPiBridgeInstallReceipt",
+        "tags": [
+          "Pi Bridge"
+        ],
+        "description": "Recover an original attempt without retrying a mutation.",
+        "responses": {
+          "200": {
+            "description": "Bridge status or original receipt. A verified receipt confirms only the file on disk.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PiBridgeReceipt"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Connection, file review or install UUID conflict. Inspect before any further action."
+          }
+        }
+      }
     }
   },
   "components": {
@@ -8912,7 +9024,10 @@
             "pattern": "^$|^#[a-fA-F0-9]{6}$"
           },
           "chat_color": {
-            "type": ["boolean", "null"],
+            "type": [
+              "boolean",
+              "null"
+            ],
             "description": "Omit to preserve the current setting."
           },
           "pinned": {
@@ -10272,6 +10387,131 @@
           "launch_id",
           "window",
           "pane"
+        ]
+      },
+      "PiBridgeStatus": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "enum": [
+              "missing",
+              "outdated",
+              "current"
+            ]
+          },
+          "pi_home": {
+            "type": "string"
+          },
+          "installed_hash": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "connection_revision": {
+            "type": "string"
+          },
+          "destination": {
+            "type": "string"
+          },
+          "bundle_hash": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          }
+        },
+        "required": [
+          "state",
+          "pi_home",
+          "installed_hash",
+          "connection_revision",
+          "destination",
+          "bundle_hash"
+        ]
+      },
+      "PiBridgeInstall": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "connection_revision": {
+            "type": "string"
+          },
+          "destination": {
+            "type": "string"
+          },
+          "bundle_hash": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "expected_hash": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[a-f0-9]{64}$"
+          }
+        },
+        "required": [
+          "id",
+          "connection_revision",
+          "destination",
+          "bundle_hash",
+          "expected_hash"
+        ],
+        "additionalProperties": false
+      },
+      "PiBridgeReceipt": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "connection_revision": {
+            "type": "string"
+          },
+          "destination": {
+            "type": "string"
+          },
+          "bundle_hash": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "expected_hash": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "host": {
+            "type": "string"
+          },
+          "phase": {
+            "enum": [
+              "attempted",
+              "uncertain",
+              "verified"
+            ]
+          },
+          "status": {
+            "$ref": "#/components/schemas/PiBridgeStatus"
+          },
+          "note": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "connection_revision",
+          "destination",
+          "bundle_hash",
+          "expected_hash",
+          "host",
+          "phase"
         ]
       }
     },

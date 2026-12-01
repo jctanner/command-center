@@ -19,6 +19,13 @@
           <label id="ssh-config-label">SSH config file<input id="machine-ssh-config" name="ssh_config" maxlength="4096" autocomplete="off" placeholder="Default OpenSSH configuration"></label>
         </details>
       </fieldset>
+      <section id="machine-pi-bridge" hidden aria-label="Native pi bridge">
+        <h3>Native pi bridge</h3>
+        <p>Inspect or update the bundled extension in the machine account’s default pi home. A current file on disk does not mean a running pi agent has loaded it.</p>
+        <button type="button" id="inspect-pi-bridge">Check pi bridge</button>
+        <button type="button" id="install-pi-bridge" hidden>Install or update bridge…</button>
+        <p id="pi-bridge-feedback" role="status"></p>
+      </section>
       <p id="machine-feedback" role="status" aria-live="polite"></p>
       <button id="reload-machines" type="button" hidden>Reload machine list</button>
       <div class="machine-actions"><button id="test-machine" type="button">Test connection</button><button id="save-machine" type="submit" class="primary">Save machine</button></div>

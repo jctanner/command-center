@@ -8,6 +8,7 @@ Read [AGENTS.md](AGENTS.md) and the [work ledger](docs/work-ledger.md) before st
 - [Milestone 0001: maintainable project records](docs/milestones/0001-maintainable-project-records.md) — complete.
 
 ## Active work
+- [Task 0185: pi bridge management](docs/tasks/done/0185-pi-bridge-management.md) — verified locally, not deployed.
 - [Task 0184: unlinked pi chat](docs/tasks/done/0184-unlinked-pi-chat.md) — verified locally, not deployed.
 - [Task 0183: sandbox chat file links](docs/tasks/done/0183-sandbox-chat-file-links.md) — verified locally, not deployed.
 - [Task 0182: agent card chat color](docs/tasks/done/0182-agent-card-chat-color.md) — verified locally, not deployed.

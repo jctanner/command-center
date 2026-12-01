@@ -45,6 +45,7 @@ Keep a Command Center tab open for desktop notifications. Enabled clients poll i
 
 
 ## Optional native pi status bridge
+See [Manage the native pi bridge](pi-bridge-management.md) to inspect or install the bundled file on a configured machine without restarting pi.
 
 Copy `integrations/pi/command-center.ts` to `~/.pi/agent/extensions/command-center.ts` on the machine running pi (or the `extensions` directory under its `PI_CODING_AGENT_DIR`). Start pi normally. For an existing session, run **`/reload` when idle**; CC does not reload or restart agents automatically. The extension was validated with the installed `@earendil-works/pi-coding-agent` 1.4.0 lifecycle API.
 

@@ -38,3 +38,5 @@ For an explicit **host Goose ACP** request, use the ACP prepare/start routes wit
 For ticket launches, read full detail and include any known `upstream` keys/labels and supplied URLs in the reviewed prompt so the agent knows the external work item. Do not assume the agent can read CC tickets or infer a Jira URL. References are context, not authorization to modify upstream trackers. The frontend launcher includes these automatically; API launch prompts remain explicit.
 
 For durable infrastructure facts and cross-ticket handoff context, use `cc-memory`. Search the shared catalog, follow sourced relationships and include relevant record references plus verification limits in the handoff. Ticket status or historical setup does not establish live state or authorize changes.
+
+If native pi history or status is unverified, use `cc-pi-bridge` to distinguish the installed file from live process evidence. Launch and inventory requests never authorize bridge installation, reload or restart.

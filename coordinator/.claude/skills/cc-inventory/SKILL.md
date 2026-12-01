@@ -12,3 +12,5 @@ Read only files necessary to substantiate the current user goal and recent assis
 Report a compact table: agent/card, machine and tmux target, current goal, observed activity with source/time, project, conversation association and evidence references. Separate unavailable, incomplete and uncertain entries. End with concrete questions or candidate overlap investigations, not automatic actions. Do not save raw conversation contents.
 
 For durable infrastructure facts and cross-ticket handoff context, use `cc-memory`. Search the shared catalog, follow sourced relationships and include relevant record references plus verification limits in the handoff. Ticket status or historical setup does not establish live state or authorize changes.
+
+If native pi history or status is unverified, use `cc-pi-bridge` to distinguish the installed file from live process evidence. Launch and inventory requests never authorize bridge installation, reload or restart.

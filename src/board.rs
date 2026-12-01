@@ -176,6 +176,7 @@ impl Board {
         crate::agent_layout::init(&db)?;
         crate::memory::init(&db)?;
         crate::schedules::init(&db)?;
+        crate::pi_bridge::init(&db)?;
         crate::questions::init(&db)?;
         crate::folder_trust::init(&db)?;
         crate::whiteboard::init(&db)?;

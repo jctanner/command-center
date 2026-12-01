@@ -18,6 +18,7 @@ mod launch;
 mod machines;
 mod memory;
 mod outbox;
+mod pi_bridge;
 mod questions;
 mod queue;
 mod schedules;
@@ -184,6 +185,7 @@ pub fn router(state: Arc<AppState>, web_dir: std::path::PathBuf) -> Router {
         .merge(board::routes())
         .merge(memory::routes())
         .merge(schedules::routes())
+        .merge(pi_bridge::routes())
         .merge(whiteboard::routes())
         .merge(whiteboard_images::routes())
         .merge(whiteboard_events::routes())

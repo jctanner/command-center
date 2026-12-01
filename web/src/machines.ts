@@ -2,6 +2,8 @@ export type Host = { id: string; name: string; remote: boolean; connection_revis
 type Draft = { name: string; ssh: string | null; socket: string | null; ssh_config: string | null; ssh_jump: string | null };
 type ConfiguredHost = Draft & { id: string };
 type Settings = { revision: string; hosts: ConfiguredHost[] };
+type BridgeStatus = { state: 'missing'|'outdated'|'current'; pi_home: string; destination: string; installed_hash: string|null; bundle_hash: string; connection_revision: string };
+type BridgeReceipt = { id: string; phase: string; status?: BridgeStatus; note?: string };
 const el = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 class RequestError extends Error { constructor(message: string, readonly status: number) { super(message); } }
 async function request<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
@@ -21,9 +23,45 @@ export function initMachines(onChange: (hosts: Host[]) => void, onClose:()=>void
   const socket = el<HTMLInputElement>('machine-socket'), sshConfig = el<HTMLInputElement>('machine-ssh-config');
   const feedback = el('machine-feedback'), reload = el('reload-machines');
   let settings: Settings = { revision: '', hosts: [] }, selected: string | undefined, dirty = false, busy = false, operation = 0, savedDraft = '';
+  const bridgePanel=el('machine-pi-bridge'), bridgeFeedback=el('pi-bridge-feedback'), inspectBridge=el<HTMLButtonElement>('inspect-pi-bridge'), installBridge=el<HTMLButtonElement>('install-pi-bridge');
+  let reviewedBridge:BridgeStatus|undefined;
+  function resetBridge(){reviewedBridge=undefined;bridgePanel.hidden=!selected;installBridge.hidden=true;bridgeFeedback.textContent='';}
+  function showBridge(value:BridgeStatus){
+    reviewedBridge=value;
+    bridgeFeedback.textContent=`On disk: ${value.state}. Pi home: ${value.pi_home}. File: ${value.destination}.`;
+    installBridge.hidden=value.state==='current';
+    installBridge.textContent=value.state==='missing'?'Install bridge…':'Update bridge…';
+  }
+  inspectBridge.onclick=()=>{const host=selected;if(!host)return;void run(async()=>{
+    resetBridge();bridgeFeedback.textContent='Checking bridge…';
+    try{showBridge(await request<BridgeStatus>(`/hosts/${encodeURIComponent(host)}/pi-bridge`));}
+    catch(error){bridgeFeedback.textContent=String(error);}
+  });};
+  installBridge.onclick=()=>{
+    const host=selected,value=reviewedBridge;
+    if(!host||!value||dirty||busy||value.state==='current')return;
+    if(!confirm(`${value.state==='missing'?'Install':'Replace'} the bundled pi bridge at ${value.destination} on ${name.value}?\nInstalled SHA-256: ${value.installed_hash||'missing'}\nBundled SHA-256: ${value.bundle_hash}\nNo running agent will be reloaded or restarted.`))return;
+    const bytes=crypto.getRandomValues(new Uint8Array(16));bytes[6]=(bytes[6]&15)|64;bytes[8]=(bytes[8]&63)|128;
+    const id=Array.from(bytes,x=>x.toString(16).padStart(2,'0')).join('').replace(/^(........)(....)(....)(....)(............)$/,'$1-$2-$3-$4-$5');
+    const route=`/hosts/${encodeURIComponent(host)}/pi-bridge`;
+    void run(async()=>{
+      installBridge.hidden=true;reviewedBridge=undefined;bridgeFeedback.textContent=`Installing bridge. Receipt ${id}.`;
+      let receipt:BridgeReceipt;
+      try{receipt=await request<BridgeReceipt>(route,'POST',{id,connection_revision:value.connection_revision,destination:value.destination,expected_hash:value.installed_hash,bundle_hash:value.bundle_hash});}
+      catch(error){
+        try{receipt=await request<BridgeReceipt>(route+'/installs/'+id);}
+        catch{bridgeFeedback.textContent=`${String(error)} Inspect bridge status before doing anything else. Receipt ${id}. No retry was made.`;return;}
+      }
+      if(receipt.phase==='verified'&&receipt.status){
+        showBridge(receipt.status);
+        bridgeFeedback.textContent+=` Verified install ${id}. Run /reload manually in an idle pi pane, then check its live status in Agents.`;
+      }else bridgeFeedback.textContent=`Install ${receipt.phase}. ${receipt.note||'Check the file on disk before any further action.'} Receipt ${id}. No retry was made.`;
+    });
+  };
   function say(text = '', state = '') { feedback.textContent = text; feedback.dataset.state = state; }
   function controls() {
     el<HTMLFieldSetElement>('machine-fields').disabled = busy;
+    inspectBridge.disabled=busy||dirty;installBridge.disabled=busy||dirty;
     for (const id of ['test-machine', 'save-machine', 'add-machine', 'remove-machine', 'confirm-remove', 'cancel-remove', 'reload-machines', 'close-machines']) el<HTMLButtonElement>(id).disabled = busy;
     for (const button of el('machine-list').querySelectorAll<HTMLButtonElement>('button')) button.disabled = busy;
   }
@@ -45,7 +83,7 @@ export function initMachines(onChange: (hosts: Host[]) => void, onClose:()=>void
     operation++; selected = host?.id; dirty = false;
     name.value = host?.name ?? ''; kind.value = host?.ssh ? 'ssh' : 'local'; ssh.value = host?.ssh ?? ''; jump.value = host?.ssh_jump ?? '';
     socket.value = host?.socket ?? ''; sshConfig.value = host?.ssh_config ?? ''; showConnection(); savedDraft = JSON.stringify(draft());
-    el('remove-machine').hidden = !host; el('remove-confirm').hidden = true; reload.hidden = true; say(); list(); name.focus();
+    el('remove-machine').hidden = !host; el('remove-confirm').hidden = true; reload.hidden = true; resetBridge(); say(); list(); name.focus();
   }
   function draft(): Draft {
     const optional = (value: string) => value.trim() || null;
@@ -72,7 +110,7 @@ export function initMachines(onChange: (hosts: Host[]) => void, onClose:()=>void
   function close() { if (canLeave()) { operation++; onClose(); } }
   function canLeave(){if(busy||!discard())return false;dirty=false;return true;}
   el('close-machines').onclick = close;
-  form.oninput = () => { dirty = JSON.stringify(draft()) !== savedDraft; operation++; showConnection(); say(); };
+  form.oninput = () => { dirty = JSON.stringify(draft()) !== savedDraft; operation++; resetBridge(); controls(); showConnection(); say(); };
   el('add-machine').onclick = () => { if (!busy && discard()) fill(); };
   reload.onclick = () => void run(async () => {
     settings = await request<Settings>('/settings/hosts'); list(); reload.hidden = true;
