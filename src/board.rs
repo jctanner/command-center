@@ -126,6 +126,24 @@ fn valid_upstream(entries: &[UpstreamTicket]) -> bool {
                             })))
         })
 }
+#[derive(Clone, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct NextAction {
+    owner: String,
+    text: String,
+}
+impl NextAction {
+    fn valid(&self) -> bool {
+        if self.owner.is_empty() {
+            return self.text.is_empty();
+        }
+        matches!(self.owner.as_str(), "human" | "agent" | "external")
+            && !self.text.trim().is_empty()
+            && self.text.len() <= 500
+            && !self.text.chars().any(char::is_control)
+    }
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 pub(crate) struct Ticket {
     pub id: String,
@@ -135,6 +153,8 @@ pub(crate) struct Ticket {
     pub description: String,
     #[serde(default)]
     pub upstream: Vec<UpstreamTicket>,
+    #[serde(default)]
+    next_action: NextAction,
     pub status: String,
     pub priority: String,
     pub context: Context,
@@ -419,6 +439,7 @@ struct Change {
     title: String,
     description: String,
     upstream: Option<Vec<UpstreamTicket>>,
+    next_action: Option<NextAction>,
     status: String,
     priority: String,
     context: Context,
@@ -432,6 +453,7 @@ fn valid(b: &Change) -> bool {
         && !b.title.chars().any(char::is_control)
         && b.description.len() <= 24000
         && b.upstream.as_deref().is_none_or(valid_upstream)
+        && b.next_action.as_ref().is_none_or(NextAction::valid)
         && STATUSES.contains(&b.status.as_str())
         && ["low", "normal", "high", "urgent"].contains(&b.priority.as_str())
         && b.checklist.len() <= 100
@@ -472,7 +494,7 @@ pub(crate) fn routes() -> Router<Arc<AppState>> {
         .layer(axum::extract::DefaultBodyLimit::max(131072))
 }
 async fn list(State(s): State<Arc<AppState>>) -> Result<Json<Value>, ApiError> {
-    s.board.with(|c|{let mut q=c.prepare("SELECT data FROM tickets WHERE NOT EXISTS (SELECT 1 FROM ticket_deletions d WHERE d.id=tickets.id) ORDER BY rowid DESC LIMIT 1000").map_err(db_error)?;let rows=q.query_map([],|r|r.get::<_,String>(0)).map_err(db_error)?;let mut out=Vec::new();for r in rows{let t:Ticket=serde_json::from_str(&r.map_err(db_error)?).map_err(db_error)?;out.push(json!({"id":t.id,"number":t.number,"revision":t.revision,"title":t.title,"status":t.status,"priority":t.priority,"context":t.context,"updated_at":t.updated_at,"checks":t.checklist.len(),"checked":t.checklist.iter().filter(|c|c.done).count(),"run":t.runs.last().map(|r|json!({"id":r.id,"released":r.released,"checked_at":r.checked_at,"result":r.result}))}));}Ok(Json(json!({"tickets":out})))}).await
+    s.board.with(|c|{let mut q=c.prepare("SELECT data FROM tickets WHERE NOT EXISTS (SELECT 1 FROM ticket_deletions d WHERE d.id=tickets.id) ORDER BY rowid DESC LIMIT 1000").map_err(db_error)?;let rows=q.query_map([],|r|r.get::<_,String>(0)).map_err(db_error)?;let mut out=Vec::new();for r in rows{let t:Ticket=serde_json::from_str(&r.map_err(db_error)?).map_err(db_error)?;out.push(json!({"id":t.id,"number":t.number,"revision":t.revision,"title":t.title,"status":t.status,"priority":t.priority,"next_action":t.next_action,"context":t.context,"updated_at":t.updated_at,"checks":t.checklist.len(),"checked":t.checklist.iter().filter(|c|c.done).count(),"run":t.runs.last().map(|r|json!({"id":r.id,"released":r.released,"checked_at":r.checked_at,"result":r.result}))}));}Ok(Json(json!({"tickets":out})))}).await
 }
 async fn detail(
     State(s): State<Arc<AppState>>,
@@ -547,6 +569,7 @@ async fn save(
                     title: String::new(),
                     description: String::new(),
                     upstream: Vec::new(),
+                    next_action: NextAction::default(),
                     status: String::new(),
                     priority: String::new(),
                     context: Context::default(),
@@ -566,6 +589,7 @@ async fn save(
             t.title = b.title.trim().into();
             t.description = b.description;
             if let Some(upstream) = b.upstream { t.upstream = upstream; }
+            if let Some(action) = b.next_action { t.next_action = action; }
             t.status = b.status;
             t.priority = b.priority;
             t.context = b.context;
@@ -941,6 +965,7 @@ mod tests {
                 title: "Task".into(),
                 description: "Markdown".into(),
                 upstream: Vec::new(),
+                next_action: NextAction::default(),
                 status: "ready".into(),
                 priority: "normal".into(),
                 context: Context::default(),

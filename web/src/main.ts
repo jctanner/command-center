@@ -1,3 +1,4 @@
+import {NeedsYou} from './needs-you';
 import {SchedulesWorkspace} from './schedules';
 import {MemoryWorkspace} from './memory';
 import {initializeThemes} from './themes';
@@ -76,6 +77,8 @@ const attention = new AttentionQueue(openTicketTerminal,async target=>{
   try{await files.openDocument(target.host,target.path,target.connection);}catch(error){notice(String(error));}
 },host=>{if(!settingsWorkspace.newContainerProfile(host))return false;navigateWorkspace('settings');return currentWorkspace()==='settings';});
 const board = new TicketBoard(openTicketTerminal,async(host,path)=>{el('toggle-files').click();await ensureFiles('workspace');files?.openLocation(host,path);},async target=>{el('show-queue').click();await attention.openTarget(target);});
+const needsYou=new NeedsYou(async target=>{navigateWorkspace('queue');if(currentWorkspace()==='queue')await attention.openTarget(target);},async id=>{navigateWorkspace('board');if(currentWorkspace()==='board')await board.open(id);});
+for(const id of ['agents-needs-you','tickets-needs-you']){const button=el<HTMLButtonElement>(id);button.onclick=()=>needsYou.open(button);}
 el('ticket-from-terminal').onclick=()=>{const w=currentWindow(),pane=w?.panes.find(p=>p.active),session=sessions.find(s=>s.id===selection().session);void board.create({host:hostId,session:session?.id||'',session_name:session?.name||'',window:w?.id||'',window_number:w?.index,window_name:w?.name||'',pane:pane?.id||'',path:pane?.cwd||''});};
 document.addEventListener('cc-create-ticket',((event:CustomEvent<Partial<TicketContext>>)=>{void board.create(event.detail);}) as EventListener);
 let activeConnection = '', requestedWindow = '', lastRender = ''; 

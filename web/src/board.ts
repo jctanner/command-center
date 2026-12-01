@@ -6,7 +6,8 @@ type Result={folder_trust?:{folder:string;title:string}|null;identity?:string;co
 type Run={pre_trust?:boolean;python_venv?:string|null;approval_policy?:string|null;target_session?:string|null;target_session_name?:string|null;id:string;host:string;endpoint:string;project:string;provider:string;model?:string|null;prompt:string;created_at:number;checked_at?:number;result?:Result|null;released:boolean};
 type Check={id:string;text:string;done:boolean};
 type UpstreamTicket={label:string;url:string};
-type Ticket={upstream?:UpstreamTicket[];id:string;number:number;revision:string;title:string;description:string;status:string;priority:string;context:TicketContext;checklist:Check[];runs:Run[];updated_at:number};
+type NextAction={owner:string;text:string};
+type Ticket={next_action?:NextAction;upstream?:UpstreamTicket[];id:string;number:number;revision:string;title:string;description:string;status:string;priority:string;context:TicketContext;checklist:Check[];runs:Run[];updated_at:number};
 type Card=Pick<Ticket,'id'|'number'|'revision'|'title'|'status'|'priority'|'context'|'updated_at'>&{checks:number;checked:number;run?:Run|null};
 type Prepared={pre_trust?:boolean;python_venv?:string|null;approval_policy?:string|null;token:string;launch_id:string;project:string;provider:string;model?:string|null};
 const statuses=[['backlog','Backlog'],['ready','Ready'],['in_progress','In progress'],['review','Review'],['blocked','Blocked'],['done','Done']];
@@ -29,7 +30,8 @@ export class TicketBoard {
   this.search.type='search';this.search.placeholder='Filter tickets';this.search.setAttribute('aria-label','Filter tickets');this.search.oninput=()=>this.render();this.filter.options[0].textContent='All statuses';this.filter.onchange=()=>this.render();this.sort.onchange=()=>this.render();
   const views=e('div');views.className='ticket-view-switch';views.setAttribute('role','group');views.setAttribute('aria-label','Ticket view');this.boardView.setAttribute('aria-label','Board view');this.listView.setAttribute('aria-label','List view');views.append(this.boardView,this.listView);
   const refresh=button('Refresh board',()=>void this.refresh());refresh.className='ticket-refresh';refresh.setAttribute('aria-label','Refresh board');
-  this.feedback.setAttribute('role','status');heading.append(e('h1','Tickets'),views,button('New ticket',()=>void this.create()),this.search,this.filter,this.sort,refresh);
+  const needsYou=button('Needs You',()=>{});needsYou.id='tickets-needs-you';needsYou.setAttribute('aria-haspopup','dialog');
+  this.feedback.setAttribute('role','status');heading.append(e('h1','Tickets'),views,button('New ticket',()=>void this.create()),needsYou,this.search,this.filter,this.sort,refresh);
   this.lanes.className='board-lanes';this.root.append(heading,this.feedback,this.lanes);
   this.dialog.className='ticket-dialog';this.dialog.setAttribute('aria-label','Ticket');this.editor.className='ticket-editor';this.detailFeedback.setAttribute('role','status');this.dialog.append(this.editor);document.body.append(this.dialog);
   this.dialog.addEventListener('close',()=>{this.detailRequest++;this.titleObserver?.disconnect();});
@@ -107,7 +109,7 @@ export class TicketBoard {
  private browseTicket(direction:number){if(!this.current||this.busy)return;const tickets=this.filteredTickets(),index=tickets.findIndex(t=>t.id===this.current!.id),next=tickets[index+direction];if(index>=0&&next)void this.open(next.id);}
  private async move(t:Card,status:string){try{await this.request(`tickets/${t.id}/move`,{revision:t.revision,status});await this.refresh();}catch(x){this.feedback.textContent=String(x);}}
  async create(context:Partial<TicketContext>={}){if(this.dialog.open)return;this.descriptionEditing=true;this.detailRequest++;this.current=undefined;this.draft={id:uuid(),number:0,revision:'',title:'',description:'',upstream:[],status:'backlog',priority:'normal',context:{...empty(),...context},checklist:[],runs:[],updated_at:0};this.dirty=false;this.drawDetail();this.dialog.showModal();this.editor.querySelector<HTMLTextAreaElement>('[aria-label="Ticket title"]')?.focus();}
- private async open(id:string){
+ async open(id:string){
   if(this.busy||this.dirty&&this.dialog.open&&!confirm('Discard unsaved ticket changes?'))return;
   const request=++this.detailRequest;
   try{const ticket=await this.request<Ticket>(`tickets/${id}`);if(request!==this.detailRequest)return;this.current=ticket;this.draft=structuredClone(ticket);this.descriptionEditing=false;this.dirty=false;this.drawDetail();this.render();if(!this.dialog.open)this.dialog.showModal();}
@@ -153,13 +155,20 @@ export class TicketBoard {
   }add.disabled=(t.upstream?.length||0)>=20;};
   const add=button('Add upstream ticket',()=>{(t.upstream??=[]).push({label:'',url:''});changed();drawUpstream();references.querySelector<HTMLInputElement>('.ticket-upstream-row:last-child input')?.focus();});
   upstream.append(references,add);drawUpstream();
-  sidebar.append(context);main.append(savedParent,previewButton,preview,upstream,checklist);
+  const nextAction=t.next_action??={owner:'',text:''};
+  const owner=select([['','No next action'],['human','You'],['agent','Agent'],['external','External dependency']],'Waiting on');
+  owner.value=nextAction.owner;
+  const ownerField=e('label','Waiting on');ownerField.append(owner);
+  const action=input('Next action',nextAction.text,v=>nextAction.text=v);action.maxLength=500;
+  action.required=!!owner.value;action.disabled=!owner.value;
+  owner.onchange=()=>{nextAction.owner=owner.value;action.disabled=!owner.value;action.required=!!owner.value;if(!owner.value){nextAction.text='';action.value='';}changed();};
+  sidebar.append(ownerField,action.closest('label')!,context);main.append(savedParent,previewButton,preview,upstream,checklist);
   const run=this.editor.querySelector('.ticket-run');if(run)main.append(run);
   layout.append(main,sidebar);this.editor.replaceChildren(header,layout,actions);this.updateTrustNotice();
 
  }
  private updateTrustNotice(){for(const p of this.editor.querySelectorAll<HTMLElement>('[data-ticket-trust]')){const a=this.activity[p.dataset.ticketTrust!];p.textContent=a?.state==='awaiting_trust'?`${a.folder_trust?.title||'Needs folder trust'}. Open this agent in Agents to review and answer.`:a?.state?`Live agent state: ${a.state}. See Agents for current details.`:p.dataset.fallback||'';}}
- private async save(){const t=this.draft;if(!t||this.busy)return;this.detailRequest++;this.busy=true;const controls=[...this.editor.querySelectorAll<HTMLInputElement|HTMLSelectElement|HTMLTextAreaElement|HTMLButtonElement>('input,select,textarea,button')].map(n=>[n,n.disabled] as const);for(const [n] of controls)n.disabled=true;this.detailFeedback.textContent='Saving…';try{const saved=await this.request<Ticket>('tickets',{id:t.id,revision:t.revision||null,title:t.title,description:t.description,upstream:t.upstream||[],status:t.status,priority:t.priority,context:t.context,checklist:t.checklist,host_revision:this.hosts.find(h=>h.id===t.context.host)?.connection_revision||null});this.current=saved;this.draft=structuredClone(saved);this.dirty=false;this.drawDetail();this.detailFeedback.textContent='Saved';await this.refresh();}catch(x){this.detailFeedback.textContent=String(x);}finally{this.busy=false;for(const [n,disabled] of controls)if(n.isConnected)n.disabled=disabled;}}
+ private async save(){const t=this.draft;if(!t||this.busy)return;this.detailRequest++;this.busy=true;const controls=[...this.editor.querySelectorAll<HTMLInputElement|HTMLSelectElement|HTMLTextAreaElement|HTMLButtonElement>('input,select,textarea,button')].map(n=>[n,n.disabled] as const);for(const [n] of controls)n.disabled=true;this.detailFeedback.textContent='Saving…';try{const saved=await this.request<Ticket>('tickets',{id:t.id,revision:t.revision||null,title:t.title,description:t.description,upstream:t.upstream||[],next_action:t.next_action,status:t.status,priority:t.priority,context:t.context,checklist:t.checklist,host_revision:this.hosts.find(h=>h.id===t.context.host)?.connection_revision||null});this.current=saved;this.draft=structuredClone(saved);this.dirty=false;this.drawDetail();this.detailFeedback.textContent='Saved';await this.refresh();}catch(x){this.detailFeedback.textContent=String(x);}finally{this.busy=false;for(const [n,disabled] of controls)if(n.isConnected)n.disabled=disabled;}}
  private async check(t:Ticket){if(this.dirty){this.detailFeedback.textContent='Save ticket edits before checking the launch.';return;}try{await this.request(`tickets/${t.id}/check`,{revision:t.revision});await this.open(t.id);await this.refresh();}catch(x){this.detailFeedback.textContent=String(x);}}
  private async release(t:Ticket){if(this.dirty){this.detailFeedback.textContent='Save ticket edits first.';return;}try{await this.request(`tickets/${t.id}/release`,{revision:t.revision});await this.open(t.id);await this.refresh();}catch(x){this.detailFeedback.textContent=String(x);}}
  private async navigate(t:Ticket,kind:string){if(this.dirty){this.detailFeedback.textContent='Save your ticket changes before opening a linked workspace.';return;}try{const v=await this.request<{host:string;path:string;terminal?:QueueTarget;agent_current?:boolean}>(`tickets/${t.id}/target`);if(kind==='files'){if(!v.path)throw Error('No directory linked to this ticket.');await this.files(v.host,v.path);this.dialog.close();}else{if(kind==='agent'&&v.agent_current===false)throw Error('Check launch to verify the original agent process, or use its terminal context to inspect it.');if(!v.terminal)throw Error('The saved tmux target is no longer available. Its context is retained in the ticket.');await(kind==='agent'?this.agent(v.terminal):this.terminal(v.terminal));this.dialog.close();}}catch(x){this.detailFeedback.textContent=String(x);}}

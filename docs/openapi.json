@@ -5047,6 +5047,9 @@
               "$ref": "#/components/schemas/UpstreamTicket"
             },
             "description": "External upstream tickets, primarily Jira. Explicit [] clears references; omission on update preserves existing values. No tracker requests are performed."
+          },
+          "next_action": {
+            "$ref": "#/components/schemas/TicketNextAction"
           }
         },
         "description": "POST creates when revision is omitted/null; updates when revision is present. Updates replace ALL editable fields. Do not send number, timestamps, runs or other response-only fields. UTF-8 byte limits can be stricter than JSON Schema maxLength. Context/checklist omissions are invalid. Unknown fields are rejected.",
@@ -5122,6 +5125,9 @@
               "$ref": "#/components/schemas/UpstreamTicket"
             },
             "description": "External upstream tickets, primarily Jira. Explicit [] clears references; omission on update preserves existing values. No tracker requests are performed."
+          },
+          "next_action": {
+            "$ref": "#/components/schemas/TicketNextAction"
           }
         },
         "required": [
@@ -5137,7 +5143,8 @@
           "runs",
           "created_at",
           "updated_at",
-          "upstream"
+          "upstream",
+          "next_action"
         ]
       },
       "TicketSummary": {
@@ -5218,6 +5225,9 @@
                 "type": "null"
               }
             ]
+          },
+          "next_action": {
+            "$ref": "#/components/schemas/TicketNextAction"
           }
         },
         "required": [
@@ -5231,7 +5241,8 @@
           "updated_at",
           "checks",
           "checked",
-          "run"
+          "run",
+          "next_action"
         ]
       },
       "TicketList": {
@@ -10513,6 +10524,29 @@
           "host",
           "phase"
         ]
+      },
+      "TicketNextAction": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "owner",
+          "text"
+        ],
+        "properties": {
+          "owner": {
+            "enum": [
+              "",
+              "human",
+              "agent",
+              "external"
+            ]
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 500
+          }
+        },
+        "description": "Explicitly recorded ticket next action. Both fields empty clears it. Otherwise owner and nonblank text are required (500 UTF-8 bytes maximum). It is not inferred from ticket status or prose."
       }
     },
     "responses": {

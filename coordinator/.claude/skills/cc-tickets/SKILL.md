@@ -22,3 +22,5 @@ Launch preparation, launch, check and release are separately documented capabili
 For an explicit human request to start an agent for a ticket, use `cc-launch` and the coordinator launch playbook. This is a separate authorized workflow; no ticket CRUD operation implies launch consent.
 
 For durable infrastructure facts and cross-ticket handoff context, use `cc-memory`. Search the shared catalog, follow sourced relationships and include relevant record references plus verification limits in the handoff. Ticket status or historical setup does not establish live state or authorize changes.
+
+For Needs You, read the ticket's explicit `next_action` metadata before summarizing who is waiting. A blocked or review status, chat excerpt, or stale description is not proof that the human must act. On an authorized ticket update, set `next_action: {"owner":"human","text":"Exact action needed"}` only when the action and owner are explicit. Use `agent` or `external` for other owners. Omit the field to preserve it, or send both fields empty to clear it when it is resolved. This metadata does not authorize any underlying action.
