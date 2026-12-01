@@ -34,6 +34,13 @@ test('mobile preview, save paused by default, and read run history',async({page}
  const pane=page.locator('#schedules-pane');await expect(pane).toBeVisible();
  await pane.getByRole('button',{name:'New schedule'}).click();
  const edit=page.getByRole('dialog',{name:'Schedule editor'});await expect(edit).toBeVisible();
+ for(const [width,padding] of [[393,'16px'],[1440,'22px'],[393,'16px']] as const){
+  await page.setViewportSize({width,height:852});
+  for(const edge of ['top','right','bottom','left'])await expect(edit).toHaveCSS('padding-'+edge,padding);
+  const bounds=await edit.boundingBox();
+  expect(bounds!.x).toBeGreaterThanOrEqual(12);
+  expect(bounds!.x+bounds!.width).toBeLessThanOrEqual(width-12);
+ }
  await edit.getByLabel('Name',{exact:true}).fill('Weekday report');
  await edit.getByLabel('IANA timezone').fill('America/New_York');
  await edit.getByRole('button',{name:'Preview next runs'}).click();

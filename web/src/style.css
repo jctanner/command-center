@@ -1294,7 +1294,8 @@ button:disabled { opacity: .5; cursor: default; }
 .schedules-list { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(18rem,100%),1fr)); gap:12px; }
 .schedules-list article { border:1px solid var(--cc-border); padding:12px; border-radius:6px; overflow-wrap:anywhere; }
 .schedules-list button + button { margin-left:6px; }
-#schedules-pane dialog { width:min(40rem,94vw); max-height:90dvh; overflow:auto; }
+#schedules-pane dialog { width:min(40rem,calc(100vw - 24px)); max-height:90dvh; box-sizing:border-box; overflow:auto; padding:22px; }
+@media (max-width:900px), (pointer:coarse) and (max-width:1100px) { #schedules-pane dialog { padding:16px; } }
 #schedules-pane dialog label:not([hidden]) { display:flex; flex-direction:column; gap:4px; margin:8px 0; }
 #schedules-pane dialog input,#schedules-pane dialog textarea { min-width:0; }
 #schedules-pane p { overflow-wrap:anywhere; }
