@@ -649,7 +649,15 @@ export class AttentionQueue {
       this.context.textContent = data.context;
       const sendReason = data.provider !== 'pi' && !data.approval && !data.folder_trust && compactClient() && data.send_reason ? (data.attention ? 'Awaiting approval. Respond from a desktop terminal.' : 'Messaging is unavailable here. Use a desktop terminal.') : data.send_reason;
       this.detailFeedback.textContent = sendReason || (previous?.instance && previous.instance !== data.instance ? 'Agent process changed. Drafts for the previous process have been kept separately.' : data.activity?.reason || 'Provider status unknown.');
-      this.chatNotice.hidden = !!data.approval || !data.send_reason; this.chatNotice.textContent = sendReason || '';
+      const unlinkedPi = data.provider === 'pi' && !data.folder_trust && ['none','project'].includes(data.association);
+      const historyWarning = unlinkedPi
+        ? (data.association === 'project'
+            ? 'Showing project history, not a verified transcript of this running pi pane.'
+            : 'Live pi history is not linked. An empty chat does not mean the agent is idle or that it has not replied.')
+          + ' Check the tmux pane for current output.'
+        : '';
+      this.chatNotice.textContent = [historyWarning, !data.approval ? sendReason : ''].filter(Boolean).join(' ');
+      this.chatNotice.hidden = !this.chatNotice.textContent;
       this.historyBadge.hidden=data.association!=='project';
       this.subtitle.textContent = `${h.name} · ${projectName(item.project)}${data.association === 'project' ? ' · Project history' : ''}`;
       const badge = stateBadge(this.currentActivity()); this.activityBadge.replaceWith(badge); this.activityBadge = badge;
@@ -686,7 +694,7 @@ export class AttentionQueue {
           detail?.querySelector('summary')?.focus({preventScroll:true});
         }
         if (data.activity_limited) this.history.prepend(node('p', 'Some older activity is omitted from this page. Message history is unchanged.'));
-        if (!entries.length) {const empty=node('p', data.folder_trust?'Conversation history will appear after the folder-trust step.':data.pending_codex_session&&!data.selected?'New Codex session. Send its first message here; no terminal message is required.':data.selected ? 'No native conversation messages yet.' : data.conversations.length ? 'Select a conversation to read its history.' : 'No conversation log found for this project. Live terminal context is available below.');empty.className='agent-history-empty';this.history.append(empty);}
+        if (!entries.length) {const empty=node('p', data.folder_trust?'Conversation history will appear after the folder-trust step.':data.pending_codex_session&&!data.selected?'New Codex session. Send its first message here; no terminal message is required.':data.selected ? 'No native conversation messages yet.' : data.conversations.length ? (unlinkedPi ? 'Choose a project conversation to browse its history. It may belong to a different pi session.' : 'Select a conversation to read its history.') : 'No conversation log found for this project. Live terminal context is available below.');empty.className='agent-history-empty';this.history.append(empty);}
       }
       if (!data.history_unchanged && !data.selected && data.conversations.length && !data.pending_codex_session) {
         const choose = node('button', 'Choose conversation'); choose.onclick = () => { this.detailsPanel.open(); this.conversationSelect.focus(); }; this.history.append(choose);

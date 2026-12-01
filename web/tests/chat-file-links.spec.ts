@@ -4,7 +4,7 @@ let dir:string,base:string,backend:ChildProcess;
 test.beforeAll(async()=>{dir=mkdtempSync(join(tmpdir(),'cc-background-'));const config=join(dir,'config.toml');writeFileSync(config,'[[hosts]]\nid="remote"\nname="Download fixture"\nsocket='+JSON.stringify(join(dir,'tmux.sock'))+'\n');const s=createServer();const port=await new Promise<number>(r=>s.listen(0,'127.0.0.1',()=>r((s.address() as {port:number}).port)));await new Promise<void>(r=>s.close(()=>r()));base=`http://127.0.0.1:${port}`;backend=spawn(resolve(process.env.CC_BINARY||'../target/release/command-center'),['--listen',base.slice(7),'--config',config,'--web-dir',resolve(process.env.CC_WEB_DIR||'dist-next')],{env:{...process.env,HOME:dir},stdio:'ignore'});await expect.poll(async()=>{try{return(await fetch(base+'/api/v1/health')).status}catch{return 0}}).toBe(200);});
 test.afterAll(async()=>{if(backend&&backend.exitCode===null){const exit=new Promise<void>(r=>backend.once('exit',()=>r()));backend.kill('SIGTERM');await exit;}if(dir)rmSync(dir,{recursive:true,force:true});});
 
-async function fixture(page:any,{staleTarget=false,staleResponse=false,artifacts=false,acp=false,chatProject='/remote/project',contextMessages=undefined,expectedLinks=undefined,provider='codex'}:any={}){
+async function fixture(page:any,{staleTarget=false,staleResponse=false,artifacts=false,acp=false,chatProject='/remote/project',contextMessages=undefined,expectedLinks=undefined,provider='codex',history=undefined}:any={}){
  const reads:any[]=[],traffic:string[]=[],writes:string[]=[];const hosts=[{id:'local',name:'Local machine',connection_revision:'rev-local',remote:false},{id:'remote',name:'Remote machine',connection_revision:'rev-remote',remote:true}];const now=Math.floor(Date.now()/1000);if(artifacts||acp)hosts[1].connection_revision=(await(await fetch(base+'/api/v1/hosts')).json())[0].connection_revision;
  let markdown='[Results](/remote/project/reports/RESULT.md) · [Relative](reports/RESULT.md#summary)\n\n[Web](https://example.com/docs) [Mail](mailto:user@example.com) [Fragment](#/terminal) [Network](//file-spy.invalid/a) [Scheme](javascript:alert(1)) [Encoded](javascript%3Aalert(1)) [File](file:///etc/passwd) [UNC](%2F%2Ffile-spy.invalid/a) [Control](/remote/%00bad) [Backslash](%5C%5Cserver%5Cshare) [Malformed](reports/%ZZ.md)';
  markdown+='\n\n`/remote/project/demo.html` · `reports/index.htm` · `console.log(x)` · `https://example.com/demo.html` · `~/demo.html` · `C:\\demo.html` · `x = demo.html`\n\n```text\n/remote/project/fenced.html\n```';
@@ -13,7 +13,7 @@ async function fixture(page:any,{staleTarget=false,staleResponse=false,artifacts
  if(artifacts)markdown+='\n\n[Video]('+join(dir,'demo.mp4')+') · `/remote/project/videos/demo clip #1.mp4` · /remote/project/demo.webm';
  await page.route('**/api/v1/hosts', (r:any)=>r.fulfill({json:hosts}));await page.route('**/api/v1/agents/outbox',(r:any)=>r.fulfill({json:{entries:[]}}));
  await page.route('**/api/v1/queue',(r:any)=>r.fulfill({json:{checked_at:now,hosts:[{...hosts[1],connection_revision:staleTarget?'old-revision':hosts[1].connection_revision,error:null,limited:false,items:[{id:'file-agent',session:'$0',session_name:'fixture',window:'@0',window_name:'fixture',pane:'%0',project:chatProject,agent:provider,...(acp?{acp:{broker:'file-fixture',instance:'file-fixture-instance',endpoint:'fixture-endpoint',conversation:'file-session'}}:{} ),prompt:'Live agent',context:'',status:'live',attention:{instance:'process'}}]}]}}));
- await page.route('**/agents/conversation?*',(r:any)=>r.fulfill({json:{instance:'process',provider,project:chatProject,context:'',selected:'conversation',association:'process',conversations:[],messages:contextMessages||[{id:'1',role:'assistant',text:markdown,timestamp:''}],send_available:false,attention:false}}));
+ await page.route('**/agents/conversation?*',(r:any)=>r.fulfill({json:{instance:'process',provider,project:chatProject,context:'',selected:'conversation',association:'process',conversations:[],messages:contextMessages||[{id:'1',role:'assistant',text:markdown,timestamp:''}],send_available:false,attention:false,...history}}));
  await page.route('**/api/v1/hosts/*/projects',(r:any)=>{const host=hosts.find(h=>h.id===new URL(r.request().url()).pathname.split('/')[4])!;return r.fulfill({json:{host:host.id,connection_revision:host.connection_revision,revision:'projects',projects:[{path:host.id==='remote'?'/remote/project':'/local/project',name:'Project',pinned:true}]}});});
  await page.route('**/api/v1/hosts/*/inventory',(r:any)=>r.fulfill({json:{sessions:[]}}));
  await page.route('**/api/v1/hosts/*/fs?*',(r:any)=>{const u=new URL(r.request().url()),host=hosts.find(h=>h.id===u.pathname.split('/')[4])!;return r.fulfill({json:{host:host.id,connection_revision:host.connection_revision,path:u.searchParams.get('path')||'/remote/project',entries:[],truncated:false,unsupported_names:0}});});
@@ -81,4 +81,15 @@ for(const acp of [false,true])test(`sandbox Markdown links use the agent machine
  await page.keyboard.press('Escape');
  await history.getByRole('button',{name:'Open Notes in Files on Remote machine',exact:true}).click();
  await expect.poll(()=>reads.at(-1)?.path).toBe('/remote/project/notes.md');expect(reads.at(-1)?.host).toBe('remote');
+});
+
+
+for(const width of [1440,393])test(`unlinked pi distinguishes project history from live output at ${width}px`,async({page})=>{
+ await page.setViewportSize({width,height:852});
+ const {traffic}=await fixture(page,{provider:'pi',expectedLinks:0,history:{association:'none',selected:null,messages:[],conversations:[{id:'first'},{id:'second'}],send_available:true}});
+ await expect(page.getByText(/Live pi history is not linked/)).toBeVisible();
+ await expect(page.getByText(/It may belong to a different pi session/)).toBeVisible();
+ const chooser=page.getByRole('button',{name:'Choose conversation',exact:true});await chooser.click();
+ const history=page.getByLabel('Conversation history',{exact:true});await expect(history).toHaveValue('');
+ expect(traffic).toEqual([]);
 });
