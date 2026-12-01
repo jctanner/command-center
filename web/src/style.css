@@ -1307,3 +1307,8 @@ button:disabled { opacity: .5; cursor: default; }
 .needs-you-dialog section { margin-top:18px; }
 .needs-you-dialog article { border-top:1px solid var(--cc-border);padding:10px 0;overflow-wrap:anywhere; }
 .needs-you-dialog article p { margin:6px 0; }
+
+.ticket-run-history { min-width:0; overflow-wrap:anywhere; }
+.ticket-run-history > details { padding:10px 12px; border:1px solid var(--cc-border); border-radius:8px; margin:8px 0; }
+.ticket-run-history summary { cursor:pointer; }
+.ticket-run-history pre { white-space:pre-wrap; overflow-wrap:anywhere; }

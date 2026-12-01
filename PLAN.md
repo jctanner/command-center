@@ -9,6 +9,7 @@ Read [AGENTS.md](AGENTS.md) and the [work ledger](docs/work-ledger.md) before st
 
 ## Active work
 - [Task 0189: schedule editor padding](docs/tasks/done/0189-schedule-dialog-padding.md) — verified locally, not deployed.
+- [Task 0188: ticket run history](docs/tasks/done/0188-ticket-run-history.md) — verified locally, not deployed.
 - [Task 0187: Needs You dialog padding](docs/tasks/done/0187-needs-you-dialog-padding.md) — verified locally, not deployed.
 - [Task 0186: Needs You](docs/tasks/done/0186-needs-you.md) — verified locally, not deployed.
 - [Task 0185: pi bridge management](docs/tasks/done/0185-pi-bridge-management.md) — verified locally, not deployed.

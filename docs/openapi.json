@@ -4766,6 +4766,27 @@
       "RunResult": {
         "type": "object",
         "properties": {
+          "verified_conversation": {
+            "type": "object",
+            "description": "First process-linked conversation verified on the original launch. Historical, not a live-process grant.",
+            "properties": {
+              "session": {"type": "string"},
+              "candidate_id": {"type": "string", "pattern": "^[a-fA-F0-9]{64}$"},
+              "verified_at": {"type": "integer"}
+            },
+            "required": ["session", "candidate_id"]
+          },
+          "recorded_target": {
+            "type": "object",
+            "description": "First recorded tmux identifiers, retained for historical reference only.",
+            "properties": {
+              "session": {"type": "string"},
+              "session_name": {"type": ["string", "null"]},
+              "window": {"type": "string"},
+              "pane": {"type": "string"}
+            },
+            "required": ["session", "window", "pane"]
+          },
           "found": {
             "type": "boolean"
           },

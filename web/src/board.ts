@@ -2,7 +2,7 @@ import type {Host} from './machines';
 import {compactClient} from './layout';
 import type {QueueTarget} from './queue';
 export type TicketContext={host:string;endpoint?:string|null;session:string;session_name:string;window:string;window_number?:number|null;window_name:string;pane:string;path:string;provider:string;model:string;conversation:string};
-type Result={folder_trust?:{folder:string;title:string}|null;identity?:string;conversation?:string;replacement?:boolean;found?:boolean;running?:boolean;exited?:boolean;session?:string;window?:string;pane?:string;provider?:string;project?:string};
+type Result={recorded_target?:{session:string;session_name?:string;window:string;pane:string};session_name?:string;verified_conversation?:{session:string;candidate_id:string;verified_at?:number};folder_trust?:{folder:string;title:string}|null;identity?:string;conversation?:string;replacement?:boolean;found?:boolean;running?:boolean;exited?:boolean;session?:string;window?:string;pane?:string;provider?:string;project?:string};
 type Run={pre_trust?:boolean;python_venv?:string|null;approval_policy?:string|null;target_session?:string|null;target_session_name?:string|null;id:string;host:string;endpoint:string;project:string;provider:string;model?:string|null;prompt:string;created_at:number;checked_at?:number;result?:Result|null;released:boolean};
 type Check={id:string;text:string;done:boolean};
 type UpstreamTicket={label:string;url:string};
@@ -164,6 +164,27 @@ export class TicketBoard {
   owner.onchange=()=>{nextAction.owner=owner.value;action.disabled=!owner.value;action.required=!!owner.value;if(!owner.value){nextAction.text='';action.value='';}changed();};
   sidebar.append(ownerField,action.closest('label')!,context);main.append(savedParent,previewButton,preview,upstream,checklist);
   const run=this.editor.querySelector('.ticket-run');if(run)main.append(run);
+  if(t.runs.length){
+   const history=e('section');history.className='ticket-run-history';history.append(e('h3','Run history'));
+   for(const run of [...t.runs].reverse()){
+    const item=e('details');const result=run.result;
+    const phase=run.released?'Released':result?.replacement?'Original process replaced':result?.exited?'Exited at last check':result?.found===false?'Not found at last check':result?.running?'Running at last check':'Unverified';
+    item.append(e('summary',`${new Date(run.created_at*1000).toLocaleString()} · ${this.hostName(run.host)} · ${run.provider} · ${phase}`));
+    item.append(e('p',`${run.model||'Harness default'} · ${run.project}`),e('p',`Launch ID: ${run.id}`));
+    const target=result?.recorded_target||result;
+    if(target?.session)item.append(e('p',`Recorded tmux target: ${target.session_name||target.session} · ${target.window||'—'} · ${target.pane||'—'}`));
+    if(result?.verified_conversation){
+     item.append(e('p',`Verified original session: ${result.verified_conversation.session}`));
+     item.append(e('p',`Conversation selector ID: ${result.verified_conversation.candidate_id}`));
+    }else if(result?.conversation)item.append(e('p',`Recorded session (not independently verified): ${result.conversation}`));
+    else item.append(e('p','No verified conversation was captured. Check the original launch while the agent is still running.'));
+    if(run.checked_at)item.append(e('p',`Last checked ${new Date(run.checked_at*1000).toLocaleString()}`));
+    const prompt=e('details');prompt.append(e('summary','Submitted prompt'),e('pre',run.prompt));item.append(prompt);
+    history.append(item);
+   }
+   main.append(history);
+  }
+
   layout.append(main,sidebar);this.editor.replaceChildren(header,layout,actions);this.updateTrustNotice();
 
  }

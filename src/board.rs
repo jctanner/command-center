@@ -326,6 +326,23 @@ impl Board {
                     result["conversation"] = previous["conversation"].clone();
                 }
             }
+            // A receipt check can outlive the original pane. Keep its
+            // verified association and target as historical evidence only.
+            let previous = r.result.as_ref();
+            if let Some(verified) = previous.and_then(|v| v.get("verified_conversation")) {
+                result["verified_conversation"] = verified.clone();
+            } else if result["replacement"] == true || result["found"] != true || !result["identity"].is_string() {
+                result.as_object_mut().unwrap().remove("verified_conversation");
+            } else if result["verified_conversation"].is_object() {
+                result["verified_conversation"]["verified_at"] = json!(now());
+            }
+            if let Some(target) = previous.and_then(|v| v.get("recorded_target")) {
+                result["recorded_target"] = target.clone();
+            } else if result["found"] == true && result["replacement"] != true
+                && result["session"].is_string() && result["window"].is_string() && result["pane"].is_string()
+            {
+                result["recorded_target"] = json!({"session":result["session"],"session_name":result["session_name"],"window":result["window"],"pane":result["pane"]});
+            }
             if !r.card_initialized
                 && result["replacement"] != true
                 && let (Some(name), Some(instance), Some(session), Some(window), Some(pane)) = (
@@ -411,6 +428,18 @@ fn safe_result(v: &Value) -> Value {
         if let Some(v) = v.get(key) {
             result[key] = v.clone();
         }
+    }
+    let verified = &v["verified_conversation"];
+    if let (Some(session), Some(candidate)) = (
+        verified["session"].as_str(),
+        verified["candidate_id"].as_str(),
+    ) && !session.is_empty()
+        && session.len() <= 256
+        && !session.chars().any(char::is_control)
+        && candidate.len() == 64
+        && candidate.bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        result["verified_conversation"] = json!({"session":session,"candidate_id":candidate});
     }
     if v["folder_trust"].is_object() {
         let mut trust = json!({});
@@ -1089,6 +1118,42 @@ mod tests {
         assert_eq!(result["identity"], "original");
         assert_eq!(result["conversation"], "known-session");
         assert_eq!(result["replacement"], true);
+    }
+    #[tokio::test]
+    async fn verified_run_evidence_survives_a_missing_pane_without_restoring_live_target() {
+        let b = Board::new(None).unwrap();
+        let t = fixture(&b).await;
+        let r = run();
+        b.claim(t.id.clone(), t.revision, r.clone()).await.unwrap();
+        let candidate = "a".repeat(64);
+        b.record(
+            t.id.clone(),
+            r.id.clone(),
+            json!({
+                "found":true,"identity":"original","session":"$1","window":"@2","pane":"%3",
+                "verified_conversation":{"session":"pi-original","candidate_id":candidate}
+            }),
+        )
+        .await
+        .unwrap();
+        b.record(
+            t.id.clone(),
+            r.id.clone(),
+            json!({
+                "found":true,"identity":"replacement","session":"$4","window":"@5","pane":"%6",
+                "verified_conversation":{"session":"pi-replacement","candidate_id":"b".repeat(64)}
+            }),
+        )
+        .await
+        .unwrap();
+        let updated = b.record(t.id, r.id, json!({"found":false})).await.unwrap();
+        let result = updated.runs[0].result.as_ref().unwrap();
+        assert_eq!(result["verified_conversation"]["session"], "pi-original");
+        assert_eq!(result["verified_conversation"]["candidate_id"], candidate);
+        assert!(result["verified_conversation"]["verified_at"].is_u64());
+        assert_eq!(result["recorded_target"]["pane"], "%3");
+        assert!(result["pane"].is_null());
+        assert_eq!(result["found"], false);
     }
     #[tokio::test]
     async fn deletion_is_revision_checked_durable_and_retains_receipts() {

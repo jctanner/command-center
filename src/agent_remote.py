@@ -1927,7 +1927,9 @@ def launch_status(request):
             if observed.get('identity') and observed['env'].get('CC_LAUNCH_ID')==identifier:
                 association['identity']=observed['identity']
                 linked=[c for c in conversations(observed) if c.get('linked')]
-                if len(linked)==1:association['conversation']=linked[0].get('session')
+                if len(linked)==1:
+                    association['conversation']=linked[0].get('session')
+                    association['verified_conversation']=dict(session=linked[0]['session'],candidate_id=linked[0]['id'])
             else:association['replacement']=True
         except (Failure,OSError): pass
     if metadata.get('conversation'):association.setdefault('conversation',metadata['conversation'])

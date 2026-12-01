@@ -147,3 +147,9 @@ Native Goose uses the normal guarded standalone/ticket launcher with provider go
 ### Host Goose ACP
 
 When explicitly asked for Goose ACP without a container, prepare `/hosts/{host}/acp/prepare` with provider `goose`, canonical host path and observed connection revision, **without** container_profile or overrides. Host Goose must already be installed/configured. Review executable/path and approve mode; retain broker UUID/endpoint privately before one Start. Ordinary recovery, no-retry, human tool-approval and exact-session restart rules apply. Never turn missing/invalid container profiles into host launches. Host Goose has null container metadata. Native tmux remains the default.
+
+### Ticket run history
+
+Ticket detail and the ticket editor's **Run history** preserve prior launch receipts after release. Check the launch while the original process is running to record its first verified conversation. CC stores the native session and opaque conversation-selector ID in `result.verified_conversation` only when it finds a single process-linked conversation for that launch. An older `result.conversation` alone can be launch metadata and should not be treated as independently verified.
+
+A `result.recorded_target` is the historical tmux location, never permission to navigate or type into an old pane. After closure, preserve the historical machine, endpoint, project, and provider. If the human asks for a resume, use current launch preparation to validate that exact candidate and reject active or changed sessions. If no verified association was captured while the pane was live, report the gap instead of backfilling by recency. The run history does not relaunch anything by itself.

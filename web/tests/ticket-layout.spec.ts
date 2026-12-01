@@ -92,3 +92,23 @@ for(const width of [1440,393])test(`multiple upstream references round-trip with
  for(const upstream of [[{label:'unsafe',url:'javascript:alert(1)'}],Array.from({length:21},()=>({label:'overflow',url:''}))]){const invalid=await fetch(base+'/api/v1/board/tickets',{method:'POST',headers:{Origin:base,'Content-Type':'application/json'},body:JSON.stringify({...legacy,revision:updated.revision,upstream})});expect(invalid.status).toBe(400);}
  const cleared=await api('board/tickets',{...legacy,revision:updated.revision,upstream:[]});expect(cleared.upstream).toEqual([]);expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
 });
+
+test('released runs show verified evidence without a live agent action',async({page})=>{
+ const t=tickets[0];
+ const common={host:'fixture',project:'/workspace/project',provider:'pi',model:'fixture-model',prompt:'Reviewed handoff',released:true};
+ await page.route('**/board/tickets/'+t.id,r=>r.fulfill({json:{...t,runs:[
+  {...common,id:'legacy-launch',created_at:1,result:{found:false,conversation:'legacy-session'}},
+  {...common,id:'verified-launch',created_at:2,result:{found:false,verified_conversation:{session:'verified-pi-session',candidate_id:'a'.repeat(64)},recorded_target:{session:'$1',window:'@2',pane:'%3'}}}
+ ]}}));
+ await page.goto(base+'/#/board');await page.getByRole('button',{name:'List view',exact:true}).click();
+ await page.getByLabel('Sort tickets',{exact:true}).selectOption('number');
+ await page.locator('.ticket-list-title').first().click();
+ const history=page.locator('.ticket-run-history'),runs=history.locator(':scope > details');
+ await expect(runs).toHaveCount(2);
+ await runs.first().locator(':scope > summary').click();
+ await expect(runs.first()).toContainText('Verified original session: verified-pi-session');
+ await expect(runs.first()).toContainText('Recorded tmux target: $1 · @2 · %3');
+ await expect(runs.first().getByRole('button')).toHaveCount(0);
+ await runs.last().locator(':scope > summary').click();
+ await expect(runs.last()).toContainText('Recorded session (not independently verified): legacy-session');
+});
