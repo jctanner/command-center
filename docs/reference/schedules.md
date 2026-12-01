@@ -11,3 +11,11 @@ Open **Schedules → New schedule** to set a name, machine, absolute project dir
 The scheduler runs in the CC backend and requires it to be running. It advances to the next future slot rather than replaying each missed occurrence. A due slot more than 90 seconds old is marked missed. Each occurrence is claimed durably before launch and never replayed after a failure or restart. For an uncertain receipt, inspect the original launch ID before taking any further action.
 
 The OpenAPI contract documents `GET/POST /api/v1/schedules`, `POST /api/v1/schedules/preview` and `GET /api/v1/schedules/{id}/runs`. An API write takes a UUID and exact revision when editing. Schedule prompts persist with the schedule in CC's local Board database, so don't put credentials in them. Coordinators must not create or enable schedules from inventory findings or ticket status alone.
+
+## Run now and retire
+
+**Run now** starts one fresh agent on explicit confirmation, even when the schedule is paused. It uses the saved prompt and launch settings, honors singleton protection, and does not change the next slot or enabled state. A manual and automatic run share the same singleton checks. For a non-singleton schedule, both can launch if they are due around the same time. The history identifies manual receipts.
+
+**Retire** turns off future automatic and manual runs permanently. The schedule and receipts remain available. A run already dispatched is not cancelled and a running agent is not closed.
+
+For a human-requested manual run, POST `/api/v1/schedules/{id}/runs` with `{"id":"MANUAL_RUN_UUID","revision":CURRENT_REVISION}`. Save that UUID before sending. Inspect `GET /api/v1/schedules/{id}/runs/{run_id}` if the response is lost. A receipt that is absent or still claimed does not justify a retry. For retirement, POST `/api/v1/schedules/{id}/retire` with the exact current revision, then read the schedule to verify the state. No automatic retry.

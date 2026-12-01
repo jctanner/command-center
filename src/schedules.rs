@@ -16,13 +16,16 @@ use std::{sync::Arc, time::Duration};
 
 pub(crate) fn init(c: &Connection) -> rusqlite::Result<()> {
     c.execute_batch("CREATE TABLE IF NOT EXISTS schedules(id TEXT PRIMARY KEY, revision INTEGER NOT NULL, next_at INTEGER, data TEXT NOT NULL);
-    CREATE TABLE IF NOT EXISTS schedule_runs(id TEXT NOT NULL, due INTEGER NOT NULL, phase TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY(id,due));")
+    CREATE TABLE IF NOT EXISTS schedule_runs(id TEXT NOT NULL, due INTEGER NOT NULL, phase TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY(id,due));
+    CREATE UNIQUE INDEX IF NOT EXISTS schedule_runs_manual_id ON schedule_runs(json_extract(data,'$.manual_id')) WHERE json_extract(data,'$.manual_id') IS NOT NULL;")
 }
 pub(crate) fn routes() -> Router<Arc<AppState>> {
     Router::new()
         .route("/api/v1/schedules", get(list).post(save))
         .route("/api/v1/schedules/preview", post(preview))
-        .route("/api/v1/schedules/{id}/runs", get(history))
+        .route("/api/v1/schedules/{id}/runs", get(history).post(run_now))
+        .route("/api/v1/schedules/{id}/runs/{run_id}", get(manual_receipt))
+        .route("/api/v1/schedules/{id}/retire", post(retire))
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
@@ -101,6 +104,8 @@ struct Schedule {
     id: String,
     revision: i64,
     endpoint: String,
+    #[serde(default)]
+    retired: bool,
     #[serde(flatten)]
     fields: Fields,
 }
@@ -114,6 +119,8 @@ struct Write {
 #[derive(Clone, Serialize, Deserialize)]
 struct Run {
     due: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    manual_id: Option<String>,
     phase: String,
     note: String,
     host: String,
@@ -191,7 +198,7 @@ async fn history(
             .with(move |c| {
                 read_rows(
                     c,
-                    "SELECT data FROM schedule_runs WHERE id=? ORDER BY due DESC LIMIT 50",
+                    "SELECT data FROM schedule_runs WHERE id=? ORDER BY CAST(json_extract(data,'$.due') AS INTEGER) DESC, rowid DESC LIMIT 50",
                     [id],
                 )
             })
@@ -244,10 +251,11 @@ async fn save(
     let endpoint = crate::attention::scope(&m.config, "", "", "").0;
     let out=s.board.with(move|c|{
         let tx=c.transaction().map_err(db)?;
-        let current:Option<i64>=tx.query_row("SELECT revision FROM schedules WHERE id=?",[&w.id],|r|r.get(0)).optional().map_err(db)?;
+        let current:Option<i64>=tx.query_row("SELECT revision FROM schedules WHERE id=? AND coalesce(json_extract(data,'$.retired'),0)=0",[&w.id],|r|r.get(0)).optional().map_err(db)?;
+        if current.is_none() && tx.query_row("SELECT EXISTS(SELECT 1 FROM schedules WHERE id=?)",[&w.id],|r|r.get::<_,bool>(0)).map_err(db)? {return Err(conflict("Retired schedules cannot be edited"));}
         if current!=w.revision{return Err(conflict("Schedule changed. Refresh before saving."));}
         if current.is_none() && tx.query_row("SELECT count(*)>=100 FROM schedules",[],|r|r.get::<_,bool>(0)).map_err(db)? {return Err(conflict("Schedule limit reached"));}
-        let v=Schedule{id:w.id,revision:current.unwrap_or(0)+1,endpoint,fields:w.entry};
+        let v=Schedule{id:w.id,revision:current.unwrap_or(0)+1,endpoint,retired:false,fields:w.entry};
         let next=next.filter(|_|v.fields.enabled);
         tx.execute("INSERT INTO schedules VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,next_at=excluded.next_at,data=excluded.data",params![v.id,v.revision,next,checked(&v)?]).map_err(db)?;
         tx.commit().map_err(db)?;
@@ -278,6 +286,7 @@ fn claim(c: &mut Connection, at: i64) -> Result<Option<(Schedule, Run)>, ApiErro
     }
     let run = Run {
         due,
+        manual_id: None,
         phase: if missed { "missed" } else { "claimed" }.into(),
         note: if missed {
             "Outside the 90-second dispatch window; no launch."
@@ -309,8 +318,8 @@ async fn record(s: &AppState, id: String, r: Run) -> Result<(), ApiError> {
     s.board
         .with(move |c| {
             c.execute(
-                "UPDATE schedule_runs SET phase=?,data=? WHERE id=? AND due=?",
-                params![r.phase, checked(&r)?, id, r.due],
+                "UPDATE schedule_runs SET phase=?,data=? WHERE id=? AND ((? IS NULL AND due=?) OR json_extract(data,'$.manual_id')=?)",
+                params![r.phase, checked(&r)?, id, r.manual_id, r.due, r.manual_id],
             )
             .map_err(db)?;
             Ok(())
@@ -411,8 +420,8 @@ async fn dispatch(s: &Arc<AppState>, cfg: &Schedule, run: &mut Run) -> Result<()
     let id = cfg.id.clone();
     let revision = cfg.revision;
     let attempt = run.clone();
-    let marked=s.board.with(move|c|Ok(c.execute("UPDATE schedule_runs SET phase=?,data=? WHERE id=? AND due=? AND EXISTS(SELECT 1 FROM schedules WHERE id=? AND revision=?)",
-        params![attempt.phase,checked(&attempt)?,id,attempt.due,id,revision]).map_err(db)?==1)).await?;
+    let marked=s.board.with(move|c|Ok(c.execute("UPDATE schedule_runs SET phase=?,data=? WHERE id=? AND ((? IS NULL AND due=?) OR json_extract(data,'$.manual_id')=?) AND EXISTS(SELECT 1 FROM schedules WHERE id=? AND revision=?)",
+        params![attempt.phase,checked(&attempt)?,id,attempt.manual_id,attempt.due,attempt.manual_id,id,revision]).map_err(db)?==1)).await?;
     if !marked || *s.shutdown.borrow() {
         run.phase = "skipped".into();
         run.note = "Schedule changed or CC stopped before launch.".into();
@@ -440,6 +449,161 @@ async fn dispatch(s: &Arc<AppState>, cfg: &Schedule, run: &mut Run) -> Result<()
     Ok(())
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RunNow {
+    revision: i64,
+    id: String,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Retire {
+    revision: i64,
+}
+fn read_schedule(c: &Connection, id: &str) -> Result<Schedule, ApiError> {
+    let raw: Option<String> = c
+        .query_row("SELECT data FROM schedules WHERE id=?", [id], |row| {
+            row.get(0)
+        })
+        .optional()
+        .map_err(db)?;
+    let raw = raw.ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "Schedule not found".into()))?;
+    decode(raw)
+}
+fn read_manual(c: &Connection, id: &str, run_id: &str) -> Result<Option<Run>, ApiError> {
+    let raw: Option<String> = c
+        .query_row(
+            "SELECT data FROM schedule_runs WHERE id=? AND json_extract(data,'$.manual_id')=?",
+            [id, run_id],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(db)?;
+    raw.map(decode).transpose()
+}
+async fn manual_receipt(
+    State(s): State<Arc<AppState>>,
+    Path((id, run_id)): Path<(String, String)>,
+) -> Result<Json<Run>, ApiError> {
+    Ok(Json(
+        s.board
+            .with(move |c| {
+                read_manual(c, &id, &run_id)?.ok_or_else(|| {
+                    ApiError(StatusCode::NOT_FOUND, "Manual run receipt not found".into())
+                })
+            })
+            .await?,
+    ))
+}
+async fn retire(
+    State(s): State<Arc<AppState>>,
+    Path(id): Path<String>,
+    Json(b): Json<Retire>,
+) -> Result<Json<Value>, ApiError> {
+    let v = s
+        .board
+        .with(move |c| {
+            let tx = c.transaction().map_err(db)?;
+            let mut cfg = read_schedule(&tx, &id)?;
+            if cfg.revision != b.revision || cfg.retired {
+                return Err(conflict(
+                    "Schedule changed or is retired; refresh before continuing",
+                ));
+            }
+            cfg.retired = true;
+            cfg.fields.enabled = false;
+            cfg.revision += 1;
+            tx.execute(
+                "UPDATE schedules SET data=?,revision=?,next_at=NULL WHERE id=?",
+                params![checked(&cfg)?, cfg.revision, id],
+            )
+            .map_err(db)?;
+            tx.commit().map_err(db)?;
+            let mut v = serde_json::to_value(cfg).map_err(db)?;
+            v["next_at"] = Value::Null;
+            Ok(v)
+        })
+        .await?;
+    Ok(Json(v))
+}
+async fn run_now(
+    State(s): State<Arc<AppState>>,
+    Path(id): Path<String>,
+    Json(b): Json<RunNow>,
+) -> Result<Json<Run>, ApiError> {
+    if !uuid::Uuid::parse_str(&b.id).is_ok_and(|id| id.to_string() == b.id) {
+        return Err(bad("Use a new manual run UUID"));
+    }
+    // Serialize native start with the due worker so both check the same
+    // singleton evidence and neither can pass the check concurrently.
+    let _guard = s.schedule_dispatch.try_lock().map_err(|_| {
+        conflict("A schedule is dispatching; check the original receipt or refresh")
+    })?;
+    let (cfg, run, claimed) = s
+        .board
+        .with(move |c| {
+            let tx = c.transaction().map_err(db)?;
+            let cfg = read_schedule(&tx, &id)?;
+            if let Some(r) = read_manual(&tx, &id, &b.id)? {
+                return Ok((cfg, r, false));
+            }
+            if cfg.revision != b.revision || cfg.retired {
+                return Err(conflict(
+                    "Schedule changed or is retired; refresh before running",
+                ));
+            }
+            let run = Run {
+                due: now(),
+                manual_id: Some(b.id),
+                phase: "claimed".into(),
+                note: "Manual run claimed; not replayable.".into(),
+                host: cfg.fields.host.clone(),
+                endpoint: cfg.endpoint.clone(),
+                launch_id: None,
+                window: None,
+                pane: None,
+            };
+            // Positive slots are reserved for cron. Manual receipts sort by
+            // their stored timestamp, independent of the internal negative key.
+            let slot: i64 = tx
+                .query_row(
+                    "SELECT coalesce(min(due),0)-1 FROM schedule_runs WHERE id=? AND due<0",
+                    [&id],
+                    |row| row.get(0),
+                )
+                .map_err(db)?;
+            let inserted = tx
+                .execute(
+                    "INSERT OR IGNORE INTO schedule_runs VALUES(?,?,?,?)",
+                    params![id, slot, run.phase, checked(&run)?],
+                )
+                .map_err(db)?;
+            if inserted != 1 {
+                return Err(conflict("Manual run UUID already used"));
+            }
+            tx.commit().map_err(db)?;
+            Ok((cfg, run, true))
+        })
+        .await?;
+    Ok(Json(if claimed {
+        finish(&s, cfg, run).await?
+    } else {
+        run
+    }))
+}
+async fn finish(s: &Arc<AppState>, cfg: Schedule, mut run: Run) -> Result<Run, ApiError> {
+    if let Err(err) = dispatch(s, &cfg, &mut run).await {
+        run.phase = if run.phase == "attempted" {
+            "uncertain"
+        } else {
+            "failed"
+        }
+        .into();
+        run.note = err.1.chars().take(500).collect();
+    }
+    record(s, cfg.id, run.clone()).await?;
+    Ok(run)
+}
 pub(crate) fn worker(s: Arc<AppState>) -> tokio::task::JoinHandle<()> {
     let mut stop = s.shutdown.subscribe();
     tokio::spawn(async move {
@@ -447,23 +611,16 @@ pub(crate) fn worker(s: Arc<AppState>) -> tokio::task::JoinHandle<()> {
             if *stop.borrow() {
                 break;
             }
-            match s.board.with(|c| claim(c, now())).await {
-                Ok(Some((cfg, mut run))) => {
-                    if let Err(err) = dispatch(&s, &cfg, &mut run).await {
-                        run.phase = if run.phase == "attempted" {
-                            "uncertain"
-                        } else {
-                            "failed"
+            if let Ok(_guard) = s.schedule_dispatch.try_lock() {
+                match s.board.with(|c| claim(c, now())).await {
+                    Ok(Some((cfg, run))) => {
+                        if finish(&s, cfg, run).await.is_err() {
+                            tracing::warn!("Could not record scheduled launch outcome");
                         }
-                        .into();
-                        run.note = err.1.chars().take(500).collect();
                     }
-                    if record(&s, cfg.id, run).await.is_err() {
-                        tracing::warn!("Could not record scheduled launch outcome");
-                    }
+                    Ok(None) => {}
+                    Err(_) => tracing::warn!("Could not claim scheduled occurrence"),
                 }
-                Ok(None) => {}
-                Err(_) => tracing::warn!("Could not claim scheduled occurrence"),
             }
             tokio::select! {_=stop.changed()=>break,_=tokio::time::sleep(Duration::from_secs(5))=>{}}
         }
@@ -517,6 +674,7 @@ mod tests {
                 id: id.into(),
                 revision: 1,
                 endpoint: "local".into(),
+                retired: false,
                 fields: Fields {
                     title: id.into(),
                     timing: Timing::Once {

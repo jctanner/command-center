@@ -79,3 +79,36 @@ with sqlite3.connect(sys.argv[1]) as c:
  expect((await history())[1].launch_id).toBe(first.launch_id);
  expect(tmux('display-message','-p','-t','original','#{pane_pid}')).toBe(before);
 });
+
+test('Run now on a paused schedule preserves its timer and receipts, including after retirement',async({page})=>{
+ const id=randomUUID(), manual=randomUUID(),prompt='Manual fixture prompt';
+ const entry={title:'Paused manual fixture',timing:{kind:'cron',expression:'0 8 * * *',timezone:'UTC'},enabled:false,singleton:true,host:'local',path:dir,provider:'claude',prompt};
+ const saved=await api('schedules',{id,revision:null,entry});expect(saved.status).toBe(200);
+ const original=await saved.json();
+ await page.goto(base+'/#/schedules');
+ const card=page.locator('article').filter({has:page.getByRole('heading',{name:entry.title,exact:true})});
+ const runPath='schedules/'+id+'/runs';
+ await expect(card).toContainText('Paused or completed');
+ page.once('dialog',d=>void d.dismiss());
+ await card.getByRole('button',{name:'Run now…'}).click();
+ expect(await (await api(runPath)).json()).toEqual([]);
+ const response=page.waitForResponse(r=>r.url().endsWith('/'+runPath)&&r.request().method()==='POST');
+ page.once('dialog',d=>void d.accept());
+ await card.getByRole('button',{name:'Run now…'}).click();
+ const result=await response;
+ const first=await result.json();expect(first.phase,JSON.stringify(first)).toBe('launched');
+ await expect.poll(()=>readFileSync(join(dir,'fixture-prompt'),'utf8')).toBe(prompt);
+ const current=(await (await api('schedules')).json()).find((v:{id:string})=>v.id===id);
+ expect(current).toEqual(original);
+ const again=await (await api(runPath,{id:manual,revision:current.revision})).json();expect(again.phase).toBe('skipped');
+ expect(await (await api(runPath,{id:manual,revision:current.revision})).json()).toEqual(again);
+ expect(await (await api(runPath+'/'+first.manual_id)).json()).toEqual(first);
+ page.once('dialog',d=>void d.accept());
+ await card.getByRole('button',{name:'Retire…'}).click();
+ await expect(card).toContainText('Retired');
+ await expect(card.getByRole('button',{name:'Run now…'})).toHaveCount(0);
+ expect((await api(runPath,{id:randomUUID(),revision:current.revision+1})).status).toBe(409);
+ expect((await (await api(runPath)).json()).map((r:{manual_id:string})=>r.manual_id)).toEqual([manual,first.manual_id]);
+ await card.getByRole('button',{name:'Run history'}).click();
+ await expect(page.locator('#schedules-pane')).toContainText('Manual · launched');
+});

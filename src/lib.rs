@@ -65,6 +65,7 @@ pub struct AppState {
     pub terminal_slots: Arc<Semaphore>,
     connection_tests: Semaphore,
     file_slots: Arc<Semaphore>,
+    schedule_dispatch: tokio::sync::Mutex<()>,
     download_slots: Arc<Semaphore>,
     queue: queue::Queue,
     token_metrics: token_metrics::Metrics,
@@ -129,6 +130,7 @@ impl AppState {
             terminal_slots: Arc::new(Semaphore::new(16)),
             connection_tests: Semaphore::new(4),
             file_slots: Arc::new(Semaphore::new(8)),
+            schedule_dispatch: tokio::sync::Mutex::new(()),
             download_slots: Arc::new(Semaphore::new(2)),
             runtime,
         }))

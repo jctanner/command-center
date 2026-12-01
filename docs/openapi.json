@@ -4507,6 +4507,38 @@
             }
           }
         }
+      },
+      "post": {
+        "operationId": "runScheduleNow",
+        "tags": [
+          "Schedules"
+        ],
+        "description": "Explicitly dispatch once, even when paused. Honors singleton checks and does not modify the schedule timer. Reuse of the same UUID cannot start a second agent. Recover uncertain delivery with GET, not another POST.",
+        "responses": {
+          "200": {
+            "description": "Original receipt or saved schedule.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduleRun"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Schedule revision, retirement, dispatch, or request identity conflict. Inspect existing state before another action."
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScheduleRunNow"
+              }
+            }
+          }
+        }
       }
     },
     "/hosts/{host}/pi-bridge": {
@@ -4614,6 +4646,95 @@
           },
           "409": {
             "description": "Connection, file review or install UUID conflict. Inspect before any further action."
+          }
+        }
+      }
+    },
+    "/schedules/{id}/runs/{run_id}": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        {
+          "name": "run_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "get": {
+        "operationId": "readManualScheduleRun",
+        "tags": [
+          "Schedules"
+        ],
+        "description": "Read the exact original manual run receipt, including after retirement.",
+        "responses": {
+          "200": {
+            "description": "Original receipt or saved schedule.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduleRun"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Schedule revision, retirement, dispatch, or request identity conflict. Inspect existing state before another action."
+          }
+        }
+      }
+    },
+    "/schedules/{id}/retire": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "retireSchedule",
+        "tags": [
+          "Schedules"
+        ],
+        "description": "Permanently disable future automatic and manual dispatch for this schedule. Retain past receipts and do not stop existing agents.",
+        "responses": {
+          "200": {
+            "description": "Original receipt or saved schedule.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Schedule"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Schedule revision, retirement, dispatch, or request identity conflict. Inspect existing state before another action."
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScheduleRetire"
+              }
+            }
           }
         }
       }
@@ -4770,22 +4891,47 @@
             "type": "object",
             "description": "First process-linked conversation verified on the original launch. Historical, not a live-process grant.",
             "properties": {
-              "session": {"type": "string"},
-              "candidate_id": {"type": "string", "pattern": "^[a-fA-F0-9]{64}$"},
-              "verified_at": {"type": "integer"}
+              "session": {
+                "type": "string"
+              },
+              "candidate_id": {
+                "type": "string",
+                "pattern": "^[a-fA-F0-9]{64}$"
+              },
+              "verified_at": {
+                "type": "integer"
+              }
             },
-            "required": ["session", "candidate_id"]
+            "required": [
+              "session",
+              "candidate_id"
+            ]
           },
           "recorded_target": {
             "type": "object",
             "description": "First recorded tmux identifiers, retained for historical reference only.",
             "properties": {
-              "session": {"type": "string"},
-              "session_name": {"type": ["string", "null"]},
-              "window": {"type": "string"},
-              "pane": {"type": "string"}
+              "session": {
+                "type": "string"
+              },
+              "session_name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "window": {
+                "type": "string"
+              },
+              "pane": {
+                "type": "string"
+              }
             },
-            "required": ["session", "window", "pane"]
+            "required": [
+              "session",
+              "window",
+              "pane"
+            ]
           },
           "found": {
             "type": "boolean"
@@ -10325,6 +10471,10 @@
               "integer",
               "null"
             ]
+          },
+          "retired": {
+            "type": "boolean",
+            "default": false
           }
         },
         "required": [
@@ -10408,6 +10558,11 @@
               "string",
               "null"
             ]
+          },
+          "manual_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Present for an explicitly requested Run now receipt."
           }
         },
         "required": [
@@ -10568,6 +10723,37 @@
           }
         },
         "description": "Explicitly recorded ticket next action. Both fields empty clears it. Otherwise owner and nonblank text are required (500 UTF-8 bytes maximum). It is not inferred from ticket status or prose."
+      },
+      "ScheduleRunNow": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "required": [
+          "id",
+          "revision"
+        ],
+        "additionalProperties": false
+      },
+      "ScheduleRetire": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "required": [
+          "revision"
+        ],
+        "additionalProperties": false
       }
     },
     "responses": {
