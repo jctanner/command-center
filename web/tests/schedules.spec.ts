@@ -51,7 +51,7 @@ test('mobile preview, save paused by default, and read run history',async({page}
  await edit.getByLabel('Prompt for each new agent').fill('Prepare the weekday report.');
  await edit.getByRole('button',{name:'Save schedule'}).click();
  await expect(edit).toBeHidden();
- await expect(pane).toContainText('Paused or completed');
+ await expect(pane).toContainText('Paused');
  await pane.getByRole('button',{name:'Run history'}).click();
  await expect(pane).toContainText('No runs yet.');
  expect(terminalSockets).toBe(0);
@@ -88,7 +88,7 @@ test('Run now on a paused schedule preserves its timer and receipts, including a
  await page.goto(base+'/#/schedules');
  const card=page.locator('article').filter({has:page.getByRole('heading',{name:entry.title,exact:true})});
  const runPath='schedules/'+id+'/runs';
- await expect(card).toContainText('Paused or completed');
+ await expect(card).toContainText('Paused');
  page.once('dialog',d=>void d.dismiss());
  await card.getByRole('button',{name:'Run now…'}).click();
  expect(await (await api(runPath)).json()).toEqual([]);
@@ -99,7 +99,7 @@ test('Run now on a paused schedule preserves its timer and receipts, including a
  const first=await result.json();expect(first.phase,JSON.stringify(first)).toBe('launched');
  await expect.poll(()=>readFileSync(join(dir,'fixture-prompt'),'utf8')).toBe(prompt);
  const current=(await (await api('schedules')).json()).find((v:{id:string})=>v.id===id);
- expect(current).toEqual(original);
+ expect(current).toEqual({...original,completed:false});
  const again=await (await api(runPath,{id:manual,revision:current.revision})).json();expect(again.phase).toBe('skipped');
  expect(await (await api(runPath,{id:manual,revision:current.revision})).json()).toEqual(again);
  expect(await (await api(runPath+'/'+first.manual_id)).json()).toEqual(first);
@@ -109,6 +109,23 @@ test('Run now on a paused schedule preserves its timer and receipts, including a
  await expect(card.getByRole('button',{name:'Run now…'})).toHaveCount(0);
  expect((await api(runPath,{id:randomUUID(),revision:current.revision+1})).status).toBe(409);
  expect((await (await api(runPath)).json()).map((r:{manual_id:string})=>r.manual_id)).toEqual([manual,first.manual_id]);
+ await card.getByRole('button',{name:'Run history'}).click();
+ await expect(page.locator('#schedules-pane')).toContainText('Manual · launched');
+});
+
+test('a completed one-time singleton keeps history but cannot run or retire again',async({page})=>{
+ const id=randomUUID(), local=new Date(Date.now()+86400000).toISOString().slice(0,16);
+ const entry={title:'One-time singleton',timing:{kind:'once',local,timezone:'UTC'},enabled:false,singleton:true,host:'local',path:dir,provider:'claude',prompt:'Complete this one-time fixture'};
+ const saved=await api('schedules',{id,revision:null,entry});expect(saved.status).toBe(200);const {revision}=await saved.json();
+ const path='schedules/'+id;const first=await (await api(path+'/runs',{id:randomUUID(),revision})).json();
+ expect(first.phase,JSON.stringify(first)).toBe('launched');
+ await page.goto(base+'/#/schedules');
+ const card=page.locator('article').filter({has:page.getByRole('heading',{name:entry.title,exact:true})});
+ await expect(card.getByText('Completed',{exact:true})).toBeVisible();
+ await expect(card.getByRole('button',{name:'Run now…'})).toBeDisabled();
+ await expect(card.getByRole('button',{name:'Retire…'})).toBeDisabled();
+ expect((await api(path+'/runs',{id:randomUUID(),revision})).status).toBe(409);
+ expect((await api(path+'/retire',{revision})).status).toBe(409);
  await card.getByRole('button',{name:'Run history'}).click();
  await expect(page.locator('#schedules-pane')).toContainText('Manual · launched');
 });

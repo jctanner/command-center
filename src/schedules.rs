@@ -182,11 +182,25 @@ async fn preview(Json(t): Json<Timing>) -> Result<Json<Value>, ApiError> {
     };
     Ok(Json(json!({"next_runs": runs, "description": description})))
 }
+fn completed_singleton(c: &Connection, cfg: &Schedule) -> Result<bool, ApiError> {
+    if !cfg.fields.singleton || !matches!(cfg.fields.timing, Timing::Once { .. }) {
+        return Ok(false);
+    }
+    c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM schedule_runs WHERE id=? AND phase IN ('launched','finished'))",
+        [&cfg.id], |r| r.get(0),
+    ).map_err(db)
+}
 async fn list(State(s): State<Arc<AppState>>) -> Result<Json<Vec<Value>>, ApiError> {
     Ok(Json(s.board.with(|c|{
         let mut stmt=c.prepare("SELECT data,next_at FROM schedules ORDER BY json_extract(data,'$.title') COLLATE NOCASE").map_err(db)?;
         stmt.query_map([],|r|Ok((r.get::<_,String>(0)?,r.get::<_,Option<i64>>(1)?))).map_err(db)?
-            .map(|r|{let (raw,next)=r.map_err(db)?; let mut item:Value=decode(raw)?;item["next_at"]=json!(next);Ok(item)}).collect()
+            .map(|r|{let (raw,next)=r.map_err(db)?; let cfg:Schedule=decode(raw)?;
+                  let completed=completed_singleton(c,&cfg)?;
+                  let mut item=serde_json::to_value(cfg).map_err(db)?;
+                  item["completed"]=json!(completed);
+                  item["next_at"]=json!(next);
+                  Ok(item)}).collect()
     }).await?))
 }
 async fn history(
@@ -327,6 +341,15 @@ async fn record(s: &AppState, id: String, r: Run) -> Result<(), ApiError> {
         .await
 }
 async fn dispatch(s: &Arc<AppState>, cfg: &Schedule, run: &mut Run) -> Result<(), ApiError> {
+    let schedule = cfg.clone();
+    if s.board
+        .with(move |c| completed_singleton(c, &schedule))
+        .await?
+    {
+        run.phase = "skipped".into();
+        run.note = "One-time singleton already launched.".into();
+        return Ok(());
+    }
     let m = s.registry.get(&run.host).await?;
     if crate::attention::scope(&m.config, "", "", "").0 != run.endpoint {
         return Err(conflict(
@@ -510,6 +533,9 @@ async fn retire(
                     "Schedule changed or is retired; refresh before continuing",
                 ));
             }
+            if completed_singleton(&tx, &cfg)? {
+                return Err(conflict("This one-time singleton is already complete"));
+            }
             cfg.retired = true;
             cfg.fields.enabled = false;
             cfg.revision += 1;
@@ -551,6 +577,9 @@ async fn run_now(
                 return Err(conflict(
                     "Schedule changed or is retired; refresh before running",
                 ));
+            }
+            if completed_singleton(&tx, &cfg)? {
+                return Err(conflict("This one-time singleton is already complete"));
             }
             let run = Run {
                 due: now(),

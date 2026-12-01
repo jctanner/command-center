@@ -8,6 +8,7 @@ Read [AGENTS.md](AGENTS.md) and the [work ledger](docs/work-ledger.md) before st
 - [Milestone 0001: maintainable project records](docs/milestones/0001-maintainable-project-records.md) — complete.
 
 ## Active work
+- [Task 0191: completed singleton schedules](docs/tasks/done/0191-completed-singleton-schedules.md) — verified locally, not deployed.
 - [Task 0190: manual schedule runs and retirement](docs/tasks/done/0190-schedule-manual-runs.md) — verified locally, not deployed.
 - [Task 0189: schedule editor padding](docs/tasks/done/0189-schedule-dialog-padding.md) — verified locally, not deployed.
 - [Task 0188: ticket run history](docs/tasks/done/0188-ticket-run-history.md) — verified locally, not deployed.

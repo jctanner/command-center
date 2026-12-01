@@ -10475,6 +10475,10 @@
           "retired": {
             "type": "boolean",
             "default": false
+          },
+          "completed": {
+            "type": "boolean",
+            "description": "Present in the list. A one-time singleton has already launched and cannot be run now or retired."
           }
         },
         "required": [

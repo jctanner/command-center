@@ -19,3 +19,5 @@ The OpenAPI contract documents `GET/POST /api/v1/schedules`, `POST /api/v1/sched
 **Retire** turns off future automatic and manual runs permanently. The schedule and receipts remain available. A run already dispatched is not cancelled and a running agent is not closed.
 
 For a human-requested manual run, POST `/api/v1/schedules/{id}/runs` with `{"id":"MANUAL_RUN_UUID","revision":CURRENT_REVISION}`. Save that UUID before sending. Inspect `GET /api/v1/schedules/{id}/runs/{run_id}` if the response is lost. A receipt that is absent or still claimed does not justify a retry. For retirement, POST `/api/v1/schedules/{id}/retire` with the exact current revision, then read the schedule to verify the state. No automatic retry.
+
+A one-time singleton with a recorded successful launch is **Completed**. Its Run now and Retire controls are disabled, and the API rejects new requests for either action. If Run now completed it before its automatic slot, that slot cannot launch it a second time. A failed or missed attempt alone does not mark it complete. Recurring singleton schedules still prevent overlap rather than limiting the schedule to one run.

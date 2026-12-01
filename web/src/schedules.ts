@@ -1,6 +1,6 @@
 type Timing={kind:'cron';expression:string;timezone:string}|{kind:'once';local:string;timezone:string};
 type Fields={title:string;timing:Timing;enabled:boolean;singleton:boolean;host:string;path:string;provider:string;model:string|null;python_venv:string|null;prompt:string};
-type Schedule=Fields&{id:string;revision:number;retired?:boolean;next_at:number|null};
+type Schedule=Fields&{id:string;revision:number;retired?:boolean;completed?:boolean;next_at:number|null};
 type Run={due:number;manual_id?:string;phase:string;note:string;launch_id:string|null;window:string|null;pane:string|null};
 type Host={id:string;name:string};
 const el=<K extends keyof HTMLElementTagNameMap>(tag:K,text='')=>{const n=document.createElement(tag);n.textContent=text;return n;};
@@ -34,10 +34,10 @@ export class SchedulesWorkspace {
    const [items,hosts]=await Promise.all([api<Schedule[]>('schedules'),api<Host[]>('hosts')]);if(seq!==this.seq)return;this.hosts=hosts;
    this.status.textContent=items.length?'':'No schedules yet.';
    this.list.replaceChildren(...items.map(item=>{
-    const row=el('article');row.append(el('h3',item.title),el('p',label(item.timing)),el('p',[(hosts.find(h=>h.id===item.host)?.name||item.host),item.provider,item.singleton?'Singleton':'Overlap allowed'].join(' · ')),el('p',item.retired?'Retired':item.next_at!=null?'Next run '+time(item.next_at,item.timing.timezone):item.enabled?'No next run':'Paused or completed'));
+    const row=el('article');row.append(el('h3',item.title),el('p',label(item.timing)),el('p',[(hosts.find(h=>h.id===item.host)?.name||item.host),item.provider,item.singleton?'Singleton':'Overlap allowed'].join(' · ')),el('p',item.retired?'Retired':item.completed?'Completed':item.next_at!=null?'Next run '+time(item.next_at,item.timing.timezone):item.enabled?'No next run':'Paused'));
     if(!item.retired){
      const actions=[button('Edit',()=>this.edit(item)),button('Run now…',()=>void this.change(item,'run')),button('Retire…',()=>void this.change(item,'retire'))];
-     for(const b of actions)b.disabled=this.pending.has(item.id);
+     for(const [index,b] of actions.entries())b.disabled=this.pending.has(item.id)||index>0&&!!item.completed;
      row.append(...actions);
     }
     row.append(button('Run history',()=>void this.runs(item)));
@@ -53,7 +53,7 @@ export class SchedulesWorkspace {
   }catch(e){if(seq===this.historySeq)this.history.append(el('p',String(e)));}
  }
  private async change(item:Schedule,action:'run'|'retire'){
-  if(this.pending.has(item.id))return;
+  if(this.pending.has(item.id)||item.completed)return;
   const host=this.hosts.find(h=>h.id===item.host)?.name||item.host;
   if(!confirm(action==='run'?`Run “${item.title}” once now on ${host}?\n${item.provider} · ${item.path}\nThis leaves its timer unchanged and respects the singleton setting.`:`Retire “${item.title}”? Its history will remain and running agents will not be stopped.`))return;
   this.pending.add(item.id);
