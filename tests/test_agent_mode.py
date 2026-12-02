@@ -66,11 +66,11 @@ class ClaudeBrokerMapping(unittest.TestCase):
         result = self.run_observation(candidates, state='failed')
         self.assertEqual(result['session'], 'continued-thread')
         self.assertEqual(result['acp_session'], 'original-thread')
+        self.assertTrue(self.run_observation(candidates,state='failed',failed_restart_supported=False)['legacy_failed_recovery'])
         with self.assertRaisesRegex(ValueError, 'persisted native conversation'):
             self.run_observation(state='failed')
         for kwargs, reason in [
             ({'target_mode':'native'}, 'ACP Ready'),
-            ({'failed_restart_supported':False}, 'predates guarded recovery'),
             ({'permissions':[{'expired':False}]}, 'pending permission'),
             ({'queue_blocked':True}, 'queued or blocked'),
             ({'receipts':[{'kind':'prompt','state':'uncertain'}]}, 'unresolved ACP receipts'),
@@ -106,6 +106,40 @@ class ClaudeBrokerMapping(unittest.TestCase):
     def test_in_progress_tools_block_before_mapping_or_handoff(self):
         with self.assertRaisesRegex(ValueError, 'tools to finish'):
             self.run_observation(tools=[{'status': 'in_progress'}])
+
+
+class LegacyFailedStop(unittest.TestCase):
+    def test_stop_requires_exact_failed_session_and_clean_durable_queue(self):
+        import json, sqlite3, tempfile
+        with tempfile.TemporaryDirectory() as path:
+            dbpath=Path(path)/'receipts.sqlite3'
+            with sqlite3.connect(dbpath) as db:
+                db.executescript('CREATE TABLE receipts(data TEXT); CREATE TABLE prompt_queue(id TEXT);')
+            live={'instance':'instance'}
+            snapshot={'state':'failed','provider':'claude','session_id':'session','instance':'instance'}
+            b={'call':lambda _: snapshot, 'regular':lambda _: None}
+            with patch.object(mode,'signal_original_broker') as stop:
+                with self.assertRaisesRegex(ValueError,'changed'):
+                    mode.stop_legacy_failed({},b,path,live,'wrong')
+                with sqlite3.connect(dbpath) as db:
+                    db.execute('INSERT INTO receipts VALUES(?)',(json.dumps({'kind':'prompt','state':'uncertain'}),))
+                with self.assertRaisesRegex(ValueError,'pending broker receipts'):
+                    mode.stop_legacy_failed({},b,path,live,'session')
+                with sqlite3.connect(dbpath) as db:
+                    db.execute('DELETE FROM receipts')
+                    db.execute("INSERT INTO prompt_queue VALUES('queued')")
+                with self.assertRaisesRegex(ValueError,'queued messages'):
+                    mode.stop_legacy_failed({},b,path,live,'session')
+                stop.assert_not_called()
+                with sqlite3.connect(dbpath) as db:
+                    db.execute('DELETE FROM prompt_queue')
+                def assert_writer_reserved(*_):
+                    with sqlite3.connect(dbpath,timeout=0) as db:
+                        with self.assertRaisesRegex(sqlite3.OperationalError,'locked'):
+                            db.execute('BEGIN IMMEDIATE')
+                stop.side_effect=assert_writer_reserved
+                mode.stop_legacy_failed({},b,path,live,'session')
+                stop.assert_called_once()
 
 
 class RecoveryGuards(unittest.TestCase):

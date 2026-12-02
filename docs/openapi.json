@@ -9277,6 +9277,10 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
+          "legacy_failed_recovery": {
+            "type": "boolean",
+            "description": "The reviewed restart explicitly stops an older failed broker before resuming the exact session."
+          },
           "id": {
             "type": "string",
             "format": "uuid"

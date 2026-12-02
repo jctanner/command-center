@@ -1,5 +1,5 @@
 """Trusted fixed-source native/ACP handoff helper; no user commands or log paths."""
-import hashlib,json,os,re,signal,subprocess,sys,time,uuid
+import hashlib,json,os,re,signal,sqlite3,subprocess,sys,time,uuid
 from pathlib import Path
 
 
@@ -37,8 +37,9 @@ def broker_observation(request,a,b):
     failed_restart = (request.get('mode') == 'acp_restart'
                       and value.get('provider') in ('claude', 'codex')
                       and value.get('state') == 'failed')
-    if failed_restart and value.get('failed_restart_supported') is not True:
-        raise ValueError('This failed broker predates guarded recovery. No restart attempted; preserve the original session and recover it separately.')
+    legacy_failed = failed_restart and value.get('failed_restart_supported') is not True
+    if legacy_failed and value.get('container'):
+        raise ValueError('Recovery of an older failed container broker is unavailable')
     if (value.get('state') != 'ready' and not failed_restart) or any(not p.get('expired') for p in value.get('permissions', [])):
         raise ValueError('Restart needs ACP Ready or a recoverable failed broker, with no pending permission' if request.get('mode') == 'acp_restart' else 'Wait for ACP Ready with no pending permission')
     if any(t.get('status')in ('pending','in_progress')for t in value.get('tools',[])):
@@ -69,6 +70,7 @@ def broker_observation(request,a,b):
     if len(candidates)!=1:raise ValueError('No unique persisted native conversation matches this ACP thread')
     plan=a['restart_plan'](request,observed)
     plan['acp_session']=session
+    if legacy_failed:plan['legacy_failed_recovery']=True
     plan['broker_identity']={k:live[k]for k in ('instance','pid','start','boot','agent_pid')}
     return plan
 
@@ -133,6 +135,8 @@ def plan(request,a,b,probe=False):
         native['broker_digest']=hashlib.sha256(request['_broker_code'].encode()).hexdigest()
         if native.get('container'):native['container_digest']=hashlib.sha256(request['_container_code'].encode()).hexdigest()
     pane_pid=int(a['tmux'](request,'display-message','-p','-t',request['pane'],'#{pane_pid}').strip())
+    if native.get('legacy_failed_recovery') and pane_pid!=native['broker_identity']['pid']:
+        raise ValueError('Older broker does not directly own the pane; no recovery attempted')
     native['pane_process']={'pid':pane_pid,'start':a['proc'](pane_pid)[1]}
     native['mode']=mode
     return native
@@ -149,6 +153,48 @@ def claim(request,a,b):
     path=os.path.join(base,b['canonical_uuid'](request['id']))
     b['exclusive_json'](path,{'id':request['id'],'identity':request['identity'],'mode':request['mode'],'phase':'validating'})
     return path
+
+
+def signal_original_broker(request,b,path,live):
+    current=b['verified_live'](path)
+    b['verify_target'](request,path,current)
+    if any(current[k]!=live[k]for k in live):raise ValueError('Broker replaced before exit')
+    fd=os.pidfd_open(live['pid'])
+    try:
+        current=b['verified_live'](path)
+        if any(current[k]!=live[k]for k in live):raise ValueError('Broker replaced before exit')
+        signal.pidfd_send_signal(fd,signal.SIGTERM)
+    finally:os.close(fd)
+
+
+def stop_legacy_failed(request,b,path,live,session):
+    # The old broker will not accept handoff from Failed. The explicitly
+    # reviewed recovery uses a verified stop, holding the writer reservation
+    # so no new prompt/command receipt can be claimed before the stop signal.
+    value=b['call'](dict(request,action='call',command={'action':'snapshot'}))
+    if (value.get('state')!='failed' or value.get('session_id')!=session
+        or value.get('instance')!=live['instance'] or value.get('provider') not in ('claude','codex')
+        or value.get('container') or value.get('command_running') or value.get('harness_command_running')
+        or value.get('permissions') or value.get('queue_blocked') or value.get('queued_prompts')
+        or any(t.get('status') in ('pending','in_progress') for t in value.get('tools',[]))):
+        raise ValueError('Failed broker changed or has unresolved input; no stop attempted')
+    database=os.path.join(path,'receipts.sqlite3')
+    b['regular'](database)
+    with sqlite3.connect(database,timeout=2) as db:
+        db.execute('BEGIN IMMEDIATE')
+        if db.execute('SELECT EXISTS(SELECT 1 FROM prompt_queue)').fetchone()[0]:
+            raise ValueError('Resolve queued messages before recovery')
+        rows=db.execute('SELECT data FROM receipts LIMIT 513').fetchall()
+        if len(rows)>512:raise ValueError('Broker receipt count exceeds its reviewed bound')
+        for (raw,) in rows:
+            receipt=json.loads(raw)
+            phase=receipt.get('state')
+            kind=receipt.get('kind')
+            if (phase in ('claimed','uncertain') or
+                kind in ('prompt','harness_command') and phase not in ('completed','cancelled','expired') or
+                kind=='local_command' and phase not in ('completed','cancelled','expired','failed')):
+                raise ValueError('Resolve pending broker receipts before recovery')
+        signal_original_broker(request,b,path,live)
 
 
 def perform_start(request,a,b,progress):
@@ -169,26 +215,28 @@ def perform_start(request,a,b,progress):
     a['tmux'](request,'set-option','-p','-t',target,'remain-on-exit','on')
     if plan(request,a,b)!=expected:raise ValueError('Agent changed immediately before handoff; inspect the pane')
     if request.get('broker'):
-        # Freeze broker dispatch atomically and stop its own child group before replacing its terminal.
         progress['mutating']=True
-        b['call'](dict(request,action='call',command={'action':'handoff','instance':request['broker_instance'],'id':request['id'],'mode':request['mode'],'session':fresh.get('acp_session',fresh['session'])}))
         live=expected['broker_identity'];path=b['target_root'](request)
-        current=b['verified_live'](path)
-        if any(current[k]!=live[k]for k in live):raise ValueError('Broker replaced during handoff')
-        fd=os.pidfd_open(live['pid'])
-        try:
-            current=b['verified_live'](path)
-            if any(current[k]!=live[k]for k in live):raise ValueError('Broker replaced before exit')
-            signal.pidfd_send_signal(fd,signal.SIGTERM)
-        finally:os.close(fd)
+        if fresh.get('legacy_failed_recovery'):
+            stop_legacy_failed(request,b,path,live,fresh['acp_session'])
+        else:
+            # Current brokers atomically freeze dispatch and stop their adapter.
+            b['call'](dict(request,action='call',command={'action':'handoff','instance':request['broker_instance'],'id':request['id'],'mode':request['mode'],'session':fresh.get('acp_session',fresh['session'])}))
+            signal_original_broker(request,b,path,live)
         # Wait for the exact old broker to exit; never respawn over an unknown occupant.
-        for _ in range(40):
+        for _ in range(160 if fresh.get('legacy_failed_recovery') else 40):
             try:
-                if Path('/proc',str(live['pid']),'stat').read_text().rsplit(')',1)[1].split()[0]=='Z':break
-                if b['verified_live'](path)['start']!=live['start']:raise ValueError('Broker PID replaced')
+                fields=Path('/proc',str(live['pid']),'stat').read_text().rsplit(')',1)[1].split()
+                if fields[19]!=live['start']:raise ValueError('Broker PID replaced')
+                if fields[0]=='Z':break
             except FileNotFoundError:break
             time.sleep(.05)
         else:raise ValueError('Broker did not exit; inspect the pane')
+        if fresh.get('legacy_failed_recovery'):
+            try:
+                child_state=Path('/proc',str(live['agent_pid']),'stat').read_text().rsplit(')',1)[1].split()[0]
+            except FileNotFoundError:child_state='Z'
+            if child_state!='Z':raise ValueError('Original adapter has not exited; no resume attempted')
         # A shell may take foreground after EOF; only respawn if the original pane leader remains/dead.
     pane_value=a['tmux'](request,'display-message','-p','-t',target,'#{pane_pid}').strip()
     dead=a['tmux'](request,'display-message','-p','-t',target,'#{pane_dead}').strip()=='1'
@@ -201,6 +249,8 @@ def perform_start(request,a,b,progress):
             if not dead:raise ValueError('Pane leader vanished unexpectedly')
     elif not dead:raise ValueError('No verified pane process or empty dead pane')
     if json.loads(marker(request,a))!={'id':request['id'],'old':request['identity']}:raise ValueError('Handoff marker changed')
+    if fresh.get('legacy_failed_recovery') and not dead:
+        raise ValueError('Original broker exited but pane is not confirmed dead; no resume attempted')
     environment=[v for key,value in env.items()for v in ('-e',key+'='+value)]
     progress['mutating']=True
     a['respawn_launch'](request,target,fresh['project'],environment,command)

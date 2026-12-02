@@ -8,6 +8,7 @@ Read [AGENTS.md](AGENTS.md) and the [work ledger](docs/work-ledger.md) before st
 - [Milestone 0001: maintainable project records](docs/milestones/0001-maintainable-project-records.md) — complete.
 
 ## Active work
+- [Task 0197: legacy ACP frontend recovery](docs/tasks/done/0197-legacy-acp-frontend-recovery.md) — verified locally, not deployed.
 - [Task 0196: restart a failed ACP broker](docs/tasks/done/0196-restart-failed-acp.md) — verified locally, not deployed.
 - [Task 0195: independent agent model evidence](docs/tasks/done/0195-independent-agent-model.md) — verified locally, not deployed.
 - [Task 0194: follow composer focus](docs/tasks/done/0194-follow-composer-focus.md) — verified locally, not deployed.

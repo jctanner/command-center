@@ -20,6 +20,21 @@ for(const provider of ['claude','codex','goose'])for(const width of [1440,393])t
  const launched=page.waitForResponse(r=>r.url().endsWith('/acp/start')&&r.request().method()==='POST');await launcher.getByRole('button',{name:`Start ${provider==='goose'?'Goose':provider==='codex'?'Codex':'Claude'} (ACP)`,exact:true}).click();const launch=await(await launched).json();broker=launch.broker;expect(launch.provider).toBe(provider);await expect.poll(async()=>{const queue=await(await fetch(base+'/api/v1/queue')).json();return queue.hosts[0].items.find((item:any)=>item.acp?.broker===broker)?.agent;},{timeout:15000}).toBe(provider);
  await expect(launcher).toBeHidden({timeout:20000});const card=page.locator('.queue-card').filter({hasText:'ACP'}).first();if(width>900){await expect(card).toBeVisible();await card.click();}else await expect(card).toHaveCount(1);const chat=page.locator('.acp-integrated-chat');await expect(chat.getByLabel('ACP conversation messages')).toContainText('initial hello');await expect(chat.getByLabel('ACP conversation messages')).toContainText('Fixture reply');await expect(chat.getByRole('status').first()).toContainText('Ready');
  if(provider==='claude'){
+  if(width===1440){
+   const review='**/agents/connection-mode?*';
+   await page.route(review,r=>r.fulfill({json:{id:launch.broker,state:'prepared',provider:'claude',session:'saved-session-fixture',project:dir,mode:'acp_restart',command:['ACP session/load'],legacy_failed_recovery:true}}));
+   await page.getByRole('button',{name:'Details',exact:true}).click();
+   const details=page.getByRole('dialog',{name:'Agent details',exact:true});
+   await details.getByRole('button',{name:'Restart & update broker…'}).click();
+   const recover=page.getByRole('button',{name:'Recover saved session',exact:true});
+   await expect(recover).toBeVisible();
+   const dialog=page.locator('dialog[open]').filter({has:recover});
+   await expect(dialog).toContainText('saved-session-fixture');
+   await expect(dialog).toContainText('Nothing is replayed');
+   await dialog.getByRole('button',{name:'Cancel',exact:true}).click();
+   if(await details.isVisible())await details.getByRole('button',{name:'Close details'}).click();
+   await page.unroute(review);
+  }
   const user=chat.locator('.agent-message.user').first(), assistant=chat.locator('.agent-message.assistant').first();
   const themeBackground=await user.evaluate(e=>getComputedStyle(e).backgroundColor), assistantBackground=await assistant.evaluate(e=>getComputedStyle(e).backgroundColor);
   const details=page.getByRole('button',{name:'Details',exact:true}), cardEditor=page.getByRole('dialog',{name:'Edit agent card'});
