@@ -53,3 +53,17 @@ test('shortcut guide is discoverable in Settings on a phone',async({page})=>{
  await guide.getByRole('searchbox').fill('no such shortcut');await expect(guide).toContainText('No matching shortcuts.');
  const bounds=await guide.boundingBox();expect(bounds!.width).toBeLessThanOrEqual(369);
 });
+
+for(const width of [320,393])test(`long agent titles fit the phone list at ${width}px`,async({page})=>{
+ const title='A long agent title with a path '+('unbroken-directory-name-'.repeat(18))+' final';
+ const items=Array.from({length:12},(_,n)=>({id:'long-'+n,session:'$0',session_name:'work',window:'@'+n,window_name:'window-'+n,pane:'%'+n,project:'/project',agent:'codex',prompt:'Live',context:'',status:'live',card:{name:title,revision:1},activity:{state:'ready',source:'codex_events',observed_at:Date.now()/1000}}));
+ await page.setViewportSize({width,height:852});
+ await page.route('**/api/v1/queue',r=>r.fulfill({json:{checked_at:Date.now()/1000,hosts:[{id:'fixture',name:'Machine',connection_revision:'rev',items}]}}));
+ await page.goto(base+'/#/queue');
+ const card=page.locator('.queue-card').first(), name=card.locator('.queue-card-name');
+ await expect(name).toHaveText(title);await expect(name).toHaveCSS('-webkit-line-clamp','2');
+ const dims=await page.locator('.queue-list').evaluate(list=>({width:list.clientWidth,scroll:list.scrollWidth,height:list.clientHeight,total:list.scrollHeight}));
+ expect(dims.scroll).toBeLessThanOrEqual(dims.width);
+ expect(dims.total).toBeGreaterThan(dims.height);
+ const bounds=await name.boundingBox();expect(bounds!.x+bounds!.width).toBeLessThanOrEqual(width);
+});

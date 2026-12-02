@@ -8,6 +8,8 @@ Read [AGENTS.md](AGENTS.md) and the [work ledger](docs/work-ledger.md) before st
 - [Milestone 0001: maintainable project records](docs/milestones/0001-maintainable-project-records.md) — complete.
 
 ## Active work
+- [Task 0200: mobile conversation overflow](docs/tasks/done/0200-mobile-chat-overflow.md) — verified locally, not deployed.
+- [Task 0199: mobile agent card titles](docs/tasks/done/0199-mobile-agent-card-title.md) — verified locally, not deployed.
 - [Task 0198: failed prompt recovery](docs/tasks/done/0198-failed-prompt-recovery.md) — verified locally, not deployed.
 - [Task 0197: legacy ACP frontend recovery](docs/tasks/done/0197-legacy-acp-frontend-recovery.md) — verified locally, not deployed.
 - [Task 0196: restart a failed ACP broker](docs/tasks/done/0196-restart-failed-acp.md) — verified locally, not deployed.

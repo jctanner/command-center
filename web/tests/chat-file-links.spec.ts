@@ -93,3 +93,20 @@ for(const width of [1440,393])test(`unlinked pi distinguishes project history fr
  const history=page.getByLabel('Conversation history',{exact:true});await expect(history).toHaveValue('');
  expect(traffic).toEqual([]);
 });
+
+for(const acp of [false,true])test(`mobile ${acp?'ACP':'native'} chat keeps wide content inside the message area`,async({page})=>{
+ await page.setViewportSize({width:320,height:852});
+ const long='long-unbroken-token-'.repeat(35);
+ const md=`## ${long}\n\n[${long}](/remote/project/notes.md)\n\n| First | Second | Third |\n|---|---|---|\n| ${long} | wide | table |\n\n\`\`\`text\n${long}\n\`\`\``;
+ await fixture(page,{acp,provider:'claude',expectedLinks:5,contextMessages:Array.from({length:5},(_,i)=>({id:String(i+1),role:'assistant',text:md}))});
+ const chat=page.getByRole('region',{name:'Request details'});
+ const history=chat.locator('.agent-history');
+ const dims=await history.evaluate(list=>({width:list.clientWidth,scroll:list.scrollWidth,height:list.clientHeight,total:list.scrollHeight}));
+ expect(dims.scroll).toBeLessThanOrEqual(dims.width);
+ expect(dims.total).toBeGreaterThan(dims.height);
+ for(const selector of ['.chat-table-scroll','pre']){
+  const block=history.locator(selector).first();
+  expect(await block.evaluate(e=>e.scrollWidth>e.clientWidth)).toBe(true);
+  const box=await block.boundingBox();expect(box!.x+box!.width).toBeLessThanOrEqual(320);
+ }
+});

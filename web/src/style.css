@@ -1322,3 +1322,28 @@ button:disabled { opacity: .5; cursor: default; }
 .keyboard-shortcuts-dialog dd { margin:0;max-width:100%; }
 .keyboard-shortcuts-dialog kbd { white-space:nowrap; }
 @media (max-width:900px), (pointer:coarse) and (max-width:1100px) { .keyboard-shortcuts-dialog { padding:16px; } }
+
+@media (max-width:900px), (pointer:coarse) and (max-width:1100px) {
+  .queue-body,.queue-list { min-width:0; }
+  .queue-list { overflow-x:hidden; }
+  .queue-card { min-width:0;max-width:100%;box-sizing:border-box; }
+  .queue-card > .queue-card-name {
+    display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;
+    width:100%;min-width:0;max-width:100%;overflow:hidden;
+    white-space:normal;overflow-wrap:anywhere;
+  }
+}
+
+@media (max-width:900px), (pointer:coarse) and (max-width:1100px) {
+  .queue-detail .queue-chat-header,.queue-detail .agent-history,.queue-detail .agent-composer {
+    min-width:0;max-width:100%;box-sizing:border-box;
+  }
+  .queue-detail .agent-history { overflow-x:hidden; }
+  .queue-detail .agent-history :is(.agent-message,.agent-markdown,.agent-activity,.agent-activity-run) {
+    min-width:0;max-width:100%;box-sizing:border-box;overflow-wrap:anywhere;
+  }
+  .queue-detail .agent-history :is(.chat-table-scroll,.chat-code-block,pre) {
+    min-width:0;max-width:100%;box-sizing:border-box;
+  }
+  .queue-detail .agent-history .chat-file-link { max-width:100%;white-space:normal;overflow-wrap:anywhere; }
+}
