@@ -290,7 +290,7 @@ Claude can store pasted human messages inside a matching pasted_content envelope
 
 ### Keyboard shortcuts
 
-Press `?` outside editors and terminals, or open **Keyboard shortcuts** from Settings, to search the guide. In Agents, `Ctrl+Shift+↑` and `Ctrl+Shift+↓` select the previous or next card in the displayed filtered order, stopping at the ends. The cycling chord also works from a chat composer. It preserves the draft and leaves focus outside the new composer. Other edit fields, terminal input and open dialogs keep their own keys.
+Press `?` outside editors and terminals, or open **Keyboard shortcuts** from Settings, to search the guide. In Agents, `Ctrl+Shift+↑` and `Ctrl+Shift+↓` select the previous or next card in the displayed filtered order, stopping at the ends. The cycling chord also works from a chat composer. It preserves each draft and focuses the destination composer only if you started cycling from a composer. Other edit fields, terminal input and open dialogs keep their own keys.
 
 ### Needs You
 

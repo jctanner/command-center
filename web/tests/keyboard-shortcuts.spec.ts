@@ -32,7 +32,9 @@ test('arrow cycling follows visible order, stops at edges and protects editable 
  await page.keyboard.press('Control+Shift+ArrowDown');await expect(selected).toContainText('Focus C');
  const composer=page.getByRole('textbox',{name:'Message to agent',exact:true});
  await composer.fill('Keep my draft');await composer.press('Control+Shift+ArrowUp');await expect(selected).toContainText('Focus A');
- await expect(selected).toBeFocused();await expect(composer).not.toBeFocused();
+ await expect(composer).toBeFocused();await expect(composer).toHaveValue('');
+ await composer.press('Control+Shift+ArrowDown');await expect(selected).toContainText('Focus C');await expect(composer).toHaveValue('Keep my draft');await expect(composer).toBeFocused();
+ await composer.press('Control+Shift+ArrowUp');await expect(selected).toContainText('Focus A');
  await search.focus();await search.press('Control+Shift+ArrowDown');await expect(search).toBeFocused();await expect(selected).toContainText('Focus A');
  await selected.focus();await page.keyboard.press('Control+Shift+ArrowDown');
  await expect(selected).toContainText('Focus C');await expect(composer).toHaveValue('Keep my draft');await expect(selected).toBeFocused();

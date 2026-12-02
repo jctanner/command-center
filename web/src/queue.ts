@@ -378,12 +378,12 @@ export class AttentionQueue {
     const fromComposer=origin instanceof HTMLTextAreaElement&&origin.matches('.agent-composer textarea');
     if(!next)return !fromComposer; // No switch at the edge; keep text selection available there.
     const id=next.dataset.agentId;
-    const focusCard=fromComposer||this.list.contains(origin);
+    const focusCard=this.list.contains(origin);
     if(fromComposer)origin.blur();
     next.click();
     const selected=[...this.list.querySelectorAll<HTMLButtonElement>('.queue-card')].find(card=>card.dataset.agentId===id);
     if(selected?.getClientRects().length&&focusCard)selected.focus({preventScroll:true});
-    else if(fromComposer){if(this.chosen()?.item.acp)this.acpChat.focusHistory();else this.history.focus({preventScroll:true});}
+    else if(fromComposer){if(this.chosen()?.item.acp)this.acpChat.focusComposer();else this.composer.focus({preventScroll:true});}
     if(selected?.getClientRects().length)selected.scrollIntoView({block:'nearest',inline:'nearest'});
     return true;
   }
