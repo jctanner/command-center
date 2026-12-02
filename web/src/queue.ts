@@ -1,3 +1,4 @@
+import {historyAtBottom,resizeChatComposer} from './chat-scroll';
 import {agentLayout,receiveAgentLayout,loadAgentLayout,saveAgentLayout,type AgentLayout} from './agent-layout';
 import {AgentDetails} from './agent-details';
 import {AcpChat,type AcpTarget,type AcpSnapshot} from './acp-chat';
@@ -326,9 +327,11 @@ export class AttentionQueue {
   private async setCardPinned(host:Host,item:Item){const instance=item.attention?.instance;if(!instance)return;try{await this.cardEditor.setPinned({host:host.id,connection_revision:host.connection_revision,session:item.session,window:item.window,pane:item.pane,instance,...(item.acp?{acp:item.acp.broker}:{}),label:agentTitle(item)},!item.card?.pinned);}catch(error){this.feedback.dataset.error='true';this.feedback.textContent=`${String(error)} Refresh this card before trying again.`;}}
   private openCardEditor(host:Host,item:Item){const instance=item.attention?.instance;if(!instance||stateOf(item)==='disconnected'){this.feedback.textContent='Refresh this agent before editing its card.';return;}void this.cardEditor.open({host:host.id,connection_revision:host.connection_revision,session:item.session,window:item.window,pane:item.pane,instance,...(item.acp?{acp:item.acp.broker}:{}),label:agentTitle({...item,card:undefined})});}
   private fitComposer() {
-    this.composer.rows = 1;
-    this.composer.style.height = '';
-    if (this.composer.value) this.composer.style.height = `${Math.min(132, Math.max(40, this.composer.scrollHeight))}px`;
+    resizeChatComposer(this.history,()=>{
+      this.composer.rows = 1;
+      this.composer.style.height = '';
+      if (this.composer.value) this.composer.style.height = `${Math.min(132, Math.max(40, this.composer.scrollHeight))}px`;
+    });
   }
   private syncPresentation(dock=true) {
     this.acpChat?.setVisible(this.visible&&(!compactClient()||this.body.dataset.detail==='true'));
@@ -665,7 +668,8 @@ export class AttentionQueue {
       if(data.card&&data.instance&&data.instance===item.attention?.instance){this.mergeCard(item,data.instance,data.card);this.title.textContent=item.card?.name||(waiting(item)?item.prompt:agentTitle(item));this.title.title=this.title.textContent;this.cardNotes.textContent=item.card?.notes||'';this.cardNotes.hidden=!this.cardNotes.textContent;const label=this.list.querySelector('.queue-card.selected strong');if(label)label.textContent=this.title.textContent;}
       if(previous?.selected!==data.selected||previous?.instance!==data.instance||previous?.history_branch!==data.history_branch||data.history_reset)this.clearRecall();
       this.detailUnavailable = false; this.detailData = data; this.readAvailable = before == null;
-      this.composer.value = this.drafts.get(this.draftKey()) || ''; this.fitComposer();
+      const draft = this.drafts.get(this.draftKey()) || '';
+      if(this.composer.value!==draft){this.composer.value=draft;this.fitComposer();}
       this.context.textContent = data.context;
       const sendReason = data.provider !== 'pi' && !data.approval && !data.folder_trust && compactClient() && data.send_reason ? (data.attention ? 'Awaiting approval. Respond from a desktop terminal.' : 'Messaging is unavailable here. Use a desktop terminal.') : data.send_reason;
       this.detailFeedback.textContent = sendReason || (previous?.instance && previous.instance !== data.instance ? 'Agent process changed. Drafts for the previous process have been kept separately.' : data.activity?.reason || 'Provider status unknown.');
@@ -685,7 +689,7 @@ export class AttentionQueue {
       this.association.textContent = data.association==='process_pending'?'Live Codex session identified. Its history will appear after you send the first message.':data.association === 'process' ? 'Conversation linked to this running process.' : data.association === 'project' ? 'Project conversation. This log is not verified as belonging to the running pane.' : 'Choose a conversation from this project. If the CLI exposes a process-linked log, it is selected automatically.';
       this.older.hidden = data.older_cursor == null;
       const top = this.history.scrollTop, height = this.history.scrollHeight;
-      const nearBottom = height - top - this.history.clientHeight < 60;
+      const nearBottom = historyAtBottom(this.history,document.activeElement===this.composer?2:59);
       const historyBounds=this.history.getBoundingClientRect();
       const visibleMessage=[...this.history.querySelectorAll<HTMLElement>('.agent-message[data-message-id]')].find(n=>{const r=n.getBoundingClientRect();return r.bottom>historyBounds.top&&r.top<historyBounds.bottom;});
       const anchor=visibleMessage?{id:visibleMessage.dataset.messageId,offset:visibleMessage.getBoundingClientRect().top-historyBounds.top}:undefined;
@@ -725,7 +729,7 @@ export class AttentionQueue {
       if (before != null) this.history.scrollTop = top + this.history.scrollHeight - height;
       else if (reset || nearBottom) {
         this.history.scrollTop = this.history.scrollHeight;
-        requestAnimationFrame(() => { if (request === this.detailRequest && key === this.selected) { this.history.scrollTop = this.history.scrollHeight; void this.acknowledge(); } });
+        requestAnimationFrame(() => { if (request === this.detailRequest && key === this.selected && historyAtBottom(this.history)) { this.history.scrollTop = this.history.scrollHeight; void this.acknowledge(); } });
       }
       else this.history.scrollTop = top;
       if(!reset&&!nearBottom&&anchor){const current=[...this.history.querySelectorAll<HTMLElement>('.agent-message[data-message-id]')].find(n=>n.dataset.messageId===anchor.id);if(current)this.history.scrollTop+=current.getBoundingClientRect().top-this.history.getBoundingClientRect().top-anchor.offset;}
@@ -778,7 +782,7 @@ export class AttentionQueue {
   private renderOutbox() {
     const chosen=this.chosen(); if(!chosen||chosen.item.acp||!this.detailData)return;
     const target={host:chosen.h.id,session:chosen.item.session,window:chosen.item.window,pane:chosen.item.pane,instance:this.detailData.instance||'',conversation:this.detailData.selected};
-    const nearBottom=this.history.scrollHeight-this.history.scrollTop-this.history.clientHeight<60;
+    const nearBottom=historyAtBottom(this.history,document.activeElement===this.composer?2:59);
     const top=this.history.scrollTop;
     const messages=new Map(this.detailData.messages.map(message=>[message.id,message]));
     for(const article of this.history.querySelectorAll<HTMLElement>('.agent-message.user[data-message-id]')){

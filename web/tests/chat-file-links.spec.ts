@@ -110,3 +110,22 @@ for(const acp of [false,true])test(`mobile ${acp?'ACP':'native'} chat keeps wide
   const box=await block.boundingBox();expect(box!.x+box!.width).toBeLessThanOrEqual(320);
  }
 });
+
+for(const acp of [false,true])test(`multiline drafts preserve ${acp?'ACP':'native'} chat scroll anchors`,async({page})=>{
+ await page.setViewportSize({width:393,height:720});
+ const messages=Array.from({length:35},(_,i)=>({id:String(i+1),role:'assistant',text:'History line '+i}));
+ await fixture(page,{acp,provider:'claude',expectedLinks:0,contextMessages:messages});
+ const h=page.locator('.queue-detail .agent-history'),draft=page.getByRole('textbox',{name:acp?'Message to ACP agent':'Message to agent',exact:true});
+ await expect(h).toContainText('History line 34');
+ await draft.focus();
+ const gap=()=>h.evaluate(e=>e.scrollHeight-e.clientHeight-e.scrollTop);
+ await h.evaluate(e=>{e.scrollTop=e.scrollHeight;});
+ const initial=await h.evaluate(e=>e.clientHeight);
+ await draft.fill('First line\nSecond line\nThird line\nFourth line');
+ expect(await h.evaluate(e=>e.clientHeight)).toBeLessThan(initial);
+ expect(await gap()).toBeLessThanOrEqual(2);
+ const before=await h.evaluate(e=>{e.scrollTop=e.scrollHeight-e.clientHeight-25;return e.scrollTop;});
+ await draft.fill('A\nB\nC\nD\nE\nF');
+ expect(await h.evaluate(e=>e.scrollTop)).toBe(before);
+ await expect(draft).toBeFocused();
+});

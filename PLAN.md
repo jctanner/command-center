@@ -8,6 +8,7 @@ Read [AGENTS.md](AGENTS.md) and the [work ledger](docs/work-ledger.md) before st
 - [Milestone 0001: maintainable project records](docs/milestones/0001-maintainable-project-records.md) — complete.
 
 ## Active work
+- [Task 0201: anchor chat while composing](docs/tasks/done/0201-anchor-chat-composer.md) — verified locally, not deployed.
 - [Task 0200: mobile conversation overflow](docs/tasks/done/0200-mobile-chat-overflow.md) — verified locally, not deployed.
 - [Task 0199: mobile agent card titles](docs/tasks/done/0199-mobile-agent-card-title.md) — verified locally, not deployed.
 - [Task 0198: failed prompt recovery](docs/tasks/done/0198-failed-prompt-recovery.md) — verified locally, not deployed.
