@@ -288,6 +288,10 @@ Claude session auto-selection also handles resumed conversations whose files rem
 
 Claude can store pasted human messages inside a matching pasted_content envelope. Chat shows the exact original CC-submitted text only when a Seen receipt proves that envelope’s message position, process, conversation and inner text. Receipt arrival can update an already-rendered bubble without changing native history, cursors or delivery. Without that evidence, XML remains literal; malformed/nested wrappers and other providers are unchanged.
 
+### Keyboard shortcuts
+
+Press `?` outside editors and terminals, or open **Keyboard shortcuts** from Settings, to search the guide. In Agents, `Ctrl+Shift+↑` and `Ctrl+Shift+↓` select the previous or next card in the displayed filtered order, stopping at the ends. Focus stays out of the composer. Edit fields, terminal input and open dialogs keep their own keys.
+
 ### Needs You
 
 The [shared Needs You inbox](needs-you.md) separates verified prompts and explicit ticket actions from work waiting elsewhere and gaps CC cannot verify.

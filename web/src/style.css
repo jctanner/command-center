@@ -1312,3 +1312,13 @@ button:disabled { opacity: .5; cursor: default; }
 .ticket-run-history > details { padding:10px 12px; border:1px solid var(--cc-border); border-radius:8px; margin:8px 0; }
 .ticket-run-history summary { cursor:pointer; }
 .ticket-run-history pre { white-space:pre-wrap; overflow-wrap:anywhere; }
+
+.settings-heading button { margin-top:8px; }
+.keyboard-shortcuts-dialog { width:min(36rem,calc(100vw - 24px));max-height:85dvh;overflow:auto;box-sizing:border-box;padding:22px; }
+.keyboard-shortcuts-dialog > header { position:static;height:auto;padding:0;border:0;background:none;display:flex;justify-content:space-between;align-items:center;gap:10px; }
+.keyboard-shortcuts-dialog h2 { margin:0; }
+.keyboard-shortcuts-dialog input { width:100%;margin-top:14px; }
+.keyboard-shortcuts-dialog dl { display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 12px;margin-bottom:0; }
+.keyboard-shortcuts-dialog dd { margin:0;max-width:100%; }
+.keyboard-shortcuts-dialog kbd { white-space:nowrap; }
+@media (max-width:900px), (pointer:coarse) and (max-width:1100px) { .keyboard-shortcuts-dialog { padding:16px; } }

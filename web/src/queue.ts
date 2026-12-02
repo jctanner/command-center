@@ -178,7 +178,7 @@ export class AttentionQueue {
     this.search.oninput=()=>this.render();this.search.onkeydown=event=>{
       if(event.isComposing)return;
       if(event.key==='Escape'){event.preventDefault();this.search.value='';this.render();}
-      else if(event.key==='ArrowDown'||event.key==='ArrowUp'||event.key==='Enter'){const cards=[...this.list.querySelectorAll<HTMLButtonElement>('.queue-card')];const card=event.key==='ArrowUp'?cards.at(-1):cards[0];if(card){event.preventDefault();card.focus();if(event.key==='Enter')card.click();}}
+      else if(!event.ctrlKey&&!event.shiftKey&&!event.altKey&&!event.metaKey&&(event.key==='ArrowDown'||event.key==='ArrowUp'||event.key==='Enter')){const cards=[...this.list.querySelectorAll<HTMLButtonElement>('.queue-card')];const card=event.key==='ArrowUp'?cards.at(-1):cards[0];if(card){event.preventDefault();card.focus();if(event.key==='Enter')card.click();}}
     };
     document.addEventListener('keydown',event=>{const target=event.target as HTMLElement|null;if(this.visible&&!(compactClient()&&this.body.dataset.detail==='true')&&event.key==='/'&&!event.ctrlKey&&!event.metaKey&&!event.altKey&&!event.isComposing&&!target?.closest('input,textarea,select,[contenteditable="true"],dialog')){event.preventDefault();this.search.focus();this.search.select();}});
 
@@ -368,6 +368,21 @@ export class AttentionQueue {
     if(state.index===state.entries.length)this.recall=undefined;
     return true;
   }
+  cycleVisibleAgent(direction:-1|1):boolean {
+    if(!this.visible||this.dragging||!this.cardMenu.hidden)return false;
+    const cards=[...this.list.querySelectorAll<HTMLButtonElement>('.queue-card')];
+    if(!cards.length)return false;
+    const index=cards.findIndex(card=>card.dataset.agentId===this.selected);
+    const next=cards[index<0?(direction===1?0:cards.length-1):index+direction];
+    if(!next)return true; // Stop at the edge, without wrapping or scrolling the page.
+    const id=next.dataset.agentId;
+    const focusCard=this.list.contains(document.activeElement);
+    next.click();
+    const selected=[...this.list.querySelectorAll<HTMLButtonElement>('.queue-card')].find(card=>card.dataset.agentId===id);
+    if(selected&&focusCard)selected.focus({preventScroll:true});
+    if(selected?.getClientRects().length)selected.scrollIntoView({block:'nearest',inline:'nearest'});
+    return true;
+  }
   private draftKey() { return `${this.selected}/${this.detailData?.instance || 'unverified'}`; }
   private render() {
     if (!this.visible||this.dragging) return;
@@ -386,7 +401,7 @@ export class AttentionQueue {
     this.cardTokens.clear();
     this.list.replaceChildren(...entries.map(({ h, item }) => {
       const b = node('button'); b.className = item.id === this.selected ? 'queue-card selected' : 'queue-card'; b.dataset.agentId=item.id;if(item.card?.pinned&&item.card.order_key)b.dataset.orderKey=item.card.order_key;b.setAttribute('aria-pressed', String(item.id === this.selected)); b.classList.toggle('needs-attention', needsAttention(item));
-      b.oncontextmenu=event=>{event.preventDefault();this.openCardActions(h,item,event.clientX,event.clientY);};b.onkeydown=event=>{if(event.altKey&&['ArrowDown','ArrowUp'].includes(event.key)&&this.canReorder(item)){event.preventDefault();void this.stepPinned(item.card!.order_key!,event.key==='ArrowUp'?-1:1);return;}if(['ArrowDown','ArrowUp','Home','End'].includes(event.key)){event.preventDefault();const cards=[...this.list.querySelectorAll<HTMLButtonElement>('.queue-card')],i=cards.indexOf(b);cards[event.key==='Home'?0:event.key==='End'?cards.length-1:(i+(event.key==='ArrowDown'?1:cards.length-1))%cards.length]?.focus();}else if(event.key==='ContextMenu'||event.shiftKey&&event.key==='F10'){event.preventDefault();const rect=b.getBoundingClientRect();this.openCardActions(h,item,rect.left,rect.bottom);}};b.title='Right-click or Shift+F10 for agent actions';
+      b.oncontextmenu=event=>{event.preventDefault();this.openCardActions(h,item,event.clientX,event.clientY);};b.onkeydown=event=>{if(event.altKey&&!event.ctrlKey&&!event.shiftKey&&!event.metaKey&&['ArrowDown','ArrowUp'].includes(event.key)&&this.canReorder(item)){event.preventDefault();void this.stepPinned(item.card!.order_key!,event.key==='ArrowUp'?-1:1);return;}if(!event.ctrlKey&&!event.shiftKey&&!event.altKey&&!event.metaKey&&['ArrowDown','ArrowUp','Home','End'].includes(event.key)){event.preventDefault();const cards=[...this.list.querySelectorAll<HTMLButtonElement>('.queue-card')],i=cards.indexOf(b);cards[event.key==='Home'?0:event.key==='End'?cards.length-1:(i+(event.key==='ArrowDown'?1:cards.length-1))%cards.length]?.focus();}else if(event.key==='ContextMenu'||event.shiftKey&&event.key==='F10'){event.preventDefault();const rect=b.getBoundingClientRect();this.openCardActions(h,item,rect.left,rect.bottom);}};b.title='Right-click or Shift+F10 for agent actions';
       const folder = node('span', compactClient() ? projectName(item.project) : item.project); folder.title = item.project; folder.hidden = compactClient() && agentTitle(item) === projectName(item.project);
       b.classList.toggle('pinned',!!item.card?.pinned);
       if(item.card?.color&&/^#[0-9a-f]{6}$/i.test(item.card.color)){b.classList.add('has-custom-color');b.style.setProperty('--agent-card-color',item.card.color);}

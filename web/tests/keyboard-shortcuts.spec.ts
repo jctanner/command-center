@@ -1,0 +1,53 @@
+import {test,expect} from '@playwright/test';
+import {mkdtempSync,writeFileSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join,resolve} from 'node:path';
+import {spawn,type ChildProcess} from 'node:child_process';
+import {createServer} from 'node:net';
+
+let dir:string,base:string,backend:ChildProcess;
+test.beforeAll(async()=>{
+ dir=mkdtempSync(join(tmpdir(),'cc-shortcuts-'));const config=join(dir,'config.toml');writeFileSync(config,'hosts = []\n');
+ const port=await new Promise<number>(r=>{const s=createServer();s.listen(0,'127.0.0.1',()=>{const p=(s.address() as {port:number}).port;s.close(()=>r(p));});});
+ base='http://127.0.0.1:'+port;
+ backend=spawn(resolve(process.env.CC_BINARY||'../target/debug/command-center'),['--listen',base.slice(7),'--config',config,'--web-dir',resolve(process.env.CC_WEB_DIR||'dist-next')],{stdio:'ignore'});
+ await expect.poll(async()=>{try{return (await fetch(base+'/api/v1/health')).status;}catch{return 0;}}).toBe(200);
+});
+test.afterAll(async()=>{
+ if(backend?.exitCode===null){const done=new Promise<void>(r=>backend.once('exit',()=>r()));backend.kill('SIGTERM');await done;}
+ if(dir)rmSync(dir,{recursive:true,force:true});
+});
+
+test('arrow cycling follows visible order, stops at edges and protects editable fields',async({page})=>{
+ const at=Date.now()/1000;
+ const item=(id:string,n:number)=>({id,session:'$0',session_name:'work',window:'@'+n,window_name:id,pane:'%'+n,project:'/fixture',agent:'codex',prompt:'Live agent',context:'',status:'live',attention:{instance:'process-'+n},activity:{state:'ready',source:'codex_events',observed_at:at}});
+ await page.route('**/api/v1/queue',r=>r.fulfill({json:{checked_at:at,hosts:[{id:'fixture',name:'Machine',connection_revision:'rev',items:[item('Focus C',3),item('Skip B',2),item('Focus A',1)]}]}}));
+ await page.route('**/agents/conversation?*',r=>r.fulfill({json:{instance:'process-'+new URL(r.request().url()).searchParams.get('pane')?.slice(1),provider:'codex',project:'/fixture',context:'',conversations:[],messages:[],association:'none',send_available:false,attention:false}}));
+ await page.goto(base+'/#/queue');
+ const search=page.getByRole('searchbox',{name:'Search agents'}), selected=page.locator('.queue-card.selected');
+ await search.fill('Focus');await expect(page.locator('.queue-card')).toHaveCount(2);
+ const first=page.locator('.queue-card').filter({hasText:'Focus A'});await first.click();
+ await expect(selected).toContainText('Focus A');
+ await page.keyboard.press('Control+Shift+ArrowDown');await expect(selected).toContainText('Focus C');await expect(selected).toBeFocused();
+ await page.keyboard.press('Control+Shift+ArrowDown');await expect(selected).toContainText('Focus C');
+ const composer=page.getByRole('textbox',{name:'Message to agent',exact:true});
+ await composer.fill('Keep my draft');await composer.press('Control+Shift+ArrowUp');await expect(selected).toContainText('Focus C');
+ await expect(composer).toHaveValue('Keep my draft');await expect(composer).toBeFocused();
+ await search.focus();await search.press('Control+Shift+ArrowUp');await expect(search).toBeFocused();await expect(selected).toContainText('Focus C');
+ await selected.focus();await page.keyboard.press('Control+Shift+ArrowUp');await expect(selected).toContainText('Focus A');
+ await page.keyboard.press('Control+Shift+ArrowDown');await expect(composer).toHaveValue('Keep my draft');await expect(selected).toBeFocused();
+ await page.keyboard.press('?');const guide=page.getByRole('dialog',{name:'Keyboard shortcuts'});
+ await expect(guide).toBeVisible();
+ const find=guide.getByRole('searchbox');await expect(find).toBeFocused();await find.fill('previous agent');
+ await expect(guide).toContainText('Ctrl+Shift+↑');await expect(guide).not.toContainText('Next agent');
+ await page.keyboard.press('Escape');await expect(guide).toBeHidden();await expect(selected).toBeFocused();
+});
+
+test('shortcut guide is discoverable in Settings on a phone',async({page})=>{
+ await page.setViewportSize({width:393,height:852});await page.goto(base+'/#/settings');
+ await page.getByRole('button',{name:'Keyboard shortcuts',exact:true}).click();
+ const guide=page.getByRole('dialog',{name:'Keyboard shortcuts'});await expect(guide).toBeVisible();
+ await expect(guide.getByRole('heading',{name:'Agents',exact:true})).toBeVisible();
+ await guide.getByRole('searchbox').fill('no such shortcut');await expect(guide).toContainText('No matching shortcuts.');
+ const bounds=await guide.boundingBox();expect(bounds!.width).toBeLessThanOrEqual(369);
+});
