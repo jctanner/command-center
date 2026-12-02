@@ -66,7 +66,9 @@ class ClaudeBrokerMapping(unittest.TestCase):
         result = self.run_observation(candidates, state='failed')
         self.assertEqual(result['session'], 'continued-thread')
         self.assertEqual(result['acp_session'], 'original-thread')
-        self.assertTrue(self.run_observation(candidates,state='failed',failed_restart_supported=False)['legacy_failed_recovery'])
+        self.assertTrue(self.run_observation(candidates,state='failed',failed_restart_supported=False,receipts=[dict(kind='prompt',state='failed')])['legacy_failed_recovery'])
+        with self.assertRaisesRegex(ValueError,'receipts'):
+            self.run_observation(candidates,receipts=[dict(kind='prompt',state='failed')])
         with self.assertRaisesRegex(ValueError, 'persisted native conversation'):
             self.run_observation(state='failed')
         for kwargs, reason in [
@@ -133,6 +135,7 @@ class LegacyFailedStop(unittest.TestCase):
                 stop.assert_not_called()
                 with sqlite3.connect(dbpath) as db:
                     db.execute('DELETE FROM prompt_queue')
+                    db.execute('INSERT INTO receipts VALUES(?)',(json.dumps({'kind':'prompt','state':'failed'}),))
                 def assert_writer_reserved(*_):
                     with sqlite3.connect(dbpath,timeout=0) as db:
                         with self.assertRaisesRegex(sqlite3.OperationalError,'locked'):

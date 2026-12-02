@@ -21,6 +21,16 @@ def idle_native(a,observed):
             raise ValueError('Resolve Claude background tasks before switching')
 
 
+def unresolved_receipt(receipt, failed_restart=False):
+    phase=receipt.get('state')
+    kind=receipt.get('kind')
+    if failed_restart and kind=='prompt' and phase=='failed':
+        return False  # Explicit adapter error, not a lost reply. Never replay.
+    return (phase in ('claimed','uncertain') or
+            kind in ('prompt','harness_command') and phase not in ('completed','cancelled','expired') or
+            kind=='local_command' and phase not in ('completed','cancelled','expired','failed'))
+
+
 def broker_observation(request,a,b):
     path=b['target_root'](request);live=b['verified_live'](path);b['verify_target'](request,path,live)
     if live['instance']!=request['broker_instance']:
@@ -44,7 +54,7 @@ def broker_observation(request,a,b):
         raise ValueError('Restart needs ACP Ready or a recoverable failed broker, with no pending permission' if request.get('mode') == 'acp_restart' else 'Wait for ACP Ready with no pending permission')
     if any(t.get('status')in ('pending','in_progress')for t in value.get('tools',[])):
         raise ValueError('Wait for ACP tools to finish before switching')
-    if any(r.get('state')in ('claimed','uncertain') or r.get('kind')in ('prompt','harness_command') and r.get('state')not in ('completed','cancelled','expired') or r.get('kind')=='local_command' and r.get('state')not in ('completed','cancelled','expired','failed') for r in value.get('receipts',[])):
+    if any(unresolved_receipt(r, failed_restart) for r in value.get('receipts',[])):
         raise ValueError('Check unresolved ACP receipts before switching')
     session=value.get('session_id')
     if value['provider']=='goose':
@@ -188,11 +198,7 @@ def stop_legacy_failed(request,b,path,live,session):
         if len(rows)>512:raise ValueError('Broker receipt count exceeds its reviewed bound')
         for (raw,) in rows:
             receipt=json.loads(raw)
-            phase=receipt.get('state')
-            kind=receipt.get('kind')
-            if (phase in ('claimed','uncertain') or
-                kind in ('prompt','harness_command') and phase not in ('completed','cancelled','expired') or
-                kind=='local_command' and phase not in ('completed','cancelled','expired','failed')):
+            if unresolved_receipt(receipt, failed_restart=True):
                 raise ValueError('Resolve pending broker receipts before recovery')
         signal_original_broker(request,b,path,live)
 

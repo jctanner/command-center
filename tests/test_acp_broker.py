@@ -335,6 +335,9 @@ class BrokerTests(unittest.TestCase):
         command=self.action(action='handoff');self.assertEqual('completed',self.broker.dispatch(command)['state']);self.assertIsNotNone(self.broker.agent.poll())
         self.assertEqual('completed',self.broker.dispatch(command)['state'])
     def test_claude_failed_handoff_requires_explicit_exact_restart(self):
+        failed_prompt=self.action(action='prompt',text='fixture, do not replay')
+        value,_=self.broker.receipt(failed_prompt['id'],failed_prompt)
+        self.broker.finish_receipt(value,'failed')
         self.broker.state='failed'
         self.assertTrue(self.broker.snapshot()['failed_restart_supported'])
         with self.assertRaisesRegex(ValueError,'idle'):

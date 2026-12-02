@@ -588,10 +588,10 @@ class Broker:
             ident = request.get('id', '')
             if action == 'handoff':
                 if self.db.execute('select id from receipts where id=?',(ident,)).fetchone():return self.receipt(ident,request)[0]
-                unresolved=any(r.get('state')in ('claimed','uncertain')or r.get('kind')in ('prompt','harness_command')and r.get('state')not in ('completed','cancelled','expired')or r.get('kind')=='local_command'and r.get('state')not in ('completed','cancelled','expired','failed')for r in (json.loads(row[0])for row in self.db.execute('select data from receipts')))
                 failed_restart = (request.get('mode') == 'acp_restart' and self.state == 'failed'
                                   and self.provider in ('codex', 'claude') and request.get('session') == self.session
                                   and bool(self.session))
+                unresolved=any(r.get('state')in ('claimed','uncertain')or r.get('kind')in ('prompt','harness_command')and r.get('state')not in ('completed','cancelled','expired')or r.get('kind')=='local_command'and r.get('state')not in ('completed','cancelled','expired','failed')for r in (json.loads(row[0])for row in self.db.execute('select data from receipts')) if not (failed_restart and r.get('kind')=='prompt' and r.get('state')=='failed'))
                 if self.provider not in ('codex','claude','goose') or (self.state!='ready' and not failed_restart) or self.permissions or self.active_command or self.native_command or unresolved or any(t.get('status')in ('pending','in_progress')for t in self.tools.values()):
                     raise ValueError('Handoff requires an idle agent with no unresolved receipts')
                 value,_=self.receipt(ident,request);self.state='switching';self.emit()
