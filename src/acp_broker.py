@@ -206,7 +206,7 @@ class Broker:
             self.expire_queue()
             queued=self.db.execute('select count(*) from prompt_queue').fetchone()[0]
             blocked=bool(queued and(self.state in ('failed','exited')or self.unresolved_sends()))
-            return dict(harness_commands=self.harness_shell,harness_command_scope=NATIVE_SHELL_EXECUTION if self.harness_shell else None,harness_command_running=bool(self.native_command),local_commands=self.host_commands and self.prompt_session_ready,command_running=bool(self.active_command),command_id=self.active_command['id']if self.active_command else None,command_timeout=COMMAND_TIMEOUT,command_output_limit=COMMAND_OUTPUT_BYTES,usage=self.usage,queue_blocked=blocked,prompt_queue=self.prompt_session_ready,queued_prompts=queued,queue_limit=MAX_QUEUED,instance=self.instance, sequence=self.sequence, protocol='acp', provider=self.provider, handoff_supported=self.provider in ('codex','claude','goose'),container=self.container, path=self.cwd, state=self.state, failure=self.failure, session_id=self.session,
+            return dict(harness_commands=self.harness_shell,harness_command_scope=NATIVE_SHELL_EXECUTION if self.harness_shell else None,harness_command_running=bool(self.native_command),local_commands=self.host_commands and self.prompt_session_ready,command_running=bool(self.active_command),command_id=self.active_command['id']if self.active_command else None,command_timeout=COMMAND_TIMEOUT,command_output_limit=COMMAND_OUTPUT_BYTES,usage=self.usage,queue_blocked=blocked,prompt_queue=self.prompt_session_ready,queued_prompts=queued,queue_limit=MAX_QUEUED,instance=self.instance, sequence=self.sequence, protocol='acp', provider=self.provider, handoff_supported=self.provider in ('codex','claude','goose'),failed_restart_supported=self.provider in ('codex','claude'),container=self.container, path=self.cwd, state=self.state, failure=self.failure, session_id=self.session,
                         messages=list(self.messages), tools=list(self.tools.values()), permissions=list(self.permissions.values()), receipts=self.receipt_snapshot())
 
     def receipt_snapshot(self):
@@ -589,7 +589,10 @@ class Broker:
             if action == 'handoff':
                 if self.db.execute('select id from receipts where id=?',(ident,)).fetchone():return self.receipt(ident,request)[0]
                 unresolved=any(r.get('state')in ('claimed','uncertain')or r.get('kind')in ('prompt','harness_command')and r.get('state')not in ('completed','cancelled','expired')or r.get('kind')=='local_command'and r.get('state')not in ('completed','cancelled','expired','failed')for r in (json.loads(row[0])for row in self.db.execute('select data from receipts')))
-                if self.provider not in ('codex','claude','goose') or self.state!='ready' or self.permissions or self.active_command or unresolved or any(t.get('status')in ('pending','in_progress')for t in self.tools.values()):
+                failed_restart = (request.get('mode') == 'acp_restart' and self.state == 'failed'
+                                  and self.provider in ('codex', 'claude') and request.get('session') == self.session
+                                  and bool(self.session))
+                if self.provider not in ('codex','claude','goose') or (self.state!='ready' and not failed_restart) or self.permissions or self.active_command or self.native_command or unresolved or any(t.get('status')in ('pending','in_progress')for t in self.tools.values()):
                     raise ValueError('Handoff requires an idle agent with no unresolved receipts')
                 value,_=self.receipt(ident,request);self.state='switching';self.emit()
                 try:

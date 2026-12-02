@@ -32,9 +32,15 @@ def broker_observation(request,a,b):
     if value.get('provider')not in ('codex','claude','goose') or not value.get('handoff_supported'):
         raise ValueError('This broker does not support this provider handoff; existing brokers are not modified automatically')
     if value.get('command_running'):raise ValueError('Wait for the local command to finish before switching')
+    if value.get('harness_command_running'):raise ValueError('Wait for the harness command to finish before switching')
     if value.get('queued_prompts') or value.get('queue_blocked'):raise ValueError('Resolve queued or blocked ACP messages before restarting or switching')
-    if value.get('state')!='ready' or any(not p.get('expired') for p in value.get('permissions',[])):
-        raise ValueError('Wait for ACP Ready with no pending permission')
+    failed_restart = (request.get('mode') == 'acp_restart'
+                      and value.get('provider') in ('claude', 'codex')
+                      and value.get('state') == 'failed')
+    if failed_restart and value.get('failed_restart_supported') is not True:
+        raise ValueError('This failed broker predates guarded recovery. No restart attempted; preserve the original session and recover it separately.')
+    if (value.get('state') != 'ready' and not failed_restart) or any(not p.get('expired') for p in value.get('permissions', [])):
+        raise ValueError('Restart needs ACP Ready or a recoverable failed broker, with no pending permission' if request.get('mode') == 'acp_restart' else 'Wait for ACP Ready with no pending permission')
     if any(t.get('status')in ('pending','in_progress')for t in value.get('tools',[])):
         raise ValueError('Wait for ACP tools to finish before switching')
     if any(r.get('state')in ('claimed','uncertain') or r.get('kind')in ('prompt','harness_command') and r.get('state')not in ('completed','cancelled','expired') or r.get('kind')=='local_command' and r.get('state')not in ('completed','cancelled','expired','failed') for r in value.get('receipts',[])):
@@ -165,7 +171,7 @@ def perform_start(request,a,b,progress):
     if request.get('broker'):
         # Freeze broker dispatch atomically and stop its own child group before replacing its terminal.
         progress['mutating']=True
-        b['call'](dict(request,action='call',command={'action':'handoff','instance':request['broker_instance'],'id':request['id']}))
+        b['call'](dict(request,action='call',command={'action':'handoff','instance':request['broker_instance'],'id':request['id'],'mode':request['mode'],'session':fresh.get('acp_session',fresh['session'])}))
         live=expected['broker_identity'];path=b['target_root'](request)
         current=b['verified_live'](path)
         if any(current[k]!=live[k]for k in live):raise ValueError('Broker replaced during handoff')

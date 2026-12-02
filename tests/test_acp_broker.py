@@ -334,6 +334,18 @@ class BrokerTests(unittest.TestCase):
         self.assertEqual('claude',self.broker.snapshot()['provider']);self.assertTrue(self.broker.snapshot()['handoff_supported'])
         command=self.action(action='handoff');self.assertEqual('completed',self.broker.dispatch(command)['state']);self.assertIsNotNone(self.broker.agent.poll())
         self.assertEqual('completed',self.broker.dispatch(command)['state'])
+    def test_claude_failed_handoff_requires_explicit_exact_restart(self):
+        self.broker.state='failed'
+        self.assertTrue(self.broker.snapshot()['failed_restart_supported'])
+        with self.assertRaisesRegex(ValueError,'idle'):
+            self.broker.dispatch(self.action(action='handoff',mode='native',session=self.broker.session))
+        with self.assertRaisesRegex(ValueError,'idle'):
+            self.broker.dispatch(self.action(action='handoff',mode='acp_restart',session='wrong'))
+        command=self.action(action='handoff',mode='acp_restart',session=self.broker.session)
+        self.assertEqual('completed',self.broker.dispatch(command)['state'])
+        self.assertIsNotNone(self.broker.agent.poll())
+        self.assertEqual('completed',self.broker.dispatch(command)['state'])
+
     def test_claude_handoff_rejects_pending_tools_and_stale_instances(self):
         self.broker.tools['active']={'status':'in_progress'}
         with self.assertRaisesRegex(ValueError,'idle'):self.broker.dispatch(self.action(action='handoff'))

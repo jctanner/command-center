@@ -40,10 +40,10 @@ class NativeIdleGuards(unittest.TestCase):
 
 
 class ClaudeBrokerMapping(unittest.TestCase):
-    def run_observation(self, candidates=None, continuation='continued-thread', tools=None, receipts=None, command_running=False):
-        request = dict(identity='source', broker_instance='instance', session='$1', window='@1', pane='%1')
-        snapshot = dict(provider='claude', handoff_supported=True, state='ready',
-                        command_running=command_running, permissions=[], tools=tools or [], receipts=receipts or [], session_id='original-thread', path='/project')
+    def run_observation(self, candidates=None, continuation='continued-thread', tools=None, receipts=None, command_running=False, state='ready', target_mode='acp_restart', permissions=None, queue_blocked=False, harness_command_running=False, failed_restart_supported=True):
+        request = dict(identity='source', broker_instance='instance', session='$1', window='@1', pane='%1', mode=target_mode)
+        snapshot = dict(provider='claude', handoff_supported=True, failed_restart_supported=failed_restart_supported, state=state, queue_blocked=queue_blocked,
+                        command_running=command_running, harness_command_running=harness_command_running, permissions=permissions or [], tools=tools or [], receipts=receipts or [], session_id='original-thread', path='/project')
         a = {'provider_home': lambda _: '/private/claude',
              'claude_current_session': lambda *args: continuation,
              'conversations': lambda _: candidates or [],
@@ -60,6 +60,25 @@ class ClaudeBrokerMapping(unittest.TestCase):
         result = self.run_observation([{'linked': True, 'session': 'continued-thread'}])
         self.assertEqual(result['session'], 'continued-thread')
         self.assertEqual(result['acp_session'], 'original-thread')
+
+    def test_failed_broker_can_restart_only_when_the_original_conversation_is_verified(self):
+        candidates = [{'linked': True, 'session': 'continued-thread'}]
+        result = self.run_observation(candidates, state='failed')
+        self.assertEqual(result['session'], 'continued-thread')
+        self.assertEqual(result['acp_session'], 'original-thread')
+        with self.assertRaisesRegex(ValueError, 'persisted native conversation'):
+            self.run_observation(state='failed')
+        for kwargs, reason in [
+            ({'target_mode':'native'}, 'ACP Ready'),
+            ({'failed_restart_supported':False}, 'predates guarded recovery'),
+            ({'permissions':[{'expired':False}]}, 'pending permission'),
+            ({'queue_blocked':True}, 'queued or blocked'),
+            ({'receipts':[{'kind':'prompt','state':'uncertain'}]}, 'unresolved ACP receipts'),
+            ({'harness_command_running':True}, 'harness command'),
+            ({'tools':[{'status':'in_progress'}]}, 'tools to finish'),
+        ]:
+            with self.subTest(kwargs=kwargs), self.assertRaisesRegex(ValueError,reason):
+                self.run_observation(candidates, state='failed', **kwargs)
 
     def test_missing_unlinked_or_wrong_native_conversation_rejected(self):
         for candidates in ([], [{'linked': False, 'session': 'continued-thread'}],
