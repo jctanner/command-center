@@ -3,7 +3,7 @@ use crate::transport::Transport;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, VecDeque},
     sync::Arc,
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
@@ -97,6 +97,10 @@ struct Entry {
     association: String,
     cursor: Value,
     nodes: HashMap<String, Node>,
+    recent_pi_nodes: HashMap<String, Node>,
+    recent_pi_order: VecDeque<String>,
+    pi_model_ambiguous: bool,
+    pi_explicit_leaf: bool,
     snapshot: Option<Counts>,
     context: Option<Node>,
     model: Option<String>,
@@ -105,6 +109,9 @@ struct Entry {
     complete: bool,
     gap: bool,
     limited: bool,
+}
+fn valid_model(value: Option<String>) -> Option<String> {
+    value.filter(|v| !v.trim().is_empty() && v.len() <= 200 && !v.chars().any(char::is_control))
 }
 impl Entry {
     fn apply(&mut self, mut b: Batch) {
@@ -148,12 +155,11 @@ impl Entry {
                 });
             }
             if reported_context || b.context_invalidated {
-                self.model = b
-                    .model
-                    .filter(|v| v.len() <= 200 && !v.chars().any(char::is_control));
+                self.model = valid_model(b.model);
             }
             return;
         }
+        let mut scanned_claude_model = None;
         for mut node in b.records.drain(..) {
             if node.id.is_empty()
                 || node.id.len() > 200
@@ -166,15 +172,35 @@ impl Entry {
             if let Some(usage) = node.usage.as_mut() {
                 usage.safe();
             }
-            node.model = node
-                .model
-                .filter(|v| v.len() <= 200 && !v.chars().any(char::is_control));
+            node.model = valid_model(node.model);
             node.recorded_at = node
                 .recorded_at
                 .filter(|v| v.len() <= 64 && !v.chars().any(char::is_control));
             node.window = node.window.filter(|v| *v > 0 && *v <= MAX);
-            if self.provider == "pi" && self.nodes.contains_key(&node.id) {
-                self.gap = true;
+            if self.provider == "pi" {
+                if self.nodes.contains_key(&node.id) || self.recent_pi_nodes.contains_key(&node.id)
+                {
+                    self.gap = true;
+                    self.pi_model_ambiguous = true;
+                }
+                if !self.recent_pi_nodes.contains_key(&node.id) {
+                    if self.recent_pi_order.len() >= 512
+                        && let Some(old) = self.recent_pi_order.pop_front()
+                    {
+                        self.recent_pi_nodes.remove(&old);
+                    }
+                    self.recent_pi_order.push_back(node.id.clone());
+                }
+                // Keep only bounded branch and model metadata in the rolling index.
+                self.recent_pi_nodes.insert(
+                    node.id.clone(),
+                    Node {
+                        parent: node.parent.clone(),
+                        model: node.model.clone(),
+                        invalidate: node.invalidate,
+                        ..Default::default()
+                    },
+                );
             }
             if let Some(old) = self.nodes.get(&node.id).and_then(|n| n.usage.as_ref()) {
                 let mut merged = old.clone();
@@ -194,6 +220,9 @@ impl Entry {
                     .and_then(|n| n.checked_add(write))
                     .filter(|n| *n <= MAX);
             }
+            if self.provider == "claude" && node.context && node.model.is_some() {
+                scanned_claude_model.clone_from(&node.model);
+            }
             if node.invalidate {
                 self.context = None;
             }
@@ -206,6 +235,14 @@ impl Entry {
             }
             self.nodes.insert(node.id.clone(), node);
         }
+        if self.provider == "claude" {
+            if let Some(model) = valid_model(b.model) {
+                self.model = Some(model);
+            } else if self.complete && scanned_claude_model.is_some() {
+                self.model = scanned_claude_model;
+            }
+        }
+        self.pi_explicit_leaf = b.leaf.is_string();
         self.leaf = if b.leaf == json!(false) {
             self.cursor["last_id"].as_str().map(str::to_owned)
         } else {
@@ -262,6 +299,33 @@ impl Entry {
         }
         None
     }
+    fn reported_model(&self) -> Option<String> {
+        if self.provider != "pi" {
+            return self.model.clone();
+        }
+        if self.pi_model_ambiguous || !self.complete || self.gap && !self.pi_explicit_leaf {
+            return None;
+        }
+        let mut id = self.leaf.as_deref();
+        let mut seen = HashSet::new();
+        while let Some(key) = id {
+            if !seen.insert(key) {
+                return None;
+            }
+            let node = self
+                .recent_pi_nodes
+                .get(key)
+                .or_else(|| self.nodes.get(key))?;
+            if node.model.is_some() {
+                return node.model.clone();
+            }
+            if node.invalidate {
+                return None;
+            }
+            id = node.parent.as_deref();
+        }
+        None
+    }
     fn view(&self) -> Value {
         if self.source.is_empty() {
             return Value::Null;
@@ -284,7 +348,7 @@ impl Entry {
         } else {
             "Native reported usage; context is the last reported request, not a live estimate"
         };
-        json!({"source":format!("{}_native_usage",self.provider),"provider":self.provider,"conversation":self.conversation,"instance":self.instance,"association":self.association,"stale":false,"complete":complete,"limited":self.limited||self.gap,"session":totals,"input_includes_cache":self.provider=="codex","context":{"used":context.and_then(|c|c.usage.as_ref()).and_then(|c|c.total),"window":context.and_then(|c|c.window),"reported_at":context.and_then(|c|c.recorded_at.clone()).or_else(||self.reported_at.clone())},"model":context.and_then(|c|c.model.clone()).or_else(||self.model.clone()),"observed_at":SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs(),"note":note})
+        json!({"source":format!("{}_native_usage",self.provider),"provider":self.provider,"conversation":self.conversation,"instance":self.instance,"association":self.association,"stale":false,"complete":complete,"limited":self.limited||self.gap,"session":totals,"input_includes_cache":self.provider=="codex","context":{"used":context.and_then(|c|c.usage.as_ref()).and_then(|c|c.total),"window":context.and_then(|c|c.window),"reported_at":context.and_then(|c|c.recorded_at.clone()).or_else(||self.reported_at.clone())},"model":self.reported_model(),"observed_at":SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs(),"note":note})
     }
 }
 struct Slot {
@@ -445,6 +509,74 @@ mod tests {
         b.leaf = Value::Null;
         e.apply(b);
         assert!(e.view()["context"]["used"].is_null());
+    }
+    #[test]
+    fn claude_tail_model_is_independent_of_incomplete_token_accounting() {
+        let mut e = Entry::default();
+        let mut b = batch("claude", json!([node("old", 100)]));
+        b.complete = false;
+        b.gap = true;
+        b.model = Some("last-reported".into());
+        e.apply(b);
+        let v = e.view();
+        assert_eq!(v["model"], "last-reported");
+        assert!(v["session"]["total"].is_null());
+        assert!(v["context"]["used"].is_null());
+        let mut b = batch("claude", json!([]));
+        b.reset = true;
+        e.apply(b);
+        assert!(e.view()["model"].is_null());
+    }
+    #[test]
+    fn pi_model_follows_proven_branch_even_when_usage_has_a_gap() {
+        let mut e = Entry::default();
+        let mut b = batch(
+            "pi",
+            json!([
+                {"id":"a","model":"on-active-branch"},
+                {"id":"abandoned","parent":"a","model":"must-not-leak"},
+                {"id":"leaf","parent":"a"}
+            ]),
+        );
+        b.gap = true;
+        b.leaf = json!("leaf");
+        e.apply(b);
+        assert_eq!(e.view()["model"], "on-active-branch");
+        assert!(e.view()["session"]["total"].is_null());
+        let mut b = batch(
+            "pi",
+            json!([{"id":"switch","parent":"leaf","invalidate":true}]),
+        );
+        b.leaf = json!("switch");
+        e.apply(b);
+        assert!(e.view()["model"].is_null());
+    }
+    #[test]
+    fn pi_retains_a_bounded_model_path_past_the_usage_cap() {
+        let mut e = Entry::default();
+        for group in 0..16 {
+            e.apply(batch(
+                "pi",
+                Value::Array(
+                    (0..256)
+                        .map(|i| json!({"id":format!("{group}-{i}")}))
+                        .collect(),
+                ),
+            ));
+        }
+        let mut b = batch(
+            "pi",
+            json!([
+                {"id":"new-model","model":"latest"},
+                {"id":"new-leaf","parent":"new-model"}
+            ]),
+        );
+        b.leaf = json!("new-leaf");
+        e.apply(b);
+        assert_eq!(e.nodes.len(), 4096);
+        assert_eq!(e.recent_pi_nodes.len(), 512);
+        assert_eq!(e.view()["model"], "latest");
+        assert!(e.view()["session"]["total"].is_null());
     }
     #[test]
     fn incomplete_gapped_replaced_and_capacity_limited_sessions_never_claim_full_totals() {

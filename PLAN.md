@@ -8,6 +8,7 @@ Read [AGENTS.md](AGENTS.md) and the [work ledger](docs/work-ledger.md) before st
 - [Milestone 0001: maintainable project records](docs/milestones/0001-maintainable-project-records.md) — complete.
 
 ## Active work
+- [Task 0195: independent agent model evidence](docs/tasks/done/0195-independent-agent-model.md) — verified locally, not deployed.
 - [Task 0194: follow composer focus](docs/tasks/done/0194-follow-composer-focus.md) — verified locally, not deployed.
 - [Task 0193: cycle from the chat composer](docs/tasks/done/0193-cycle-from-chat-composer.md) — verified locally, not deployed.
 - [Task 0192: keyboard shortcuts](docs/tasks/done/0192-keyboard-shortcuts.md) — verified locally, not deployed.

@@ -36,7 +36,7 @@ def normalized(record,kind,offset,last_id):
         usage=counts(message.get('usage'),kind)
         identifier=message.get('id')
         if not isinstance(identifier,str) or not 0<len(identifier)<=200:return None,True,last_id
-        return dict(id=identifier,billable=True,usage=usage,context=True,model=message.get('model') if isinstance(message.get('model'),str) else None,window=number(message['usage'].get('context_window'),True) if isinstance(message.get('usage'),dict) else None,recorded_at=stamp(record.get('timestamp'))),False,last_id
+        return dict(id=identifier,billable=True,usage=usage,context=True,model=message.get('model') if isinstance(message.get('model'),str) and message.get('model')!='<synthetic>' else None,window=number(message['usage'].get('context_window'),True) if isinstance(message.get('usage'),dict) else None,recorded_at=stamp(record.get('timestamp'))),False,last_id
     identifier=record.get('id')
     # Native v1 is linear and lacks entry IDs. Byte positions are stable within a file generation.
     if identifier is None:identifier='v1:'+str(offset);parent=last_id
@@ -49,6 +49,24 @@ def normalized(record,kind,offset,last_id):
     elif record.get('type') in ('usage','compaction','branch_summary'):
         node['billable']=True;node['usage']=counts(record.get('usage'),kind)
     return node,False,identifier
+
+def claude_tail_model(f,size):
+    """Read only bounded, complete assistant records from this linked log."""
+    start=max(0,size-SCAN)
+    f.seek(start)
+    if start:
+        f.seek(start-1)
+        if f.read(1)!=b'\n':f.readline(SCAN)
+    for raw in reversed(f.read(max(0,size-f.tell())).splitlines(keepends=True)):
+        if not raw.endswith(b'\n'):continue
+        try:r=json.loads(raw)
+        except (ValueError,UnicodeError):continue
+        if not isinstance(r,dict) or r.get('type')!='assistant' or r.get('isSidechain'):continue
+        m=r.get('message')
+        if not isinstance(m,dict) or not isinstance(m.get('id'),str) or not 0<len(m['id'])<=200:continue
+        model=m.get('model')
+        if isinstance(model,str) and model.strip() and model!='<synthetic>' and len(model)<=200:return model
+    return None
 
 def collect(path,kind,conversation,instance,association,cursor=None,leaf=False):
     if kind not in ('codex','claude','pi'):return None
@@ -91,6 +109,8 @@ def collect(path,kind,conversation,instance,association,cursor=None,leaf=False):
                 context=dict(used=used.get('total') if used else None,window=number(info.get('model_context_window'),True));at=stamp(r.get('timestamp'));reported_model=model;invalidated=False
             base.update(snapshot=snapshot,context=context,context_invalidated=invalidated,model=reported_model,recorded_at=at,complete=True,bytes_read=min(size,LINE));offset=size
         else:
+            if kind=='claude' and (size!=cursor.get('size') or stat.st_mtime_ns!=cursor.get('mtime_ns')):
+                base['model']=claude_tail_model(f,size)
             f.seek(offset);start=offset;last_id=cursor.get('last_id');idle=False;skipping=bool(cursor.get('skipping'))
             while f.tell()<size and f.tell()-start<SCAN and len(base['records'])<256:
                 position=f.tell();raw=f.readline(LINE+1)

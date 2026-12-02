@@ -41,6 +41,15 @@ class Usage(unittest.TestCase):
   usage=dict(input=2,output=3,cacheRead=5,cacheWrite=0,totalTokens=10)
   self.write(dict(type='session',version=3,id='session',cwd='/project'),dict(type='message',id='a',parentId=None,message=dict(role='assistant',content='PRIVATE',usage=usage)),dict(type='compaction',id='compact',parentId='a',summary='SECRET SUMMARY',tokensBefore=500,usage=usage),dict(type='message',id='branch',parentId='a',message=dict(role='user',content='OTHER BRANCH')))
   result=self.collect('pi',leaf='branch');self.assertEqual(result['leaf'],'branch');self.assertEqual(result['records'][1]['usage']['total'],10);self.assertTrue(result['records'][2]['invalidate']);self.assertEqual(result['records'][3]['parent'],'a');self.assertNotIn('PRIVATE',json.dumps(result));self.assertNotIn('SECRET SUMMARY',json.dumps(result))
+ def test_claude_tail_finds_reported_model_before_usage_catches_up(self):
+  report=self.claude('recent');report['message']['model']='recent-model';report['message'].pop('usage')
+  sidechain=self.claude('sidechain');sidechain['isSidechain']=True
+  self.write({'type':'user','content':'x'*(m.LINE*2)},report,sidechain)
+  with self.path.open('a') as f:f.write(json.dumps(self.claude('unfinished')))
+  first=self.collect()
+  self.assertFalse(first['complete']);self.assertTrue(first['gap'])
+  self.assertEqual(first['model'],'recent-model');self.assertEqual(first['records'],[])
+  self.assertNotIn('PRIVATE_REASONING',json.dumps(first))
  def test_oversized_records_are_skipped_boundedly_without_losing_next_record(self):
   self.path.write_text(json.dumps({'type':'user','content':'x'*(m.LINE*2)})+'\n'+json.dumps(self.claude('after'))+'\n');chunk=self.collect();gap=chunk['gap'];found=[]
   for _ in range(10):
