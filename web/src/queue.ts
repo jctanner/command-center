@@ -772,8 +772,9 @@ export class AttentionQueue {
     } catch (error) { this.feedback.dataset.error = 'true'; this.feedback.textContent = `Read state not saved: ${String(error)}`; this.chatNotice.hidden = false; this.chatNotice.textContent = 'Read status could not be saved. Try Mark read in Details.'; }
     finally { this.reading = false; }
   }
+  private revealOutbox?:{id:string;key:string};
   private reconcileOutboxDraft(entry:OutboxEntry) {
-    if(entry.local){this.outboxDrafts.set(entry.id,{key:this.draftKey(),text:entry.text});return;}
+    if(entry.local){const key=this.draftKey();this.outboxDrafts.set(entry.id,{key,text:entry.text});this.revealOutbox={id:entry.id,key};return;}
     const draft=this.outboxDrafts.get(entry.id);if(!draft||draft.text!==entry.text)return;
     if(this.drafts.get(draft.key)===draft.text)this.drafts.delete(draft.key);
     if(this.draftKey()===draft.key&&this.composer.value===draft.text){this.composer.value='';this.fitComposer();}
@@ -797,7 +798,8 @@ export class AttentionQueue {
     this.outboxMessages.replaceChildren(...pending);
     const empty=this.history.querySelector<HTMLElement>('.agent-history-empty');if(empty)empty.hidden=pending.length>0;
     this.history.append(this.outboxMessages);
-    if(nearBottom)this.history.scrollTop=this.history.scrollHeight;else this.history.scrollTop=top;
+    const reveal=this.revealOutbox;this.revealOutbox=undefined;
+    if(nearBottom||reveal?.key===this.draftKey()&&pending.some(row=>row.dataset.outboxId===reveal.id))this.history.scrollTop=this.history.scrollHeight;else this.history.scrollTop=top;
   }
   private async send() {
     const chosen = this.chosen(), token = this.detailData?.message_token;

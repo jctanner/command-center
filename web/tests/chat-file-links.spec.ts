@@ -129,3 +129,22 @@ for(const acp of [false,true])test(`multiline drafts preserve ${acp?'ACP':'nativ
  expect(await h.evaluate(e=>e.scrollTop)).toBe(before);
  await expect(draft).toBeFocused();
 });
+
+test('native send reveals its own pending bubble before a receipt or response',async({page})=>{
+ await page.setViewportSize({width:393,height:720});
+ let release!:()=>void;
+ const gate=new Promise<void>(r=>{release=r;});
+ await page.route('**/agents/message',async r=>{await gate;await r.fulfill({status:502,json:{error:'fixture stopped after local render'}});});
+ const messages=Array.from({length:35},(_,i)=>({id:String(i+1),role:'assistant',text:'Existing message '+i}));
+ await fixture(page,{provider:'claude',expectedLinks:0,contextMessages:messages,history:{send_available:true,message_token:'fixture-token'}});
+ const history=page.locator('.queue-detail .agent-history');
+ const draft=page.getByRole('textbox',{name:'Message to agent',exact:true});
+ await draft.fill('My outgoing message');
+ await history.evaluate(e=>{e.scrollTop=0;});
+ try {
+  await page.getByRole('button',{name:'Send message',exact:true}).click();
+  const bubble=history.locator('.agent-outbox-message').filter({hasText:'My outgoing message'});
+  await expect(bubble).toBeInViewport();
+  expect(await history.evaluate(e=>e.scrollHeight-e.clientHeight-e.scrollTop)).toBeLessThanOrEqual(2);
+ }finally{release();}
+});
