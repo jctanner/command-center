@@ -31,11 +31,11 @@ test('arrow cycling follows visible order, stops at edges and protects editable 
  await page.keyboard.press('Control+Shift+ArrowDown');await expect(selected).toContainText('Focus C');await expect(selected).toBeFocused();
  await page.keyboard.press('Control+Shift+ArrowDown');await expect(selected).toContainText('Focus C');
  const composer=page.getByRole('textbox',{name:'Message to agent',exact:true});
- await composer.fill('Keep my draft');await composer.press('Control+Shift+ArrowUp');await expect(selected).toContainText('Focus C');
- await expect(composer).toHaveValue('Keep my draft');await expect(composer).toBeFocused();
- await search.focus();await search.press('Control+Shift+ArrowUp');await expect(search).toBeFocused();await expect(selected).toContainText('Focus C');
- await selected.focus();await page.keyboard.press('Control+Shift+ArrowUp');await expect(selected).toContainText('Focus A');
- await page.keyboard.press('Control+Shift+ArrowDown');await expect(composer).toHaveValue('Keep my draft');await expect(selected).toBeFocused();
+ await composer.fill('Keep my draft');await composer.press('Control+Shift+ArrowUp');await expect(selected).toContainText('Focus A');
+ await expect(selected).toBeFocused();await expect(composer).not.toBeFocused();
+ await search.focus();await search.press('Control+Shift+ArrowDown');await expect(search).toBeFocused();await expect(selected).toContainText('Focus A');
+ await selected.focus();await page.keyboard.press('Control+Shift+ArrowDown');
+ await expect(selected).toContainText('Focus C');await expect(composer).toHaveValue('Keep my draft');await expect(selected).toBeFocused();
  await page.keyboard.press('?');const guide=page.getByRole('dialog',{name:'Keyboard shortcuts'});
  await expect(guide).toBeVisible();
  const find=guide.getByRole('searchbox');await expect(find).toBeFocused();await find.fill('previous agent');

@@ -374,12 +374,16 @@ export class AttentionQueue {
     if(!cards.length)return false;
     const index=cards.findIndex(card=>card.dataset.agentId===this.selected);
     const next=cards[index<0?(direction===1?0:cards.length-1):index+direction];
-    if(!next)return true; // Stop at the edge, without wrapping or scrolling the page.
+    const origin=document.activeElement;
+    const fromComposer=origin instanceof HTMLTextAreaElement&&origin.matches('.agent-composer textarea');
+    if(!next)return !fromComposer; // No switch at the edge; keep text selection available there.
     const id=next.dataset.agentId;
-    const focusCard=this.list.contains(document.activeElement);
+    const focusCard=fromComposer||this.list.contains(origin);
+    if(fromComposer)origin.blur();
     next.click();
     const selected=[...this.list.querySelectorAll<HTMLButtonElement>('.queue-card')].find(card=>card.dataset.agentId===id);
-    if(selected&&focusCard)selected.focus({preventScroll:true});
+    if(selected?.getClientRects().length&&focusCard)selected.focus({preventScroll:true});
+    else if(fromComposer){if(this.chosen()?.item.acp)this.acpChat.focusHistory();else this.history.focus({preventScroll:true});}
     if(selected?.getClientRects().length)selected.scrollIntoView({block:'nearest',inline:'nearest'});
     return true;
   }

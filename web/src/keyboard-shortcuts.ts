@@ -11,10 +11,10 @@ const shortcuts:Shortcut[]=[
  {group:'Tmux',keys:'Ctrl+Shift+V',action:'Paste in the terminal'},
 ];
 const node=<K extends keyof HTMLElementTagNameMap>(tag:K,text='')=>{const el=document.createElement(tag);el.textContent=text;return el;};
-export function workspaceShortcutAllowed(event:KeyboardEvent):boolean{
+function workspaceShortcutAllowed(event:KeyboardEvent,allowComposer=false):boolean{
  const target=event.target;
  return !event.defaultPrevented&&!event.isComposing&&event.keyCode!==229
-  && !(target instanceof Element&&target.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"]),[role="textbox"],.xterm'))
+  && !(target instanceof Element&&target.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"]),[role="textbox"],.xterm')&&!(allowComposer&&target.matches('.agent-composer textarea')))
   && !document.querySelector('dialog[open]');
 }
 export function initKeyboardShortcuts(cycle:(direction:-1|1)=>boolean){
@@ -51,9 +51,11 @@ export function initKeyboardShortcuts(cycle:(direction:-1|1)=>boolean){
  trigger.onclick=open;
  dialog.onclose=()=>{restore?.focus({preventScroll:true});restore=undefined;};
  document.addEventListener('keydown',event=>{
-  if(!workspaceShortcutAllowed(event)||event.repeat)return;
+  const cycling=event.ctrlKey&&event.shiftKey&&!event.metaKey&&!event.altKey&&(event.key==='ArrowUp'||event.key==='ArrowDown');
+  if(!workspaceShortcutAllowed(event,cycling))return;
+  if(event.repeat)return;
   if(event.key==='?'&&!event.ctrlKey&&!event.metaKey&&!event.altKey){event.preventDefault();open();}
-  else if(event.ctrlKey&&event.shiftKey&&!event.metaKey&&!event.altKey&&(event.key==='ArrowUp'||event.key==='ArrowDown')){
+  else if(cycling){
    if(cycle(event.key==='ArrowUp'?-1:1))event.preventDefault();
   }
  });
