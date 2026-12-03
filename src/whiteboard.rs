@@ -260,28 +260,56 @@ pub(crate) fn valid(d: &Drawing) -> bool {
                 })
         })
 }
-fn dependencies(s: &Scene, ids: &HashSet<String>) -> HashSet<String> {
+fn container_structure_changed(old: Option<&Drawing>, new: Option<&Drawing>) -> bool {
+    match (old, new) {
+        (Some(old), Some(new)) if old.members.is_some() && new.members.is_some() => {
+            old.kind != new.kind
+                || old.members != new.members
+                || [old.x, old.y, old.w, old.h] != [new.x, new.y, new.w, new.h]
+        }
+        (old, new) => {
+            old.is_some_and(|d| d.members.is_some()) || new.is_some_and(|d| d.members.is_some())
+        }
+    }
+}
+
+fn dependencies(s: &Scene, ids: &HashSet<String>, upserts: &[Upsert]) -> HashSet<String> {
+    let replacements: BTreeMap<_, _> = upserts.iter().map(|e| (&e.id, &e.element)).collect();
     let mut affected = ids.clone();
     for e in &s.elements {
         if ids.contains(&e.id)
             || e.drawing.from.as_ref().is_some_and(|id| ids.contains(id))
             || e.drawing.to.as_ref().is_some_and(|id| ids.contains(id))
-            || e.drawing
-                .members
-                .as_ref()
-                .is_some_and(|members| members.iter().any(|id| ids.contains(id)))
         {
             affected.insert(e.id.clone());
-            if let Some(members) = &e.drawing.members {
-                affected.extend(members.iter().cloned());
-            }
-            if let Some(id) = &e.drawing.from {
-                affected.insert(id.clone());
-            }
-            if let Some(id) = &e.drawing.to {
-                affected.insert(id.clone());
-            }
+            affected.extend(
+                [&e.drawing.from, &e.drawing.to]
+                    .into_iter()
+                    .flatten()
+                    .cloned(),
+            );
         }
+        if ids.contains(&e.id)
+            && container_structure_changed(Some(&e.drawing), replacements.get(&e.id).copied())
+        {
+            affected.extend(e.drawing.members.iter().flatten().cloned());
+        }
+    }
+    for up in upserts {
+        let old = s
+            .elements
+            .iter()
+            .find(|e| e.id == up.id)
+            .map(|e| &e.drawing);
+        if container_structure_changed(old, Some(&up.element)) {
+            affected.extend(up.element.members.iter().flatten().cloned());
+        }
+        affected.extend(
+            [&up.element.from, &up.element.to]
+                .into_iter()
+                .flatten()
+                .cloned(),
+        );
     }
     affected
 }
@@ -316,6 +344,8 @@ fn apply(c: &mut Connection, id: &str, b: Operations) -> Result<Scene, ApiError>
     if !uuid(&b.operation_id)
         || !actor(&b.actor)
         || b.upserts.len() + b.deletes.len() > 300
+        || b.dependencies.len() > 300
+        || b.dependencies.keys().any(|id| !uuid(id))
         || b.upserts.is_empty() && b.deletes.is_empty()
     {
         return Err(bad("Invalid or empty drawing operation"));
@@ -368,9 +398,10 @@ fn apply(c: &mut Connection, id: &str, b: Operations) -> Result<Scene, ApiError>
                     .optional()
                     .map_err(db)?;
                 if retained.as_ref() != up.expected_revision.as_ref() {
-                    return Err(conflict(
-                        "An edited element was deleted or its retained revision changed",
-                    ));
+                    return Err(conflict(&format!(
+                        "Deleted or unknown element {}, or retained revision changed",
+                        up.id
+                    )));
                 }
             }
             _ => (),
@@ -387,32 +418,34 @@ fn apply(c: &mut Connection, id: &str, b: Operations) -> Result<Scene, ApiError>
         }
         expected.insert(removed.id.clone(), removed.revision.clone());
     }
-    let mut required = dependencies(&s, &ids);
-    for up in &b.upserts {
-        required.extend(up.element.members.iter().flatten().cloned());
-        for target in [&up.element.from, &up.element.to].into_iter().flatten() {
-            required.insert(target.clone());
-        }
-    }
-    for target in required {
-        if let Some(e) = s.elements.iter().find(|e| e.id == target)
-            && expected.get(&target) != Some(&e.revision)
-        {
-            return Err(conflict(&format!(
-                "Element dependency {target} changed or lacks its expected revision"
-            )));
-        }
-    }
+    let required = dependencies(&s, &ids, &b.upserts);
+    let mut missing = s
+        .elements
+        .iter()
+        .filter(|e| required.contains(&e.id) && !expected.contains_key(&e.id))
+        .map(|e| e.id.as_str())
+        .collect::<Vec<_>>();
+    missing.sort_unstable();
+    let mut stale = vec![];
+    let mut absent = vec![];
     for (target, revision) in &expected {
-        if !s
-            .elements
-            .iter()
-            .any(|e| e.id == *target && e.revision == *revision)
-        {
-            return Err(conflict(&format!(
-                "Element {target} changed or was deleted"
-            )));
+        match s.elements.iter().find(|e| &e.id == target) {
+            Some(e) if &e.revision != revision => stale.push(target.as_str()),
+            None => absent.push(target.as_str()),
+            _ => (),
         }
+    }
+    let details = [
+        ("Missing revisions", missing),
+        ("Stale revisions", stale),
+        ("Deleted or unknown IDs", absent),
+    ]
+    .into_iter()
+    .filter(|(_, ids)| !ids.is_empty())
+    .map(|(label, ids)| format!("{label}: {}", ids.join(", ")))
+    .collect::<Vec<_>>();
+    if !details.is_empty() {
+        return Err(conflict(&details.join("; ")));
     }
     let deleted: HashSet<_> = b.deletes.iter().map(|d| d.id.as_str()).collect();
     s.elements.retain(|e| !deleted.contains(e.id.as_str()));
@@ -477,9 +510,10 @@ fn apply(c: &mut Connection, id: &str, b: Operations) -> Result<Scene, ApiError>
                     .iter()
                     .any(|other| other.id == *target && bindable(&other.drawing.kind))
             {
-                return Err(conflict(
-                    "Arrow bindings must reference existing shapes; detach arrows before deleting their shapes",
-                ));
+                return Err(conflict(&format!(
+                    "Arrow {} needs existing shape {target}; detach it before deleting the shape",
+                    e.id
+                )));
             }
         }
     }
@@ -490,9 +524,10 @@ fn apply(c: &mut Connection, id: &str, b: Operations) -> Result<Scene, ApiError>
                 .iter()
                 .any(|e| &e.id == member && e.drawing.members.is_none())
             {
-                return Err(conflict(
-                    "Container members must be existing non-container elements; update membership before deleting a member",
-                ));
+                return Err(conflict(&format!(
+                    "Container {} needs existing non-container member {member}; update membership before deleting the member",
+                    container.id
+                )));
             }
         }
     }
@@ -771,7 +806,7 @@ async fn edit(
                 .elements
                 .iter()
                 .find(|e| e.id == element)
-                .ok_or_else(|| conflict("Element was deleted"))?;
+                .ok_or_else(|| conflict(&format!("Deleted or unknown element {element}")))?;
             let mut value = serde_json::to_value(&old.drawing).map_err(db)?;
             for (k, v) in b.changes {
                 if ![

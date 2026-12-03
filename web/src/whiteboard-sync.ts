@@ -8,12 +8,23 @@ export function drawingData(item:Drawing){const{kind,x,y,w,h,text,color,clean,se
 export const signature=(item:Drawing|undefined)=>item?JSON.stringify(drawingData(item)):'';
 export function drawingUUID(){const b=crypto.getRandomValues(new Uint8Array(16));b[6]=(b[6]&15)|64;b[8]=(b[8]&63)|128;return Array.from(b,n=>n.toString(16).padStart(2,'0')).join('').replace(/^(........)(....)(....)(....)(............)$/,'$1-$2-$3-$4-$5');}
 function diff(base:Drawing[],local:Drawing[]){const a=new Map(base.map(s=>[s.id,s])),b=new Map(local.map(s=>[s.id,s]));return new Set([...a.keys(),...b.keys()].filter(id=>signature(a.get(id))!==signature(b.get(id))));}
+function containerStructureChanged(old?:Drawing,next?:Drawing){
+ if(!old?.members||!next?.members)return !!(old?.members||next?.members);
+ return old.kind!==next.kind||old.x!==next.x||old.y!==next.y||old.w!==next.w||old.h!==next.h||
+  old.members.length!==next.members.length||old.members.some((id,i)=>id!==next.members![i]);
+}
 export function dependencies(base:Drawing[],next:Drawing[],ids:Set<string>){
- const required=new Set(ids);
- for(const s of base)if(ids.has(s.id)||ids.has(s.from||'')||ids.has(s.to||'')||s.members?.some(id=>ids.has(id))){
-  required.add(s.id);if(s.from)required.add(s.from);if(s.to)required.add(s.to);for(const member of s.members||[])required.add(member);
+ const required=new Set(ids),before=new Map(base.map(s=>[s.id,s])),after=new Map(next.map(s=>[s.id,s]));
+ for(const s of base){
+  if(ids.has(s.id)||ids.has(s.from||'')||ids.has(s.to||'')){
+   required.add(s.id);if(s.from)required.add(s.from);if(s.to)required.add(s.to);
+  }
+  if(ids.has(s.id)&&containerStructureChanged(s,after.get(s.id)))for(const member of s.members||[])required.add(member);
  }
- for(const s of next)if(ids.has(s.id)){if(s.from)required.add(s.from);if(s.to)required.add(s.to);for(const member of s.members||[])required.add(member);}
+ for(const s of next)if(ids.has(s.id)){
+  if(s.from)required.add(s.from);if(s.to)required.add(s.to);
+  if(containerStructureChanged(before.get(s.id),s))for(const member of s.members||[])required.add(member);
+ }
  return Object.fromEntries(base.filter(s=>required.has(s.id)).map(s=>[s.id,s.revision!]));
 }
 export class WhiteboardSync{

@@ -65,6 +65,43 @@ class WhiteboardApi(unittest.TestCase):
   validate(patch,{'$ref':'#/components/schemas/WhiteboardPatch'})
   saved=self.call(path+'/elements/'+d,'PATCH',patch)
   self.assertEqual(next((e['locked'],e['layer'])for e in saved['elements']if e['id']==d),(True,-4))
+ def test_frame_member_edits_do_not_depend_on_unrelated_members(self):
+  board=self.create();path='whiteboards/'+board['id']
+  a,b,text,arrow,back,frame=[uid()for _ in range(6)]
+  def shape(id,kind,**kwargs):
+   return {'id':id,'element':{'kind':kind,'x':0,'y':0,'w':100,'h':60,**kwargs}}
+  self.call(path+'/operations','POST',{'operation_id':uid(),'actor':'Fixture','upserts':[shape(a,'rectangle'),shape(b,'rectangle',x=150),shape(text,'text',text='Note'),shape(arrow,'arrow',**{'from':a,'to':b}),shape(back,'arrow',**{'from':b,'to':a}),shape(frame,'frame',text='Frame',members=[a,b,text,arrow,back])]})
+  def objects(scene):return {e['id']:e for e in scene['elements']}
+  start=objects(self.call(path))
+  def patch(id,changes,deps=None,status=200):
+   return self.call(path+'/elements/'+id,'PATCH',{'operation_id':uid(),'actor':'Human','revision':start[id]['revision'],'changes':changes,'dependencies':deps or {}},status)
+  patch(text,{'x':20})
+  edit=patch(frame,{'text':'Renamed frame'})
+  self.assertNotEqual(objects(edit)[frame]['revision'],start[frame]['revision'])
+  intent={'operation_id':uid(),'actor':'Coordinator','upserts':[
+   {**shape(arrow,'arrow',text='starts',**{'from':a,'to':b}),'expected_revision':start[arrow]['revision']},
+   {**shape(back,'arrow',from_port='top',to_port='top',**{'from':b,'to':a}),'expected_revision':start[back]['revision']}],
+   'dependencies':{a:start[a]['revision'],b:start[b]['revision']}}
+  result=objects(self.call(path+'/operations','POST',intent))
+  self.assertEqual(result[arrow]['text'],'starts')
+  self.assertEqual((result[back]['from_port'],result[back]['to_port']),('top','top'))
+  self.assertEqual(result[text]['x'],20)
+  self.assertEqual(result[frame]['text'],'Renamed frame')
+  start=result
+  bad=patch(frame,{'w':300},status=409)
+  self.assertIn('Missing revisions',bad['error'])
+  for member in [a,b,text,arrow,back]:self.assertIn(member,bad['error'])
+  bad=patch(arrow,{'text':'Blocked'}, {a:'stale'},status=409)
+  self.assertIn('Missing revisions: '+b,bad['error'])
+  self.assertIn('Stale revisions: '+a,bad['error'])
+  intent_file=self.root/'conflicting-edit.json'
+  intent_file.write_text(json.dumps({'operation_id':uid(),'actor':'Coordinator','revision':result[arrow]['revision'],'changes':{'text':'Blocked'},'dependencies':{a:'stale'}}))
+  proc=subprocess.run([sys.executable,'-B',str(ROOT/'coordinator/tools/cc_whiteboard.py'),'--url',self.url,'patch','--board',board['id'],'--element',arrow,'--input',str(intent_file)],capture_output=True,text=True,timeout=10)
+  self.assertEqual(proc.returncode,1)
+  self.assertIn('Missing revisions: '+b,proc.stderr)
+  self.assertIn('Stale revisions: '+a,proc.stderr)
+  self.assertIn('no retry made',proc.stderr)
+  self.assertEqual(objects(self.call(path)),result)
  def test_metadata_ticket_binding_and_logical_delete(self):
   board=self.create();path='whiteboards/'+board['id'];ticket=self.call('board/tickets','POST',{'id':uid(),'title':'Fixture','description':'','status':'review','priority':'normal','context':{},'checklist':[]})
   saved=self.call(path,'PATCH',{'revision':board['metadata_revision'],'name':'Linked','ticket':ticket['id']});self.assertEqual(saved['ticket'],ticket['id']);self.call(path,'PATCH',{'revision':board['metadata_revision'],'name':'Stale'},409)

@@ -23,8 +23,21 @@ class WhiteboardClient(Client):
             if len(raw)>MAX_RESPONSE:raise ReadError('Oversized response; delivery uncertain. Check this operation; no retry made')
             return json.loads(raw)
         except urllib.error.HTTPError as error:
-            code=error.code;error.close()
-            if code==409:raise ReadError('HTTP 409 conflict: keep the drawing draft, GET scene, and reconcile affected element revisions; no retry made')from None
+            code=error.code
+            if code==409:
+                detail=''
+                try:
+                    raw=error.read(32*1024+1)
+                    if len(raw)<=32*1024:
+                        data=json.loads(raw)
+                        if isinstance(data,dict) and isinstance(data.get('error'),str):
+                            detail=''.join(c if c.isprintable() else ' ' for c in data['error']).strip()
+                except (ValueError,OSError):
+                    pass
+                finally:
+                    error.close()
+                raise ReadError('HTTP 409 conflict'+(': '+detail if detail else '')+'. Keep the drawing draft, GET scene, and reconcile affected element revisions; no retry made')from None
+            error.close()
             raise ReadError(f'HTTP {code}; inspect the same board/operation before any further write; no retry made')from None
         except(urllib.error.URLError,OSError,ValueError):raise ReadError('Delivery uncertain. Check the same operation UUID; no automatic retry made')from None
 

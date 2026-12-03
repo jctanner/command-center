@@ -60,3 +60,24 @@ test('reconnect catches missed changes without a page reload',async({page,contex
 test('remote deletion keeps an active local draft instead of silently switching boards',async({page})=>{
  const {board,nodes,path}=await setup();await page.goto(base+'/#/whiteboard');const frame=page.frameLocator('#whiteboard-frame');await expect(frame.getByLabel('Whiteboard',{exact:true})).toHaveValue(board.id);await frame.locator(`[data-element-id="${nodes[0].id}"]`).dblclick();const editor=frame.getByRole('textbox',{name:'Edit canvas text'});await editor.fill('Do not lose this drawing');const scene=await api(path);await api(path,{revision:scene.revision},'DELETE');await expect(frame.locator('.wb-sync-status')).toContainText('deleted elsewhere');await expect(editor).toHaveValue('Do not lose this drawing');await editor.press('Enter');await expect(frame.getByRole('button',{name:'Keep as new board',exact:true})).toBeVisible();await expect(frame.getByLabel('Whiteboard',{exact:true})).toHaveValue(board.id);await expect(frame.locator(`[data-element-id="${nodes[0].id}"]`)).toContainText('Do not lose this drawing');
 });
+
+test('editing a framed text element ignores a concurrent sibling change',async({page})=>{
+ const board=await api('whiteboards',{id:randomUUID(),name:'Frame concurrency'}),path='whiteboards/'+board.id;
+ const note=randomUUID(),sibling=randomUUID(),frame=randomUUID();
+ await api(path+'/operations',{operation_id:randomUUID(),actor:'Fixture',upserts:[
+  {id:note,element:{kind:'text',text:'Edit me',x:60,y:100,w:170,h:70}},
+  {id:sibling,element:{kind:'rectangle',text:'Sibling',x:290,y:100,w:150,h:70}},
+  {id:frame,element:{kind:'frame',text:'Notes',x:20,y:45,w:460,h:160,members:[note,sibling]}}
+ ]});
+ await page.goto(base+'/whiteboard.html');
+ const object=page.locator(`[data-element-id="${note}"]`);
+ await object.dblclick();
+ const editor=page.getByRole('textbox',{name:'Edit canvas text'});
+ await editor.fill('Independent edit');
+ await patch(path,sibling,{x:310});
+ const request=page.waitForRequest(r=>r.method()==='POST'&&r.url().endsWith(path+'/operations'));
+ await editor.press('Enter');
+ expect(Object.keys((await request).postDataJSON().dependencies)).toEqual([note]);
+ await expect.poll(async()=>(await api(path)).elements.find((e:any)=>e.id===note).text).toBe('Independent edit');
+ expect((await api(path)).elements.find((e:any)=>e.id===sibling).x).toBe(310);
+});

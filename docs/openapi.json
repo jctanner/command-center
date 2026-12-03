@@ -7159,7 +7159,8 @@
             "additionalProperties": {
               "type": "string"
             },
-            "description": "Expected revisions of affected existing arrow/shape dependencies, not all unrelated scene elements."
+            "description": "Expected revisions of bound drawing dependencies and old/new members of structurally changed containers. Ordinary member edits do not require container or sibling revisions.",
+            "maxProperties": 300
           }
         },
         "required": [
@@ -7564,7 +7565,8 @@
             "additionalProperties": {
               "type": "string"
             },
-            "description": "Expected revisions of affected existing arrow/shape dependencies, not all unrelated scene elements."
+            "description": "Expected revisions of bound drawing dependencies and old/new members of structurally changed containers. Ordinary member edits do not require container or sibling revisions.",
+            "maxProperties": 300
           }
         },
         "required": [
@@ -7595,7 +7597,8 @@
             "additionalProperties": {
               "type": "string"
             },
-            "description": "Expected revisions of affected existing arrow/shape dependencies, not all unrelated scene elements."
+            "description": "Expected revisions of bound drawing dependencies and old/new members of structurally changed containers. Ordinary member edits do not require container or sibling revisions.",
+            "maxProperties": 300
           }
         },
         "required": [
