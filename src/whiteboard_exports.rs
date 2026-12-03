@@ -160,19 +160,84 @@ fn boundary(d: &whiteboard::Drawing, p: (f64, f64)) -> (f64, f64) {
     };
     (x + dx * k, y + dy * k)
 }
-fn ends(d: &whiteboard::Drawing, s: &Scene) -> ((f64, f64), (f64, f64)) {
+fn anchor(d: &whiteboard::Drawing, port: Option<&str>, toward: (f64, f64)) -> (f64, f64) {
+    match port {
+        Some("left") => (d.x, d.y + d.h / 2.),
+        Some("right") => (d.x + d.w, d.y + d.h / 2.),
+        Some("top") => (d.x + d.w / 2., d.y),
+        Some("bottom") => (d.x + d.w / 2., d.y + d.h),
+        _ => boundary(d, toward),
+    }
+}
+fn ends(e: &whiteboard::Element, s: &Scene) -> ((f64, f64), (f64, f64)) {
+    let d = &e.drawing;
     let a = s.elements.iter().find(|e| Some(&e.id) == d.from.as_ref());
     let b = s.elements.iter().find(|e| Some(&e.id) == d.to.as_ref());
     let ca = a.map_or((d.x, d.y), |e| center(&e.drawing));
     let cb = b.map_or((d.x + d.w, d.y + d.h), |e| center(&e.drawing));
-    (
-        a.map_or(ca, |e| boundary(&e.drawing, cb)),
-        b.map_or(cb, |e| boundary(&e.drawing, ca)),
-    )
+    let (mut start, mut end) = (
+        a.map_or(ca, |e| anchor(&e.drawing, d.from_port.as_deref(), cb)),
+        b.map_or(cb, |e| anchor(&e.drawing, d.to_port.as_deref(), ca)),
+    );
+    if d.parallel == Some(true)
+        && d.routing.as_deref() != Some("elbow")
+        && d.from_port.is_none()
+        && d.to_port.is_none()
+        && let (Some(a), Some(b)) = (a, b)
+        && a.id != b.id
+    {
+        let pair: Vec<_> = s
+            .elements
+            .iter()
+            .filter(|peer| {
+                peer.drawing.kind == "arrow"
+                    && [
+                        (a.id.as_str(), b.id.as_str()),
+                        (b.id.as_str(), a.id.as_str()),
+                    ]
+                    .contains(&(
+                        peer.drawing.from.as_deref().unwrap_or(""),
+                        peer.drawing.to.as_deref().unwrap_or(""),
+                    ))
+            })
+            .collect();
+        if pair.len() > 1 {
+            let mut opted: Vec<_> = pair
+                .iter()
+                .filter(|peer| peer.drawing.parallel == Some(true))
+                .collect();
+            opted.sort_by_key(|peer| &peer.id);
+            if let Some(index) = opted.iter().position(|peer| peer.id == e.id) {
+                let lane = if opted.len() != pair.len() {
+                    (if index % 2 == 0 { -1. } else { 1. }) * (index / 2 + 1) as f64
+                } else {
+                    index as f64 - (opted.len() - 1) as f64 / 2.
+                };
+                let (dx, dy) = (cb.0 - ca.0, cb.1 - ca.1);
+                let max_lane = if opted.len() != pair.len() {
+                    opted.len().div_ceil(2) as f64
+                } else {
+                    (opted.len() - 1) as f64 / 2.
+                };
+                let k = (if a.id < b.id { 1. } else { -1. }) * lane * 26_f64.min(96. / max_lane)
+                    / if dx == 0. && dy == 0. {
+                        1.
+                    } else {
+                        dx.hypot(dy)
+                    };
+                for p in [&mut start, &mut end] {
+                    p.0 -= dy * k;
+                    p.1 += dx * k;
+                }
+            }
+        }
+    }
+    (start, end)
 }
-fn inside(d: &whiteboard::Drawing, s: &Scene, b: &Bounds) -> bool {
+fn inside(e: &whiteboard::Element, s: &Scene, b: &Bounds) -> bool {
+    let d = &e.drawing;
     let points = if d.kind == "arrow" {
-        let (a, z) = ends(d, s);
+        let (a, z) = ends(e, s);
         vec![a, z]
     } else if d.kind == "freehand" {
         d.points.as_ref().map_or(vec![], |ps| {
@@ -194,7 +259,31 @@ fn freeze(
         Scope::Board => (scene.elements.iter().map(|e| e.id.clone()).collect(), None),
         Scope::Selection { elements } => (member_ids(elements, scene)?, None),
         Scope::Frame { id, revision } | Scope::Group { id, revision } => {
-            let r = region(c, &scene.id, id)?;
+            let r = if let Some(item) = scene
+                .elements
+                .iter()
+                .find(|e| e.id == *id && e.drawing.members.is_some())
+            {
+                let d = &item.drawing;
+                let mut elements = d.members.clone().unwrap_or_default();
+                elements.push(item.id.clone());
+                Region {
+                    id: item.id.clone(),
+                    revision: Some(item.revision.clone()),
+                    scene_revision: scene.revision,
+                    name: d.text.clone(),
+                    kind: d.kind.clone(),
+                    elements,
+                    bounds: (d.kind == "frame").then_some(Bounds {
+                        x: d.x,
+                        y: d.y,
+                        w: d.w,
+                        h: d.h,
+                    }),
+                }
+            } else {
+                region(c, &scene.id, id)?
+            };
             let kind = if matches!(scope, Scope::Frame { .. }) {
                 "frame"
             } else {
@@ -209,7 +298,7 @@ fn freeze(
             if let Some(b) = &r.bounds
                 && r.elements.iter().any(|id| {
                     !inside(
-                        &scene.elements.iter().find(|e| e.id == *id).unwrap().drawing,
+                        scene.elements.iter().find(|e| e.id == *id).unwrap(),
                         scene,
                         b,
                     )
@@ -225,17 +314,34 @@ fn freeze(
     let mut frozen = scene.clone();
     frozen.elements.retain(|e| ids.contains(&e.id));
     for e in &mut frozen.elements {
+        if let Some(members) = &mut e.drawing.members {
+            members.retain(|id| ids.contains(id));
+        }
         if e.drawing.kind == "arrow" {
-            let (a, b) = ends(&e.drawing, scene);
+            if matches!(scope, Scope::Board)
+                && (e.drawing.parallel == Some(true)
+                    || e.drawing.routing.as_deref() == Some("elbow"))
+            {
+                continue;
+            }
+            let (a, b) = ends(e, scene);
+            if e.drawing.parallel == Some(true) {
+                e.drawing.from = None;
+                e.drawing.from_port = None;
+                e.drawing.to = None;
+                e.drawing.to_port = None;
+            }
             e.drawing.x = a.0;
             e.drawing.y = a.1;
             e.drawing.w = b.0 - a.0;
             e.drawing.h = b.1 - a.1;
             if e.drawing.from.as_ref().is_some_and(|id| !ids.contains(id)) {
                 e.drawing.from = None;
+                e.drawing.from_port = None;
             }
             if e.drawing.to.as_ref().is_some_and(|id| !ids.contains(id)) {
                 e.drawing.to = None;
+                e.drawing.to_port = None;
             }
         }
     }
@@ -407,7 +513,7 @@ async fn worker(job: Job) -> Result<Rendered, ApiError> {
 }
 enum Prepared {
     Existing(Value),
-    Render(Job),
+    Render(Box<Job>),
 }
 fn prepare(
     c: &mut Connection,
@@ -441,13 +547,24 @@ fn prepare(
     tx.execute("INSERT INTO whiteboard_exports(id,board,digest,metadata,native,description) VALUES(?1,?2,?3,?4,?5,?6)",params![request.id,board,digest,serde_json::to_string(&meta).map_err(db)?,native,description.as_bytes()]).map_err(db)?;
     let images = crate::whiteboard_images::render_images(&tx, &frozen)?;
     tx.commit().map_err(db)?;
-    Ok(Prepared::Render(Job {
+    let routing_context = if !matches!(request.scope, Scope::Board)
+        && frozen
+            .elements
+            .iter()
+            .any(|e| e.drawing.routing.as_deref() == Some("elbow"))
+    {
+        scene.elements
+    } else {
+        vec![]
+    };
+    Ok(Prepared::Render(Box::new(Job {
         images,
+        routing_context,
         scene: frozen,
         bounds,
         theme: request.theme,
         scale: request.scale,
-    }))
+    })))
 }
 fn failed(c: &Connection, id: &str, mut meta: Value, reason: &str) -> Result<Value, ApiError> {
     meta["state"] = json!("failed");
@@ -565,7 +682,7 @@ async fn create_export(
         match prepared {
             Prepared::Existing(value) => Ok(value),
             Prepared::Render(job) => {
-                let rendered = worker(job).await;
+                let rendered = worker(*job).await;
                 s.board.with(move |c| finish(c, &id, rendered)).await
             }
         }
@@ -664,7 +781,7 @@ mod tests {
     #[test]
     fn selections_strip_external_bindings_and_preserve_the_arrow_geometry() {
         let (c, scene) = fixture();
-        let original = ends(&scene.elements[2].drawing, &scene);
+        let original = ends(&scene.elements[2], &scene);
         let (frozen, bounds) = freeze(
             &c,
             &scene,
@@ -678,7 +795,7 @@ mod tests {
         assert_eq!(frozen.elements.len(), 1);
         assert!(frozen.elements[0].drawing.from.is_none());
         assert!(frozen.elements[0].drawing.to.is_none());
-        assert_eq!(ends(&frozen.elements[0].drawing, &frozen), original);
+        assert_eq!(ends(&frozen.elements[0], &frozen), original);
         let data = serde_json::to_string(&frozen).unwrap();
         assert!(!data.contains("DO-NOT-EXPORT"));
         assert!(!data.contains(&scene.elements[1].id));
@@ -707,6 +824,34 @@ mod tests {
             )
             .is_err()
         );
+    }
+    #[test]
+    fn canvas_frame_scope_checks_revision_and_excludes_nonmembers() {
+        let (c, mut scene) = fixture();
+        let mut frame = scene.elements[0].clone();
+        frame.id = uuid::Uuid::new_v4().to_string();
+        frame.drawing.kind = "frame".into();
+        frame.drawing.text = "Entry points".into();
+        frame.drawing.x = -20.;
+        frame.drawing.y = -30.;
+        frame.drawing.w = 140.;
+        frame.drawing.h = 130.;
+        frame.drawing.members = Some(vec![scene.elements[0].id.clone()]);
+        scene.elements.push(frame.clone());
+        let scope = Scope::Frame {
+            id: frame.id.clone(),
+            revision: frame.revision.clone(),
+        };
+        let (frozen, bounds) = freeze(&c, &scene, &scope).unwrap();
+        assert_eq!(frozen.elements.len(), 2);
+        assert_eq!(bounds.unwrap().w, 140.);
+        scene.elements[0].drawing.x += 200.;
+        assert!(freeze(&c, &scene, &scope).is_err());
+        let stale = Scope::Frame {
+            id: frame.id.clone(),
+            revision: "stale".into(),
+        };
+        assert!(freeze(&c, &scene, &stale).is_err());
     }
     #[test]
     fn stale_named_regions_cannot_change_the_scope_silently() {

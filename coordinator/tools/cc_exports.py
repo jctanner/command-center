@@ -91,8 +91,12 @@ def run_export(client,args):
                 scope['elements']=args.elements
             elif args.scope in ('frame','group'):
                 if not args.region:raise ReadError('Frame/group scope needs --region UUID')
-                uuid.UUID(args.region);regions=client.get('whiteboards/'+args.board+'/regions')['regions'];region=next((r for r in regions if r['id']==args.region and r['kind']==args.scope),None)
-                if not region:raise ReadError('Named frame/group not found')
+                uuid.UUID(args.region)
+                region=next((r for r in scene['elements'] if r['id']==args.region and r['kind']==args.scope),None)
+                if not region:
+                    regions=client.get('whiteboards/'+args.board+'/regions')['regions']
+                    region=next((r for r in regions if r['id']==args.region and r['kind']==args.scope),None)
+                if not region:raise ReadError('Frame/group not found')
                 scope.update(id=region['id'],revision=args.region_revision or region['revision'])
             elif args.elements or args.region:raise ReadError('Elements/region do not belong to whole-board scope')
             body={'id':export_id,'revision':args.revision if args.revision is not None else scene['revision'],'scope':scope,'scale':args.scale,'theme':args.theme}

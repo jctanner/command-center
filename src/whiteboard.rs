@@ -2,7 +2,7 @@
 use crate::{ApiError, AppState};
 use axum::{
     Json, Router,
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::{StatusCode, header},
     routing::{get, post},
 };
@@ -69,6 +69,32 @@ pub(crate) struct Drawing {
     pub color: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fill: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line_style: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line_weight: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub corner_radius: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arrowheads: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parallel: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_size: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bold: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub members: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub routing: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_port: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_port: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub locked: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layer: Option<i32>,
     #[serde(default)]
     pub clean: bool,
     #[serde(default = "one")]
@@ -129,12 +155,30 @@ fn write(c: &Connection, s: &Scene) -> Result<(), ApiError> {
 fn actor(s: &str) -> bool {
     !s.trim().is_empty() && s.len() <= 80 && !s.chars().any(char::is_control)
 }
+fn bindable(kind: &str) -> bool {
+    matches!(
+        kind,
+        "rectangle"
+            | "ellipse"
+            | "diamond"
+            | "sticky"
+            | "cylinder"
+            | "cloud"
+            | "document"
+            | "person"
+    )
+}
+fn port(v: &str) -> bool {
+    matches!(v, "top" | "bottom" | "left" | "right")
+}
 pub(crate) fn valid(d: &Drawing) -> bool {
     [d.x, d.y, d.w, d.h]
         .iter()
         .all(|n| n.is_finite() && n.abs() <= 100_000.)
         && [
             "image",
+            "frame",
+            "group",
             "rectangle",
             "ellipse",
             "diamond",
@@ -142,6 +186,10 @@ pub(crate) fn valid(d: &Drawing) -> bool {
             "text",
             "arrow",
             "freehand",
+            "cylinder",
+            "cloud",
+            "document",
+            "person",
         ]
         .contains(&d.kind.as_str())
         && [
@@ -149,12 +197,43 @@ pub(crate) fn valid(d: &Drawing) -> bool {
             "purple", "gray",
         ]
         .contains(&d.color.as_str())
-        && d.fill.as_ref().is_none_or(|fill| {
-            matches!(
-                d.kind.as_str(),
-                "rectangle" | "ellipse" | "diamond" | "sticky"
-            ) && matches!(fill.as_str(), "none" | "soft")
-        })
+        && d.fill
+            .as_ref()
+            .is_none_or(|fill| bindable(&d.kind) && matches!(fill.as_str(), "none" | "soft"))
+        && d.routing
+            .as_deref()
+            .is_none_or(|v| d.kind == "arrow" && matches!(v, "straight" | "elbow"))
+        && d.from_port
+            .as_deref()
+            .is_none_or(|v| d.kind == "arrow" && d.from.is_some() && port(v))
+        && d.to_port
+            .as_deref()
+            .is_none_or(|v| d.kind == "arrow" && d.to.is_some() && port(v))
+        && d.line_style
+            .as_deref()
+            .is_none_or(|v| matches!(v, "solid" | "dashed" | "dotted"))
+        && d.line_weight
+            .as_deref()
+            .is_none_or(|v| matches!(v, "thin" | "normal" | "bold"))
+        && d.corner_radius
+            .is_none_or(|v| d.kind == "rectangle" && (0. ..=1000.).contains(&v))
+        && d.arrowheads
+            .as_deref()
+            .is_none_or(|v| d.kind == "arrow" && matches!(v, "none" | "start" | "end" | "both"))
+        && (d.parallel.is_none() || d.kind == "arrow")
+        && d.text_size
+            .as_deref()
+            .is_none_or(|v| matches!(v, "small" | "body" | "heading"))
+        && if matches!(d.kind.as_str(), "frame" | "group") {
+            !d.text.trim().is_empty()
+                && d.members.as_ref().is_some_and(|ids| {
+                    ids.len() <= 299
+                        && ids.iter().all(|id| uuid(id))
+                        && ids.iter().collect::<HashSet<_>>().len() == ids.len()
+                })
+        } else {
+            d.members.is_none()
+        }
         && (if d.kind == "image" {
             d.image
                 .as_ref()
@@ -187,8 +266,15 @@ fn dependencies(s: &Scene, ids: &HashSet<String>) -> HashSet<String> {
         if ids.contains(&e.id)
             || e.drawing.from.as_ref().is_some_and(|id| ids.contains(id))
             || e.drawing.to.as_ref().is_some_and(|id| ids.contains(id))
+            || e.drawing
+                .members
+                .as_ref()
+                .is_some_and(|members| members.iter().any(|id| ids.contains(id)))
         {
             affected.insert(e.id.clone());
+            if let Some(members) = &e.drawing.members {
+                affected.extend(members.iter().cloned());
+            }
             if let Some(id) = &e.drawing.from {
                 affected.insert(id.clone());
             }
@@ -303,6 +389,7 @@ fn apply(c: &mut Connection, id: &str, b: Operations) -> Result<Scene, ApiError>
     }
     let mut required = dependencies(&s, &ids);
     for up in &b.upserts {
+        required.extend(up.element.members.iter().flatten().cloned());
         for target in [&up.element.from, &up.element.to].into_iter().flatten() {
             required.insert(target.clone());
         }
@@ -385,16 +472,26 @@ fn apply(c: &mut Connection, id: &str, b: Operations) -> Result<Scene, ApiError>
     for e in &s.elements {
         for target in [&e.drawing.from, &e.drawing.to].into_iter().flatten() {
             if target == &e.id
-                || !s.elements.iter().any(|other| {
-                    other.id == *target
-                        && matches!(
-                            other.drawing.kind.as_str(),
-                            "rectangle" | "ellipse" | "diamond" | "sticky"
-                        )
-                })
+                || !s
+                    .elements
+                    .iter()
+                    .any(|other| other.id == *target && bindable(&other.drawing.kind))
             {
                 return Err(conflict(
                     "Arrow bindings must reference existing shapes; detach arrows before deleting their shapes",
+                ));
+            }
+        }
+    }
+    for container in s.elements.iter().filter(|e| e.drawing.members.is_some()) {
+        for member in container.drawing.members.iter().flatten() {
+            if !s
+                .elements
+                .iter()
+                .any(|e| &e.id == member && e.drawing.members.is_none())
+            {
+                return Err(conflict(
+                    "Container members must be existing non-container elements; update membership before deleting a member",
                 ));
             }
         }
@@ -437,9 +534,15 @@ fn apply(c: &mut Connection, id: &str, b: Operations) -> Result<Scene, ApiError>
         ],
     )
     .map_err(db)?;
+    let mut historical: Value = serde_json::from_str(&result).map_err(db)?;
+    historical["actor"] = json!(b.actor);
     tx.execute(
         "INSERT INTO whiteboard_history VALUES(?1,?2,?3)",
-        params![id, s.revision, result],
+        params![
+            id,
+            s.revision,
+            serde_json::to_string(&historical).map_err(db)?
+        ],
     )
     .map_err(db)?;
     tx.execute(
@@ -672,8 +775,33 @@ async fn edit(
             let mut value = serde_json::to_value(&old.drawing).map_err(db)?;
             for (k, v) in b.changes {
                 if ![
-                    "kind", "x", "y", "w", "h", "text", "color", "clean", "seed", "from", "to",
-                    "points", "image", "fill",
+                    "kind",
+                    "x",
+                    "y",
+                    "w",
+                    "h",
+                    "text",
+                    "color",
+                    "clean",
+                    "seed",
+                    "from",
+                    "to",
+                    "points",
+                    "image",
+                    "fill",
+                    "line_style",
+                    "line_weight",
+                    "corner_radius",
+                    "arrowheads",
+                    "parallel",
+                    "text_size",
+                    "bold",
+                    "members",
+                    "routing",
+                    "from_port",
+                    "to_port",
+                    "locked",
+                    "layer",
                 ]
                 .contains(&k.as_str())
                 {
@@ -792,6 +920,44 @@ pub(crate) fn description(s: &Scene) -> String {
                 e.drawing.to.as_deref().unwrap_or("free")
             ));
         }
+        let d = &e.drawing;
+        for (key, value) in [
+            ("line style", &d.line_style),
+            ("line weight", &d.line_weight),
+            ("arrowheads", &d.arrowheads),
+            ("text size", &d.text_size),
+        ] {
+            if let Some(value) = value {
+                text.push_str(&format!("; {key} {value}"));
+            }
+        }
+        if let Some(radius) = d.corner_radius {
+            text.push_str(&format!("; corner radius {radius}"));
+        }
+        if d.parallel == Some(true) {
+            text.push_str("; parallel arrow");
+        }
+        if d.bold == Some(true) {
+            text.push_str("; bold text");
+        }
+        if let Some(members) = &d.members {
+            text.push_str(&format!("; members [{}]", members.join(", ")));
+        }
+        if let Some(v) = &d.routing {
+            text.push_str(&format!("; routing {v}"));
+        }
+        if let Some(v) = &d.from_port {
+            text.push_str(&format!("; source port {v}"));
+        }
+        if let Some(v) = &d.to_port {
+            text.push_str(&format!("; destination port {v}"));
+        }
+        if d.locked == Some(true) {
+            text.push_str("; locked");
+        }
+        if let Some(v) = d.layer {
+            text.push_str(&format!("; layer {v}"));
+        }
         text.push('\n');
     }
     text
@@ -815,6 +981,96 @@ async fn history(
 ) -> Result<Json<Value>, ApiError> {
     s.board.whiteboard_write(move|c|{load(c,&id)?;let mut q=c.prepare("SELECT revision,data FROM whiteboard_history WHERE board=?1 ORDER BY revision DESC LIMIT 100").map_err(db)?;let rows=q.query_map([id],|r|Ok((r.get::<_,u64>(0)?,r.get::<_,String>(1)?))).map_err(db)?;let mut out=vec![];for row in rows{let(revision,data)=row.map_err(db)?;let scene:Scene=serde_json::from_str(&data).map_err(db)?;out.push(json!({"revision":revision,"updated_at":scene.updated_at,"elements":scene.elements.len()}));}Ok(Json(json!({"history":out})))}).await
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Since {
+    since: u64,
+    through: Option<u64>,
+}
+fn revisions_diff(c: &Connection, id: &str, range: Since) -> Result<Value, ApiError> {
+    let current = load(c, id)?;
+    let end = range.through.unwrap_or(current.revision);
+    if range.since == 0 || range.since > end || end > current.revision {
+        return Err(bad("Invalid whiteboard revision range"));
+    }
+    if range.since == end {
+        return Ok(
+            json!({"since":range.since,"through":end,"current_revision":current.revision,"revisions":[]}),
+        );
+    }
+    let mut statement=c.prepare("SELECT revision,data FROM whiteboard_history WHERE board=? AND revision BETWEEN ? AND ? ORDER BY revision").map_err(db)?;
+    let rows = statement
+        .query_map(params![id, range.since, end], |r| {
+            Ok((r.get::<_, u64>(0)?, r.get::<_, String>(1)?))
+        })
+        .map_err(db)?;
+    let mut previous = if range.since == 1 {
+        Some(Vec::<Element>::new())
+    } else {
+        None
+    };
+    let mut expected = range.since + 1;
+    let mut changes = 0;
+    let mut revisions = Vec::new();
+    for row in rows {
+        let (revision, raw) = row.map_err(db)?;
+        let payload: Value = serde_json::from_str(&raw).map_err(db)?;
+        let elements: Vec<Element> =
+            serde_json::from_value(payload["elements"].clone()).map_err(db)?;
+        if revision == range.since {
+            previous = Some(elements);
+            continue;
+        }
+        if revision != expected || previous.is_none() {
+            break;
+        }
+        let old = previous.take().unwrap();
+        let by_id: BTreeMap<_, _> = old.iter().map(|e| (&e.id, e)).collect();
+        let new_ids: HashSet<_> = elements.iter().map(|e| &e.id).collect();
+        let mut diff = Vec::new();
+        for element in &elements {
+            let kind = match by_id.get(&element.id) {
+                None => "added",
+                Some(old) if old.revision != element.revision => "changed",
+                _ => continue,
+            };
+            diff.push(json!({"id":element.id,"kind":kind,"author":element.author,"created_by":element.created_by,"element_revision":element.revision}));
+        }
+        for old in &old {
+            if !new_ids.contains(&old.id) {
+                diff.push(json!({"id":old.id,"kind":"deleted","author":old.author,"created_by":old.created_by,"element_revision":old.revision}));
+            }
+        }
+        changes += diff.len();
+        if changes > 4000 {
+            return Err(error(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "Diff exceeds 4,000 edits; request a smaller through range",
+            ));
+        }
+        revisions.push(json!({"revision":revision,"actor":payload["actor"],"changes":diff}));
+        previous = Some(elements);
+        expected += 1;
+    }
+    if expected != end + 1 {
+        return Err(error(
+            StatusCode::GONE,
+            "Part of this revision range is no longer retained; fetch the current scene",
+        ));
+    }
+    Ok(
+        json!({"since":range.since,"through":end,"current_revision":current.revision,"revisions":revisions}),
+    )
+}
+async fn changes(
+    State(s): State<Arc<AppState>>,
+    Path(id): Path<String>,
+    Query(range): Query<Since>,
+) -> Result<Json<Value>, ApiError> {
+    s.board
+        .with(move |c| revisions_diff(c, &id, range).map(Json))
+        .await
+}
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct GraphNode {
@@ -832,6 +1088,20 @@ struct Edge {
     id: String,
     from: String,
     to: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    from_port: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    to_port: Option<String>,
+}
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct GraphRegion {
+    id: String,
+    label: String,
+    kind: String,
+    members: Vec<String>,
 }
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -843,25 +1113,228 @@ struct Graph {
     edges: Vec<Edge>,
     #[serde(default = "right")]
     direction: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    layout: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    regions: Vec<GraphRegion>,
 }
 fn right() -> String {
     "right".into()
 }
+
+fn graph_drawing(kind: String, text: String, x: f64, y: f64, w: f64, h: f64) -> Drawing {
+    Drawing {
+        kind,
+        text,
+        x,
+        y,
+        w,
+        h,
+        color: "magenta".into(),
+        seed: 1,
+        clean: false,
+        image: None,
+        fill: None,
+        line_style: None,
+        line_weight: None,
+        corner_radius: None,
+        arrowheads: None,
+        parallel: None,
+        text_size: None,
+        bold: None,
+        members: None,
+        routing: None,
+        from_port: None,
+        to_port: None,
+        layer: None,
+        locked: None,
+        from: None,
+        to: None,
+        points: None,
+    }
+}
+fn graph_upsert(id: String, element: Drawing) -> Upsert {
+    Upsert {
+        id,
+        expected_revision: None,
+        element,
+    }
+}
+
+fn graph_plan(b: Graph, origin: f64, request_digest: String) -> Result<Operations, ApiError> {
+    let n = b.nodes.len();
+    if !(1..=40).contains(&n)
+        || b.edges.len() > 80
+        || b.regions.len() > 20
+        || !matches!(b.direction.as_str(), "right" | "down")
+        || b.layout
+            .as_deref()
+            .is_some_and(|v| !matches!(v, "linear" | "layered"))
+        || b.layout.as_deref() == Some("linear") && !b.regions.is_empty()
+    {
+        return Err(bad(
+            "Use 1–40 nodes, at most 80 edges and 20 containers, and right/down layout",
+        ));
+    }
+    let layered = b.layout.as_deref() == Some("layered") || !b.regions.is_empty();
+    let by_id: BTreeMap<_, _> = b
+        .nodes
+        .iter()
+        .enumerate()
+        .map(|(i, node)| (node.id.as_str(), i))
+        .collect();
+    if by_id.len() != n || b.nodes.iter().any(|node| !bindable(&node.kind)) {
+        return Err(bad("Graph nodes must have distinct IDs and be shapes"));
+    }
+    let mut edges = Vec::new();
+    for e in &b.edges {
+        let Some((&a, &z)) = by_id.get(e.from.as_str()).zip(by_id.get(e.to.as_str())) else {
+            return Err(bad("Unknown graph endpoint"));
+        };
+        if a == z && layered {
+            return Err(bad("Layered graphs do not support self-edges"));
+        }
+        edges.push((a, z));
+    }
+    let mut owners = vec![None; n];
+    for (r, region) in b.regions.iter().enumerate() {
+        if !matches!(region.kind.as_str(), "frame" | "group") || region.members.is_empty() {
+            return Err(bad("Graph regions must be nonempty frames or groups"));
+        }
+        for id in &region.members {
+            let Some(&i) = by_id.get(id.as_str()) else {
+                return Err(bad("Unknown region member"));
+            };
+            if owners[i].replace(r).is_some() {
+                return Err(bad("A graph node may belong to only one region"));
+            }
+        }
+    }
+    let mut ranks: Vec<_> = (0..n).collect();
+    if layered {
+        let mut reachable = vec![vec![false; n]; n];
+        for &(a, z) in &edges {
+            reachable[a][z] = true;
+        }
+        for k in 0..n {
+            for i in 0..n {
+                if reachable[i][k] {
+                    for j in 0..n {
+                        reachable[i][j] |= reachable[k][j];
+                    }
+                }
+            }
+        }
+        // Collapse strongly connected components into the same rank, then
+        // propagate longest-path ranks across the component DAG.
+        let component: Vec<_> = (0..n)
+            .map(|i| {
+                (0..i)
+                    .find(|&j| reachable[i][j] && reachable[j][i])
+                    .unwrap_or(i)
+            })
+            .collect();
+        let mut rank = vec![0; n];
+        for _ in 0..n {
+            for &(a, z) in &edges {
+                let (a, z) = (component[a], component[z]);
+                if a != z {
+                    rank[z] = rank[z].max(rank[a] + 1);
+                }
+            }
+        }
+        ranks = component.iter().map(|i| rank[*i]).collect();
+    }
+    // Put each region in a separate cross-axis band, keeping its bounding
+    // box clear of unrelated nodes even when edges cross between regions.
+    let mut lane = vec![0; n];
+    if layered {
+        let mut offset = 0;
+        for group in (0..b.regions.len()).map(Some).chain(std::iter::once(None)) {
+            let mut counts = vec![0; n];
+            for i in 0..n {
+                if owners[i] == group {
+                    lane[i] = offset + counts[ranks[i]];
+                    counts[ranks[i]] += 1;
+                }
+            }
+            offset += counts.into_iter().max().unwrap_or(0);
+        }
+    }
+    let right = b.direction == "right";
+    let positions: Vec<_> = (0..n)
+        .map(|i| {
+            if right {
+                (80. + ranks[i] as f64 * 270., origin + lane[i] as f64 * 180.)
+            } else {
+                (80. + lane[i] as f64 * 280., origin + ranks[i] as f64 * 180.)
+            }
+        })
+        .collect();
+    let mut upserts = vec![];
+    for (region_idx, region) in b.regions.into_iter().enumerate() {
+        let (min_x, min_y, max_x, max_y) = (0..n).filter(|&i| owners[i] == Some(region_idx)).fold(
+            (
+                f64::INFINITY,
+                f64::INFINITY,
+                f64::NEG_INFINITY,
+                f64::NEG_INFINITY,
+            ),
+            |(l, t, r, b), i| {
+                let (x, y) = positions[i];
+                (l.min(x), t.min(y), r.max(x + 200.), b.max(y + 100.))
+            },
+        );
+        let mut d = graph_drawing(
+            region.kind,
+            region.label,
+            min_x - 26.,
+            min_y - 42.,
+            max_x - min_x + 52.,
+            max_y - min_y + 68.,
+        );
+        d.members = Some(region.members);
+        upserts.push(graph_upsert(region.id, d));
+    }
+    for (node, (x, y)) in b.nodes.into_iter().zip(positions.iter().copied()) {
+        upserts.push(graph_upsert(
+            node.id,
+            graph_drawing(node.kind, node.label, x, y, 200., 100.),
+        ));
+    }
+    for (e, (a, z)) in b.edges.into_iter().zip(edges) {
+        let ((x, y), (tx, ty)) = (positions[a], positions[z]);
+        let mut d = graph_drawing(
+            "arrow".into(),
+            e.label.unwrap_or_default(),
+            x + 100.,
+            y + 50.,
+            tx - x,
+            ty - y,
+        );
+        d.from = Some(e.from);
+        d.to = Some(e.to);
+        d.from_port = e.from_port;
+        d.to_port = e.to_port;
+        d.routing = layered.then(|| "elbow".into());
+        upserts.push(graph_upsert(e.id, d));
+    }
+    Ok(Operations {
+        request_digest: Some(request_digest),
+        operation_id: b.operation_id,
+        actor: b.actor,
+        upserts,
+        deletes: vec![],
+        dependencies: BTreeMap::new(),
+    })
+}
+
 async fn graph(
     State(s): State<Arc<AppState>>,
     Path(id): Path<String>,
     Json(b): Json<Graph>,
 ) -> Result<Json<Scene>, ApiError> {
     let request_digest = format!("{:x}", Sha256::digest(serde_json::to_vec(&b).map_err(db)?));
-    if b.nodes.is_empty()
-        || b.nodes.len() > 40
-        || b.edges.len() > 80
-        || !["right", "down"].contains(&b.direction.as_str())
-    {
-        return Err(bad(
-            "Use 1–40 nodes, at most 80 edges, and right/down layout",
-        ));
-    }
     s.board
         .whiteboard_write(move |c| {
             let scene = load(c, &id)?;
@@ -871,87 +1344,7 @@ async fn graph(
                 .map(|e| e.drawing.y + e.drawing.h.abs())
                 .fold(0., f64::max)
                 + 100.;
-            let mut upserts = vec![];
-            let positions: BTreeMap<_, _> = b
-                .nodes
-                .iter()
-                .enumerate()
-                .map(|(i, n)| {
-                    (
-                        n.id.clone(),
-                        if b.direction == "right" {
-                            (80. + i as f64 * 270., origin)
-                        } else {
-                            (80., origin + i as f64 * 180.)
-                        },
-                    )
-                })
-                .collect();
-            if positions.len() != b.nodes.len() {
-                return Err(bad("Repeated graph node IDs"));
-            }
-            for n in b.nodes {
-                if !["rectangle", "ellipse", "diamond", "sticky"].contains(&n.kind.as_str()) {
-                    return Err(bad("Graph nodes must be shapes"));
-                }
-                let (x, y) = positions[&n.id];
-                upserts.push(Upsert {
-                    id: n.id,
-                    expected_revision: None,
-                    element: Drawing {
-                        image: None,
-                        fill: None,
-                        kind: n.kind,
-                        x,
-                        y,
-                        w: 200.,
-                        h: 100.,
-                        text: n.label,
-                        color: "magenta".into(),
-                        clean: false,
-                        seed: 1,
-                        from: None,
-                        to: None,
-                        points: None,
-                    },
-                });
-            }
-            for e in b.edges {
-                let Some(&(x, y)) = positions.get(&e.from) else {
-                    return Err(bad("Unknown graph source"));
-                };
-                let Some(&(to_x, to_y)) = positions.get(&e.to) else {
-                    return Err(bad("Unknown graph destination"));
-                };
-                upserts.push(Upsert {
-                    id: e.id,
-                    expected_revision: None,
-                    element: Drawing {
-                        image: None,
-                        fill: None,
-                        kind: "arrow".into(),
-                        x: x + 100.,
-                        y: y + 50.,
-                        w: to_x - x,
-                        h: to_y - y,
-                        text: String::new(),
-                        color: "magenta".into(),
-                        clean: false,
-                        seed: 1,
-                        from: Some(e.from),
-                        to: Some(e.to),
-                        points: None,
-                    },
-                });
-            }
-            let operations = Operations {
-                request_digest: Some(request_digest),
-                operation_id: b.operation_id,
-                actor: b.actor,
-                upserts,
-                deletes: vec![],
-                dependencies: BTreeMap::new(),
-            };
+            let operations = graph_plan(b, origin, request_digest)?;
             Ok(Json(apply(c, &id, operations)?))
         })
         .await
@@ -983,6 +1376,7 @@ pub(crate) fn routes() -> Router<Arc<AppState>> {
         .route("/api/v1/whiteboards/{id}/graph", post(graph))
         .route("/api/v1/whiteboards/{id}/description", get(readback))
         .route("/api/v1/whiteboards/{id}/history", get(history))
+        .route("/api/v1/whiteboards/{id}/changes", get(changes))
         .route("/api/v1/whiteboards/{id}/export", get(export_json))
         .layer(axum::extract::DefaultBodyLimit::max(2 * 1024 * 1024))
 }
@@ -1111,6 +1505,19 @@ mod tests {
         Drawing {
             image: None,
             fill: None,
+            line_style: None,
+            line_weight: None,
+            corner_radius: None,
+            arrowheads: None,
+            parallel: None,
+            text_size: None,
+            bold: None,
+            members: None,
+            routing: None,
+            from_port: None,
+            to_port: None,
+            locked: None,
+            layer: None,
             kind: "rectangle".into(),
             x: 0.,
             y: 0.,
@@ -1141,6 +1548,94 @@ mod tests {
             expected_revision: None,
             element: drawing(text),
         }
+    }
+    #[test]
+    fn revision_diff_keeps_deleting_actor_and_previous_author_distinct() {
+        let mut c = Connection::open_in_memory().unwrap();
+        let s = fixture(&c);
+        let mut op = batch(vec![add("Original")]);
+        op.actor = "Human".into();
+        let first = apply(&mut c, &s.id, op).unwrap();
+        let e = &first.elements[0];
+        let mut changed = e.drawing.clone();
+        changed.bold = Some(true);
+        let mut op = batch(vec![Upsert {
+            id: e.id.clone(),
+            expected_revision: Some(e.revision.clone()),
+            element: changed,
+        }]);
+        op.actor = "Coordinator".into();
+        let next = apply(&mut c, &s.id, op).unwrap();
+        let mut op = batch(vec![]);
+        op.actor = "Human".into();
+        op.deletes.push(Removal {
+            id: e.id.clone(),
+            revision: next.elements[0].revision.clone(),
+        });
+        apply(&mut c, &s.id, op).unwrap();
+        let result = revisions_diff(
+            &c,
+            &s.id,
+            Since {
+                since: 1,
+                through: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(result["revisions"][0]["changes"][0]["kind"], "added");
+        assert_eq!(result["revisions"][1]["changes"][0]["kind"], "changed");
+        assert_eq!(result["revisions"][2]["actor"], "Human");
+        assert_eq!(
+            result["revisions"][2]["changes"][0]["author"],
+            "Coordinator"
+        );
+        assert_eq!(result["revisions"][2]["changes"][0]["kind"], "deleted");
+        c.execute(
+            "DELETE FROM whiteboard_history WHERE board=? AND revision=2",
+            [&s.id],
+        )
+        .unwrap();
+        assert_eq!(
+            revisions_diff(
+                &c,
+                &s.id,
+                Since {
+                    since: 1,
+                    through: None
+                }
+            )
+            .unwrap_err()
+            .0,
+            StatusCode::GONE
+        );
+    }
+    #[test]
+    fn canvas_container_membership_is_revision_guarded() {
+        let mut c = Connection::open_in_memory().unwrap();
+        let s = fixture(&c);
+        let first = apply(&mut c, &s.id, batch(vec![add("Member")])).unwrap();
+        let member = &first.elements[0];
+        let mut container = add("Container");
+        container.element.kind = "frame".into();
+        container.element.members = Some(vec![member.id.clone()]);
+        let mut op = batch(vec![container.clone()]);
+        assert!(apply(&mut c, &s.id, op).is_err());
+        op = batch(vec![container]);
+        op.dependencies
+            .insert(member.id.clone(), member.revision.clone());
+        let saved = apply(&mut c, &s.id, op).unwrap();
+        assert_eq!(saved.elements.len(), 2);
+        let mut op = batch(vec![]);
+        op.deletes.push(Removal {
+            id: member.id.clone(),
+            revision: member.revision.clone(),
+        });
+        op.dependencies.insert(
+            saved.elements[1].id.clone(),
+            saved.elements[1].revision.clone(),
+        );
+        assert!(apply(&mut c, &s.id, op).is_err());
+        assert_eq!(load(&c, &s.id).unwrap().revision, saved.revision);
     }
     #[test]
     fn independent_element_edits_merge_and_stale_writes_preserve_current() {

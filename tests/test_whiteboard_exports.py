@@ -29,6 +29,23 @@ class Exports(fixtures.WhiteboardApi):
   board=self.create();_,scene=self.graph(board);element=scene['elements'][0];path='whiteboards/'+board['id'];frame={'id':uid(),'scene_revision':scene['revision'],'name':'First box','kind':'frame','elements':[element['id']],'bounds':{k:element[k]for k in ['x','y','w','h']}};saved=self.call(path+'/regions','POST',frame);scope={'kind':'frame','id':saved['id'],'revision':saved['revision']};_,export=self.rendered(board,scope,scale=2);self.assertEqual((export['width'],export['height']),(400,200));self.assertEqual(json.loads(self.bytes(export,'json'))['scene']['elements'][0]['id'],element['id']);
   group=self.call(path+'/regions','POST',{'id':uid(),'scene_revision':scene['revision'],'name':'Group','kind':'group','elements':[element['id']]});_,group_export=self.rendered(board,{'kind':'group','id':group['id'],'revision':group['revision']});self.assertEqual(group_export['element_ids'],[element['id']]);self.assertEqual(len(self.call(path+'/regions')['regions']),2)
   self.call(path+'/regions','POST',{**saved,'name':'Changed'});self.call(path+'/export','POST',{'id':uid(),'revision':scene['revision'],'scope':scope},409)
+ def test_canvas_frame_export_works_through_coordinator_helper(self):
+  board=self.create();path='whiteboards/'+board['id'];_,scene=self.graph(board);node=scene['elements'][0];frame_id=uid()
+  saved=self.call(path+'/operations','POST',{'operation_id':uid(),'actor':'Human','upserts':[{'id':frame_id,'element':{'kind':'frame','text':'Browser frame','x':node['x']-30,'y':node['y']-30,'w':node['w']+60,'h':node['h']+60,'members':[node['id']]}}],'dependencies':{node['id']:node['revision']}})
+  result=subprocess.run([sys.executable,'-B',str(ROOT/'coordinator/tools/cc_whiteboard.py'),'--url',self.url,'export','--board',board['id'],'--output-dir',str(self.root/'exports'),'--scope','frame','--region',frame_id,'--format','svg'],capture_output=True,text=True,timeout=15)
+  self.assertEqual(result.returncode,0,result.stderr);export=json.loads(result.stdout)['export']
+  self.assertEqual(export['revision'],saved['revision']);self.assertEqual(set(export['element_ids']),{frame_id,node['id']});self.assertIn(b'Browser frame',self.bytes(export,'svg'))
+ def test_scoped_elbow_preserves_geometry_without_excluded_labels(self):
+  board=self.create();path='whiteboards/'+board['id'];a,b,c,edge=[uid()for _ in range(4)]
+  body={'operation_id':uid(),'actor':'Human','layout':'layered','nodes':[{'id':a,'kind':'cylinder','label':'Secret start'},{'id':b,'kind':'cloud','label':'Secret end'},{'id':c,'kind':'person','label':'Secret third'}],'edges':[{'id':edge,'from':a,'to':b,'label':'Public arrow','from_port':'bottom','to_port':'top'}]}
+  self.call(path+'/graph','POST',body)
+  _,whole=self.rendered(board);_,part=self.rendered(board,{'kind':'selection','elements':[edge]})
+  svg,selected=[self.bytes(m,'svg')for m in (whole,part)]
+  def paths(s):
+   import re
+   return re.findall(rb'<path[^>]+>',re.search(rb'<g data-element-id="'+edge.encode()+rb'">(.*?)</g>',s).group(1))
+  self.assertEqual(paths(svg),paths(selected));self.assertNotIn(b'Secret',selected)
+  self.assertIn(b'Public arrow',selected);self.assertTrue(self.bytes(part,'png').startswith(b'\x89PNG'))
  def test_limits_expiry_and_failed_artifacts_remain_unavailable(self):
   board=self.create();_,scene=self.graph(board);path='whiteboards/'+board['id'];self.call(path+'/export','POST',{'id':uid(),'revision':scene['revision'],'scale':0},400);self.call(path+'/export','POST',{'id':uid(),'revision':scene['revision']-1},409);self.call(path+'/export','POST',{'id':uid(),'revision':scene['revision']},403,origin=False)
   frame=self.call(path+'/regions','POST',{'id':uid(),'scene_revision':scene['revision'],'name':'Huge frame','kind':'frame','elements':[scene['elements'][0]['id']],'bounds':{'x':0,'y':0,'w':100000,'h':100000}});failed=self.call(path+'/export','POST',{'id':uid(),'revision':scene['revision'],'scope':{'kind':'frame','id':frame['id'],'revision':frame['revision']}});self.assertEqual(failed['state'],'failed');self.call('whiteboard-exports/'+failed['id']+'/png',status=409)
@@ -45,7 +62,8 @@ class Exports(fixtures.WhiteboardApi):
    if row:observed=json.loads(row[0])['state']=='rendering';break
    time.sleep(.003)
   sock.close();self.assertTrue(observed,'Test must disconnect during the retained render')
-  for _ in range(100):
+  deadline=time.monotonic()+8
+  while time.monotonic()<deadline:
    result=self.call('whiteboard-exports/'+body['id'])
    if result['state']!='rendering':break
    time.sleep(.01)

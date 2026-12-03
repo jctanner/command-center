@@ -39,6 +39,32 @@ class WhiteboardApi(unittest.TestCase):
   board=self.create();path='whiteboards/'+board['id'];body,scene=self.graph(board);validate(scene,{'$ref':'#/components/schemas/WhiteboardScene'});validate(body,{'$ref':'#/components/schemas/WhiteboardGraph'});self.assertEqual(len(scene['elements']),5);self.assertGreater(scene['elements'][1]['x'],scene['elements'][0]['x']);self.assertEqual(self.call(path+'/graph','POST',body)['revision'],scene['revision']);self.assertEqual(len(self.call(path)['elements']),5)
   self.assertIn('Rust API',self.call(path+'/description')['description']);self.assertEqual(self.call(path+'/operations/'+body['operation_id'])['revision'],scene['revision']);self.assertTrue(self.call(path+'/history')['history']);self.assertEqual(self.call(path+'/export')['scene']['id'],board['id'])
   self.stop();self.start();self.assertEqual(len(self.call(path)['elements']),5);self.assertIn(board['id'],[v['id']for v in self.call('whiteboards')['whiteboards']])
+ def test_revision_changes_contract(self):
+  board=self.create();path='whiteboards/'+board['id'];_,scene=self.graph(board)
+  diff=self.call(path+'/changes?since=1')
+  validate(diff,{'$ref':'#/components/schemas/WhiteboardChanges'})
+  self.assertEqual(diff['through'],scene['revision'])
+  self.assertEqual(diff['revisions'][0]['actor'],'Coordinator fixture')
+  self.assertEqual(len(diff['revisions'][0]['changes']),5)
+  self.assertTrue(all(e['kind']=='added'for e in diff['revisions'][0]['changes']))
+  self.assertEqual(self.call(path+'/changes?since=1&through=1')['revisions'],[])
+  self.call(path+'/changes?since=0',status=400)
+ def test_structured_graph_positions_cycles_regions_and_ports(self):
+  board=self.create();path='whiteboards/'+board['id'];a,b,c,d=[uid() for _ in range(4)];frame=uid()
+  body={'operation_id':uid(),'actor':'Coordinator fixture','layout':'layered','nodes':[{'id':v,'label':k,'kind':k}for v,k in zip([a,b,c,d],['cylinder','cloud','document','person'])],'edges':[{'id':uid(),'from':a,'to':b,'label':'Request','from_port':'right','to_port':'left'},{'id':uid(),'from':b,'to':c},{'id':uid(),'from':c,'to':b}],'regions':[{'id':frame,'kind':'frame','label':'Services','members':[b,c]}]}
+  validate(body,{'$ref':'#/components/schemas/WhiteboardGraph'})
+  scene=self.call(path+'/graph','POST',body);validate(scene,{'$ref':'#/components/schemas/WhiteboardScene'})
+  elements={e['id']:e for e in scene['elements']}
+  self.assertLess(elements[a]['x'],elements[b]['x']);self.assertEqual(elements[b]['x'],elements[c]['x']);self.assertNotEqual(elements[b]['y'],elements[c]['y'])
+  self.assertEqual(elements[frame]['members'],[b,c]);edge=elements[body['edges'][0]['id']]
+  self.assertEqual((edge['routing'],edge['from_port'],edge['to_port'],edge['text']),('elbow','right','left','Request'))
+  self.assertEqual(self.call(path+'/graph','POST',body)['revision'],scene['revision'])
+  self.call(path+'/graph','POST',{**body,'operation_id':uid(),'regions':[{**body['regions'][0],'members':[uid()]}]},400)
+  self.assertEqual(self.call(path)['revision'],scene['revision'])
+  patch={'operation_id':uid(),'actor':'Human','revision':elements[d]['revision'],'changes':{'locked':True,'layer':-4}}
+  validate(patch,{'$ref':'#/components/schemas/WhiteboardPatch'})
+  saved=self.call(path+'/elements/'+d,'PATCH',patch)
+  self.assertEqual(next((e['locked'],e['layer'])for e in saved['elements']if e['id']==d),(True,-4))
  def test_metadata_ticket_binding_and_logical_delete(self):
   board=self.create();path='whiteboards/'+board['id'];ticket=self.call('board/tickets','POST',{'id':uid(),'title':'Fixture','description':'','status':'review','priority':'normal','context':{},'checklist':[]})
   saved=self.call(path,'PATCH',{'revision':board['metadata_revision'],'name':'Linked','ticket':ticket['id']});self.assertEqual(saved['ticket'],ticket['id']);self.call(path,'PATCH',{'revision':board['metadata_revision'],'name':'Stale'},409)
@@ -53,6 +79,7 @@ class WhiteboardApi(unittest.TestCase):
    result=subprocess.run([sys.executable,'-B',str(tool),'--url',self.url,*args],capture_output=True,text=True,timeout=10);self.assertEqual(result.returncode,0 if success else 1,result.stderr);return json.loads(result.stdout)if success else result.stderr
   body={'id':uid(),'name':'CLI fixture'};intent.write_text(json.dumps(body));board=run('create','--input',str(intent));self.assertEqual(run('get','--board',board['id'])['name'],'CLI fixture')
   node=uid();graph={'operation_id':uid(),'actor':'Coordinator fixture','nodes':[{'id':node,'label':'CLI box'}]};intent.write_text(json.dumps(graph));drawn=run('draw','--board',board['id'],'--input',str(intent));self.assertEqual(drawn['elements'][0]['text'],'CLI box');self.assertIn('CLI box',run('description','--board',board['id'])['description']);self.assertEqual(run('check','--board',board['id'],'--operation',graph['operation_id'])['revision'],drawn['revision'])
+  self.assertEqual(run('changes','--board',board['id'],'--since','1')['revisions'][0]['changes'][0]['id'],node)
 
  def test_live_stream_committed_writes_reconnect_and_failed_or_replayed_operations(self):
   def connect():

@@ -1574,7 +1574,7 @@
         "tags": [
           "Whiteboard"
         ],
-        "summary": "Draw a new graph without pixels",
+        "summary": "Append a linear or layered diagram with optional titled containers and labelled arrows",
         "description": "Place new shapes in a vacant region below existing drawing, ordered right/down; edges reference node UUIDs in this request. Does not move existing shapes. Immutable operation UUID allows read-only recovery.",
         "parameters": [
           {
@@ -4738,6 +4738,64 @@
           }
         }
       }
+    },
+    "/whiteboards/{id}/changes": {
+      "get": {
+        "operationId": "getWhiteboardChanges",
+        "summary": "Read element changes after a retained board revision",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/UUID"
+            }
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "through",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Ordered revision changes with the actor and per-element authors.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WhiteboardChanges"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid revision range"
+          },
+          "404": {
+            "description": "Unknown board"
+          },
+          "410": {
+            "description": "Requested revisions are not retained"
+          },
+          "413": {
+            "description": "Over 4,000 edits. Reduce through."
+          }
+        }
+      }
     }
   },
   "components": {
@@ -6467,7 +6525,13 @@
               "text",
               "arrow",
               "freehand",
-              "image"
+              "image",
+              "frame",
+              "group",
+              "cylinder",
+              "cloud",
+              "document",
+              "person"
             ]
           },
           "x": {
@@ -6582,6 +6646,96 @@
               null
             ],
             "description": "Optional on rectangle/ellipse/diamond/sticky only. soft uses the stroke-matched theme tint; none is transparent. Omitted/null preserves original behavior, including default yellow sticky fill."
+          },
+          "line_style": {
+            "type": "string",
+            "enum": [
+              "solid",
+              "dashed",
+              "dotted"
+            ]
+          },
+          "line_weight": {
+            "type": "string",
+            "enum": [
+              "thin",
+              "normal",
+              "bold"
+            ]
+          },
+          "corner_radius": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1000,
+            "description": "Rectangle only."
+          },
+          "arrowheads": {
+            "type": "string",
+            "enum": [
+              "none",
+              "start",
+              "end",
+              "both"
+            ]
+          },
+          "parallel": {
+            "type": "boolean",
+            "description": "Opt a bound arrow into stable side-by-side lanes."
+          },
+          "text_size": {
+            "type": "string",
+            "enum": [
+              "small",
+              "body",
+              "heading"
+            ]
+          },
+          "bold": {
+            "type": "boolean"
+          },
+          "members": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UUID"
+            },
+            "uniqueItems": true,
+            "maxItems": 299,
+            "description": "Member element IDs. Frame/group only, no nested containers."
+          },
+          "routing": {
+            "type": "string",
+            "enum": [
+              "straight",
+              "elbow"
+            ]
+          },
+          "from_port": {
+            "type": "string",
+            "enum": [
+              "top",
+              "bottom",
+              "left",
+              "right"
+            ]
+          },
+          "to_port": {
+            "type": "string",
+            "enum": [
+              "top",
+              "bottom",
+              "left",
+              "right"
+            ]
+          },
+          "locked": {
+            "type": "boolean",
+            "description": "Canvas editing guard, not API authorization."
+          },
+          "layer": {
+            "type": "integer",
+            "minimum": -2147483648,
+            "maximum": 2147483647,
+            "description": "Bottom to top, default zero. Equal layers use normal drawing order."
           }
         },
         "required": [
@@ -6606,7 +6760,13 @@
               "text",
               "arrow",
               "freehand",
-              "image"
+              "image",
+              "frame",
+              "group",
+              "cylinder",
+              "cloud",
+              "document",
+              "person"
             ]
           },
           "x": {
@@ -6729,6 +6889,96 @@
               null
             ],
             "description": "Optional on rectangle/ellipse/diamond/sticky only. soft uses the stroke-matched theme tint; none is transparent. Omitted/null preserves original behavior, including default yellow sticky fill."
+          },
+          "line_style": {
+            "type": "string",
+            "enum": [
+              "solid",
+              "dashed",
+              "dotted"
+            ]
+          },
+          "line_weight": {
+            "type": "string",
+            "enum": [
+              "thin",
+              "normal",
+              "bold"
+            ]
+          },
+          "corner_radius": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1000,
+            "description": "Rectangle only."
+          },
+          "arrowheads": {
+            "type": "string",
+            "enum": [
+              "none",
+              "start",
+              "end",
+              "both"
+            ]
+          },
+          "parallel": {
+            "type": "boolean",
+            "description": "Opt a bound arrow into stable side-by-side lanes."
+          },
+          "text_size": {
+            "type": "string",
+            "enum": [
+              "small",
+              "body",
+              "heading"
+            ]
+          },
+          "bold": {
+            "type": "boolean"
+          },
+          "members": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UUID"
+            },
+            "uniqueItems": true,
+            "maxItems": 299,
+            "description": "Member element IDs. Frame/group only, no nested containers."
+          },
+          "routing": {
+            "type": "string",
+            "enum": [
+              "straight",
+              "elbow"
+            ]
+          },
+          "from_port": {
+            "type": "string",
+            "enum": [
+              "top",
+              "bottom",
+              "left",
+              "right"
+            ]
+          },
+          "to_port": {
+            "type": "string",
+            "enum": [
+              "top",
+              "bottom",
+              "left",
+              "right"
+            ]
+          },
+          "locked": {
+            "type": "boolean",
+            "description": "Canvas editing guard, not API authorization."
+          },
+          "layer": {
+            "type": "integer",
+            "minimum": -2147483648,
+            "maximum": 2147483647,
+            "description": "Bottom to top, default zero. Equal layers use normal drawing order."
           }
         },
         "required": [
@@ -7003,7 +7253,13 @@
                   "text",
                   "arrow",
                   "freehand",
-                  "image"
+                  "image",
+                  "frame",
+                  "group",
+                  "cylinder",
+                  "cloud",
+                  "document",
+                  "person"
                 ]
               },
               "x": {
@@ -7118,6 +7374,187 @@
                   null
                 ],
                 "description": "Optional on rectangle/ellipse/diamond/sticky only. soft uses the stroke-matched theme tint; none is transparent. Omitted/null preserves original behavior, including default yellow sticky fill."
+              },
+              "line_style": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "solid",
+                      "dashed",
+                      "dotted"
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "line_weight": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "thin",
+                      "normal",
+                      "bold"
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "corner_radius": {
+                "anyOf": [
+                  {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1000,
+                    "description": "Rectangle only."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "arrowheads": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "none",
+                      "start",
+                      "end",
+                      "both"
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "parallel": {
+                "anyOf": [
+                  {
+                    "type": "boolean",
+                    "description": "Opt a bound arrow into stable side-by-side lanes."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "text_size": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "small",
+                      "body",
+                      "heading"
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "bold": {
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "members": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/UUID"
+                    },
+                    "uniqueItems": true,
+                    "maxItems": 299,
+                    "description": "Member element IDs. Frame/group only, no nested containers."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "routing": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "straight",
+                      "elbow"
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "from_port": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "top",
+                      "bottom",
+                      "left",
+                      "right"
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "to_port": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "top",
+                      "bottom",
+                      "left",
+                      "right"
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "locked": {
+                "anyOf": [
+                  {
+                    "type": "boolean",
+                    "description": "Canvas editing guard, not API authorization."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "layer": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": -2147483648,
+                    "maximum": 2147483647,
+                    "description": "Bottom to top, default zero. Equal layers use normal drawing order."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             },
             "required": []
@@ -7201,7 +7638,11 @@
                     "rectangle",
                     "ellipse",
                     "diamond",
-                    "sticky"
+                    "sticky",
+                    "cylinder",
+                    "cloud",
+                    "document",
+                    "person"
                   ]
                 }
               },
@@ -7226,6 +7667,28 @@
                 },
                 "to": {
                   "$ref": "#/components/schemas/UUID"
+                },
+                "label": {
+                  "type": "string",
+                  "maxLength": 4800
+                },
+                "from_port": {
+                  "type": "string",
+                  "enum": [
+                    "top",
+                    "bottom",
+                    "left",
+                    "right"
+                  ]
+                },
+                "to_port": {
+                  "type": "string",
+                  "enum": [
+                    "top",
+                    "bottom",
+                    "left",
+                    "right"
+                  ]
                 }
               },
               "required": [
@@ -7241,6 +7704,53 @@
               "right",
               "down"
             ]
+          },
+          "layout": {
+            "type": "string",
+            "enum": [
+              "linear",
+              "layered"
+            ]
+          },
+          "regions": {
+            "type": "array",
+            "maxItems": 20,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "label",
+                "kind",
+                "members"
+              ],
+              "properties": {
+                "id": {
+                  "$ref": "#/components/schemas/UUID"
+                },
+                "label": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 4800
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "frame",
+                    "group"
+                  ]
+                },
+                "members": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 40,
+                  "uniqueItems": true,
+                  "items": {
+                    "$ref": "#/components/schemas/UUID"
+                  }
+                }
+              }
+            }
           }
         },
         "required": [
@@ -10763,6 +11273,87 @@
           "revision"
         ],
         "additionalProperties": false
+      },
+      "WhiteboardChanges": {
+        "type": "object",
+        "required": [
+          "since",
+          "through",
+          "current_revision",
+          "revisions"
+        ],
+        "properties": {
+          "since": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "through": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "current_revision": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "revisions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "revision",
+                "actor",
+                "changes"
+              ],
+              "properties": {
+                "revision": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "actor": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "changes": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "id",
+                      "kind",
+                      "author",
+                      "created_by",
+                      "element_revision"
+                    ],
+                    "properties": {
+                      "id": {
+                        "$ref": "#/components/schemas/UUID"
+                      },
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "added",
+                          "changed",
+                          "deleted"
+                        ]
+                      },
+                      "author": {
+                        "type": "string"
+                      },
+                      "created_by": {
+                        "type": "string"
+                      },
+                      "element_revision": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
       }
     },
     "responses": {

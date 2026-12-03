@@ -19,3 +19,12 @@
 #wb-palette .wb-theme-colors{grid-column:1/-1;display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-bottom:5px}#wb-palette .wb-palette-label{grid-column:1/-1;font-size:10px;color:var(--cc-muted)}#wb-palette .wb-theme-colors button{display:flex;align-items:center;gap:5px;width:auto;height:26px;padding:2px;border-radius:4px;background:transparent;font-size:10px;color:var(--cc-text)}.wb-swatch{width:18px;height:18px;flex:none;border-radius:50%}
 
 .wb-live-status{font-size:10px;color:var(--cc-muted);margin-left:auto}
+@font-face{font-family:'Liberation Sans';src:url('/fonts/LiberationSans-Bold.ttf') format('truetype');font-style:normal;font-weight:700;font-display:swap}
+.wb-style-options {display:grid;gap:6px;margin:8px 0;}
+.wb-style-options label {display:flex;justify-content:space-between;gap:6px;align-items:center;}
+.wb-style-options select {min-width:0;max-width:60%;}
+.wb-container-options {display:flex;flex-wrap:wrap;gap:6px;margin:8px 0;}
+.wb-container-dialog {box-sizing:border-box;width:min(32rem,calc(100vw - 24px));padding:18px;max-height:85dvh;overflow:auto;background:var(--cc-surface);color:var(--cc-text);border:1px solid var(--cc-border);border-radius:10px;}
+.wb-container-dialog fieldset {margin:10px 0;max-height:45dvh;overflow:auto;}
+.wb-container-dialog fieldset label {display:block;overflow-wrap:anywhere;}
+.wb-properties:has(details[open]){max-height:calc(100% - 64px);overflow-y:auto;overscroll-behavior:contain}

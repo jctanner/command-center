@@ -1,12 +1,21 @@
 // Shared scene persistence. Editor gestures remain local until acknowledged.
 export type ImageRef={id:string;width:number;height:number};
-export type Drawing={fill?:'none'|'soft';image?:ImageRef;id:string;kind:string;x:number;y:number;w:number;h:number;text:string;color:string;clean:boolean;seed:number;from?:string;to?:string;points?:{x:number;y:number}[];author:string;revision?:string;created_by?:string;updated_at?:number};
+type Port='top'|'bottom'|'left'|'right';
+export type DrawingStyle={line_style?:'solid'|'dashed'|'dotted';line_weight?:'thin'|'normal'|'bold';corner_radius?:number;arrowheads?:'none'|'start'|'end'|'both';parallel?:boolean;text_size?:'small'|'body'|'heading';bold?:boolean;members?:string[];routing?:'straight'|'elbow';from_port?:Port;to_port?:Port;locked?:boolean;layer?:number};
+export type Drawing=DrawingStyle&{fill?:'none'|'soft';image?:ImageRef;id:string;kind:string;x:number;y:number;w:number;h:number;text:string;color:string;clean:boolean;seed:number;from?:string;to?:string;points?:{x:number;y:number}[];author:string;revision?:string;created_by?:string;updated_at?:number};
 export type SharedScene={id:string;name:string;revision:number;metadata_revision:string;ticket:string|null;elements:Drawing[];updated_at:number};
-export function drawingData(item:Drawing){const{kind,x,y,w,h,text,color,clean,seed,from,to,points,image,fill}=item;return{kind,x,y,w,h,text,color,clean,seed,...from?{from}:{},...to?{to}:{},...points?{points}:{},...image?{image}:{},...fill?{fill}:{}};}
+export function drawingData(item:Drawing){const{kind,x,y,w,h,text,color,clean,seed,from,to,points,image,fill,line_style,line_weight,corner_radius,arrowheads,parallel,text_size,bold,members,routing,from_port,to_port,locked,layer}=item;return{kind,x,y,w,h,text,color,clean,seed,line_style,line_weight,corner_radius,arrowheads,parallel,text_size,bold,members,routing,from_port,to_port,locked,layer,...from?{from}:{},...to?{to}:{},...points?{points}:{},...image?{image}:{},...fill?{fill}:{}};}
 export const signature=(item:Drawing|undefined)=>item?JSON.stringify(drawingData(item)):'';
 export function drawingUUID(){const b=crypto.getRandomValues(new Uint8Array(16));b[6]=(b[6]&15)|64;b[8]=(b[8]&63)|128;return Array.from(b,n=>n.toString(16).padStart(2,'0')).join('').replace(/^(........)(....)(....)(....)(............)$/,'$1-$2-$3-$4-$5');}
 function diff(base:Drawing[],local:Drawing[]){const a=new Map(base.map(s=>[s.id,s])),b=new Map(local.map(s=>[s.id,s]));return new Set([...a.keys(),...b.keys()].filter(id=>signature(a.get(id))!==signature(b.get(id))));}
-export function dependencies(base:Drawing[],next:Drawing[],ids:Set<string>){const required=new Set(ids);for(const s of base)if(ids.has(s.id)||ids.has(s.from||'')||ids.has(s.to||'')){required.add(s.id);if(s.from)required.add(s.from);if(s.to)required.add(s.to);}for(const s of next)if(ids.has(s.id)){if(s.from)required.add(s.from);if(s.to)required.add(s.to);}return Object.fromEntries(base.filter(s=>required.has(s.id)).map(s=>[s.id,s.revision!]));}
+export function dependencies(base:Drawing[],next:Drawing[],ids:Set<string>){
+ const required=new Set(ids);
+ for(const s of base)if(ids.has(s.id)||ids.has(s.from||'')||ids.has(s.to||'')||s.members?.some(id=>ids.has(id))){
+  required.add(s.id);if(s.from)required.add(s.from);if(s.to)required.add(s.to);for(const member of s.members||[])required.add(member);
+ }
+ for(const s of next)if(ids.has(s.id)){if(s.from)required.add(s.from);if(s.to)required.add(s.to);for(const member of s.members||[])required.add(member);}
+ return Object.fromEntries(base.filter(s=>required.has(s.id)).map(s=>[s.id,s.revision!]));
+}
 export class WhiteboardSync{
  current?:SharedScene;private busy=false;private loading=false;private deleting=false;private blocked=false;private visible=true;private generation=0;private timer=0;private client=drawingUUID();private inFlight?:{board:string;body:any;submitted:Drawing[]};private baseline:Drawing[]=[];private knownRevisions=new Map<string,string>();
  private events?:EventSource;private streamOnline=false;private initialized=false;private catalogPending=false;private scenePending=false;private catalogMissing=false;private refreshing=false;private refreshTimer=0;private retryAt=0;private fallbackAt=0;readonly liveLabel=document.createElement('span');

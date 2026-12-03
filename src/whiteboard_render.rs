@@ -10,6 +10,7 @@ use std::{
 };
 const ROUGH: &str = include_str!("whiteboard_render/roughjs-4.6.6.cjs");
 const CORE: &str = include_str!("../web/src/whiteboard-render-core.js");
+const BOLD_FONT: &[u8] = include_bytes!("../web/public/fonts/LiberationSans-Bold.ttf");
 const FONT: &[u8] = include_bytes!("../web/public/fonts/LiberationSans-Regular.ttf");
 pub const ARTIFACT_LIMIT: usize = 8 * 1024 * 1024;
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -35,6 +36,8 @@ pub(crate) struct Job {
     #[serde(default)]
     pub images: std::collections::BTreeMap<String, String>,
     pub scene: Scene,
+    #[serde(default)]
+    pub routing_context: Vec<crate::whiteboard::Element>,
     pub bounds: Option<Bounds>,
     pub theme: String,
     pub scale: f64,
@@ -66,6 +69,11 @@ pub(crate) fn render(job: &Job) -> Result<Rendered> {
     );
     ensure!(
         job.scene.elements.len() <= 300
+            && job.routing_context.len() <= 300
+            && job
+                .routing_context
+                .iter()
+                .all(|e| crate::whiteboard::valid(&e.drawing))
             && job
                 .scene
                 .elements
@@ -125,9 +133,9 @@ pub(crate) fn render(job: &Job) -> Result<Rendered> {
     let output:String=context.with(|ctx|->rquickjs::Result<String>{
   ctx.eval::<(),_>(format!("var rough=(function(){{var module={{exports:{{}}}};{ROUGH};return module.exports;}})();"))?;
   ctx.eval::<(),_>(CORE.replace("export function ","function "))?;
-  let input=json!({"images":job.images,"items":job.scene.elements,"palette":palette(&job.theme).unwrap(),"bounds":job.bounds,"scale":job.scale,"font":if job.scene.elements.iter().any(|e|!e.drawing.text.is_empty()&&!matches!(e.drawing.kind.as_str(),"arrow"|"freehand")){STANDARD.encode(FONT)}else{String::new()}});
+  let input=json!({"images":job.images,"items":job.scene.elements,"context":job.routing_context,"palette":palette(&job.theme).unwrap(),"bounds":job.bounds,"scale":job.scale,"boldFont":if job.scene.elements.iter().any(|e|e.drawing.bold==Some(true)&&!e.drawing.text.is_empty()){STANDARD.encode(BOLD_FONT)}else{String::new()},"font":if job.scene.elements.iter().any(|e|!e.drawing.text.is_empty()&&!matches!(e.drawing.kind.as_str(),"freehand")){STANDARD.encode(FONT)}else{String::new()}});
   ctx.globals().set("__input",serde_json::to_string(&input).unwrap())?;
-  ctx.eval("(()=>{const j=JSON.parse(__input),b=j.bounds||drawingBounds(j.items),width=Math.ceil(b.w*j.scale),height=Math.ceil(b.h*j.scale);if(!Number.isFinite(width)||!Number.isFinite(height)||width<1||height<1||width>8192||height>8192||width*height>8000000)throw Error('Export exceeds pixel budget');return JSON.stringify({svg:sceneSVG(rough.generator(),j.items,j.palette,b,j.scale,j.font,j.images),width,height});})()")
+  ctx.eval("(()=>{const j=JSON.parse(__input),b=j.bounds||drawingBounds(j.items,j.context),width=Math.ceil(b.w*j.scale),height=Math.ceil(b.h*j.scale);if(!Number.isFinite(width)||!Number.isFinite(height)||width<1||height<1||width>8192||height>8192||width*height>8000000)throw Error('Export exceeds pixel budget');return JSON.stringify({svg:sceneSVG(rough.generator(),j.items,j.palette,b,j.scale,j.font,j.images,j.boldFont,j.context),width,height});})()")
  }).map_err(|_|anyhow::anyhow!("Drawing generation failed or exceeded its budget"))?;
     #[derive(Deserialize)]
     struct Svg {
@@ -159,6 +167,7 @@ pub(crate) fn render(job: &Job) -> Result<Rendered> {
         ..Default::default()
     };
     options.fontdb_mut().load_font_data(FONT.to_vec());
+    options.fontdb_mut().load_font_data(BOLD_FONT.to_vec());
     options
         .fontdb_mut()
         .set_sans_serif_family("Liberation Sans");
@@ -204,6 +213,7 @@ mod tests {
         let scene:Scene=serde_json::from_value(json!({"id":uuid::Uuid::new_v4().to_string(),"name":"Fixture","revision":1,"metadata_revision":"metadata","ticket":null,"updated_at":1,"elements":[{"id":id,"revision":"revision","kind":"rectangle","x":0,"y":0,"w":180,"h":90,"text":"<script> & hello","color":"accent","seed":7,"clean":false,"author":"fixture","created_by":"fixture","updated_at":1}]})).unwrap();
         Job {
             images: Default::default(),
+            routing_context: vec![],
             scene,
             bounds: None,
             theme: "dark".into(),
@@ -291,6 +301,38 @@ mod tests {
         assert!(render(&j).is_err());
         j.images.insert(id, "data:image/png;base64,AA==".into());
         assert!(render(&j).is_err());
+    }
+    #[test]
+    fn arrow_labels_and_styled_shapes_render_in_both_formats_and_themes() {
+        for theme in ["light", "dark"] {
+            let mut j = job();
+            j.theme = theme.into();
+            let d = &mut j.scene.elements[0].drawing;
+            d.line_style = Some("dotted".into());
+            d.line_weight = Some("bold".into());
+            d.corner_radius = Some(14.);
+            d.text_size = Some("heading".into());
+            d.bold = Some(true);
+            let mut arrow = j.scene.elements[0].clone();
+            arrow.id = "arrow".into();
+            let d = &mut arrow.drawing;
+            d.kind = "arrow".into();
+            d.corner_radius = None;
+            d.x = 0.;
+            d.y = 150.;
+            d.w = 180.;
+            d.h = 0.;
+            d.text = "Request".into();
+            d.arrowheads = Some("both".into());
+            j.scene.elements.push(arrow);
+            let styled = render(&j).unwrap();
+            assert!(styled.svg.contains("stroke-dasharray=\"1 5\""));
+            assert!(styled.svg.contains("stroke-width=\"3.6\""));
+            assert!(styled.svg.contains("font-weight=\"bold\""));
+            assert!(styled.svg.contains(">Request</tspan>"));
+            j.scene.elements[1].drawing.text.clear();
+            assert_ne!(styled.png, render(&j).unwrap().png);
+        }
     }
     #[test]
     fn named_strokes_and_soft_fills_render_in_both_themes_with_legacy_stickies() {

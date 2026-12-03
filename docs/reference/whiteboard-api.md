@@ -18,6 +18,7 @@ Use the served OpenAPI contract and `coordinator/tools/cc_whiteboard.py`. All mu
 | Graph placement without pixels | POST `/whiteboards/{id}/graph` |
 | Read-only write recovery | GET `/whiteboards/{id}/operations/{operation}` |
 | Text readback; recent drawing history | GET `/whiteboards/{id}/description`, `/history` |
+| Element changes between retained revisions | GET `/whiteboards/{id}/changes?since=N&through=M` |
 | Legacy native JSON and description download | GET `/whiteboards/{id}/export` |
 | Freeze/render a scoped export | POST `/whiteboards/{id}/export` |
 | Export status and immutable bytes | GET `/whiteboard-exports/{id}`, `/{format}` |
@@ -41,7 +42,7 @@ For a new graph save this JSON intent with real UUIDs once, then call `draw --bo
 }
 ```
 
-Graph nodes are rectangle/ellipse/diamond/sticky, default rectangle; 1–40 nodes, at most 80 edges and direction right/down. Order is the provided node order; this simple layout does not optimize crossings or move existing elements. All graph references are within the new graph. Text readback includes IDs, labels, shape kinds, coordinates/sizes, connections and revision/author metadata. Current full scene is bounded, not silently truncated.
+The default graph layout is linear in provided node order with direction right/down. Use the layered layout below for branching diagrams. Neither mode moves existing elements. All graph references are within the new graph. Text readback includes IDs, labels, shape kinds, coordinates/sizes, connections and revision/author metadata. Current full scene is bounded, not silently truncated.
 
 For edits, `apply` accepts `{operation_id,actor,upserts:[{id,expected_revision,element:DRAWING}],deletes:[{id,revision}],dependencies:{ID:REV}}`. A drawing contains kind, x/y/w/h, text, color (ink/accent/blue/magenta/yellow/red/orange/green/teal/purple/gray), clean, seed and optional fill/from/to/points/image. Use `expected_revision:null` only for a genuinely new UUID. PATCH single uses `{operation_id,actor,revision,changes:{text:"New label"},dependencies:{...}}`. Unknown fields and caller-supplied server metadata are rejected.
 
@@ -61,11 +62,11 @@ SVG/PNG/JSON can be downloaded from the browser. Server-rendered scoped exports 
 
 POST `/whiteboards/{id}/export` with `{id:EXPORT_UUID,revision:SCENE_REV,scope:{kind:"board"},scale:1,theme:"dark"}`. Scale is .25–4; theme light/dark uses the corresponding built-in CC palette. Selection scope is `{kind:"selection",elements:[UUID,...]}`. Frame/group scopes are `{kind:"frame"|"group",id:REGION_UUID,revision:REGION_REV}`. Scene and region revisions must match the observations. Exported JSON/text/SVG include only selected members. An arrow referencing excluded shapes gets frozen absolute endpoints with those bindings removed; excluded labels/IDs/ticket references are not embedded. Selection does not implicitly include other connected shapes. Frames clip to their explicit bounds and refuse export if member geometry moved outside the frame.
 
-Named scopes are API-level records for now. POST `/regions` with `{id,scene_revision,name,kind,elements,bounds}`; omit/null revision on create and use current region revision on edits. Frames require positive finite x/y/w/h bounds; groups omit/null bounds. GET `/regions` lists up to 100 scopes. This does not implement GUI group/frame editing or move scene elements.
+Named scopes are API-level records distinct from canvas containers. POST `/regions` with `{id,scene_revision,name,kind,elements,bounds}`; omit/null revision on create and use current region revision on edits. Frames require positive finite x/y/w/h bounds; groups omit/null bounds. GET `/regions` lists up to 100 scopes. Saving a named scope does not move any scene elements.
 
 The returned manifest has state rendering/ready/failed/expired, source revision/scope, included element IDs, bounds, theme/scale, dimensions and per-format URL/size/MIME/SHA-256. Ready `artifacts` contains png, svg, json and text. Download through the returned same-origin `/api/v1/whiteboard-exports/{UUID}/{format}` URLs. Native JSON is type cc-whiteboard-export and includes the scoped scene/description. Legacy GET export remains unchanged. Artifacts are no-store attachments with restrictive SVG CSP; SVG is self-contained with the shared font when labels exist, not hidden full-scene metadata or remote resources. Browser local-draft JSON remains distinct from a frozen committed export.
 
-One resource-limited Rust subprocess embeds the exact pinned roughjs generator and shared browser geometry code; resvg rasterizes its SVG. No Node/Chromium service, JS host filesystem/network bindings, system fonts or external resource resolution. One bundled Liberation Sans font gives consistent supported glyphs and label placement; unsupported glyph coverage is limited to that font. Hand-drawn seeds/clean mode, arrow binding geometry and wrapping are shared with the browser. An HTTP disconnect does not cancel/replay the durable render; GET the same retained ID. On service restart, an in-progress render becomes failed, never silently retried. Same UUID/same request returns retained status; different reuse is 409. A failed export publishes no partial artifacts.
+One resource-limited Rust subprocess embeds the exact pinned roughjs generator and shared browser geometry code; resvg rasterizes its SVG. No Node/Chromium service, JS host filesystem/network bindings, system fonts or external resource resolution. Bundled Liberation Sans regular and bold fonts give consistent supported glyphs and label placement; unsupported glyph coverage is limited to that font. Hand-drawn seeds/clean mode, arrow binding geometry and wrapping are shared with the browser. An HTTP disconnect does not cancel/replay the durable render; GET the same retained ID. On service restart, an in-progress render becomes failed, never silently retried. Same UUID/same request returns retained status; different reuse is 409. A failed export publishes no partial artifacts.
 
 Limits: one render at a time (busy 429 starts none); 12-second worker deadline, 6-second JS interrupt budget/64 MiB JS memory, 8-megapixel PNG and at most 8192 pixels per side, 8 MiB/artifact and 12 MiB worker input (including bounded stored PNG data). Unix workers additionally have 8 CPU-second/512 MiB address-space limits. No public renderer port or daemon. The 128 KiB HTTP request contains IDs/options, not image data. Artifact BLOB quota is 64 MiB; at most 10,000 export identities retained. Artifacts expire after 24 hours; the next export reclaims expired bytes while retaining UUID/digest evidence. Durable attachment pins preserve internal bytes for unresolved outbox messages; public expired URLs remain unavailable. Quota pressure never evicts a pinned dependency.
 
@@ -112,3 +113,42 @@ The canvas offers eleven named swatches and a Shape fill selector (Default/None/
 ### Browser paint resilience
 
 Unknown color names or missing/invalid palette paint values display as ink; they never become arbitrary CSS. A browser-only unsupported-paint warning does not rewrite the stored scene or weaken REST validation. If an individual object cannot be rendered, it receives an ink placeholder and a visible warning while other elements remain drawn; a subsequent successful render clears the warning. Structural scene/geometry bounds remain validated. Old pre-palette clients cannot read red/fill metadata and must reload; Whiteboard HTML sends no-store so reloads discover current hashed assets. Already-open clients are not forcibly refreshed and unsaved drafts are never discarded automatically.
+
+## Diagram styles and containers
+
+Draw and patch accept the following optional fields. Omit them for the legacy look, or use `null` in PATCH to clear a style.
+
+| Field | Values |
+| --- | --- |
+| `line_style` | `solid`, `dashed`, `dotted` |
+| `line_weight` | `thin`, `normal`, `bold` |
+| `corner_radius` | Rectangle-only radius from 0 to 1000 drawing units, clamped to the shape |
+| `arrowheads` | `none`, `start`, `end`, `both`. Omitted arrows retain their existing end head. |
+| `parallel` | Set `true` on each arrow in a pair to offset them in stable ID order. Unopted arrows stay centered. |
+| `text_size`, `bold` | `small`, `body`, `heading` and an independent Boolean weight |
+
+Set an arrow's `text` to label it at the midpoint, including in PNG/SVG.
+The editor's sketch settings apply to selected compatible elements or the next drawing. Double-click an arrow to edit its label.
+
+Canvas containers are titled `frame` or `group` elements with a `members` array of existing non-container element UUIDs. Select elements and use **Frame selection** or **Group selection** in Sketch settings, then edit the title and member list there. Drag the title or border to move the container and its members. Deleting the container leaves its members intact. A move uses one revision-checked operation. Membership changes require current revisions for affected members and their dependent elements.
+A scoped export can use the canvas container ID and its exact element revision instead of a named API region. Frame scope uses its bounds, while group scope uses member bounds. Existing named regions continue to work.
+
+## Inspecting drawing changes
+
+`GET /whiteboards/{id}/changes?since=N&through=M` lists per-revision element IDs and `added`, `changed` or `deleted` from the exclusive starting revision through the inclusive end. Omit `through` to use the current scene revision. The `actor` is the operation's attribution label and is null on older snapshots. Each entry also reports `created_by`, `author` and `element_revision`. For deletions these describe the previous element, not the actor who deleted it. Attribution is not authentication.
+
+Use `cc_whiteboard.py changes --board UUID --since N [--through M]` before redrawing a board from an older revision. Inspect the current scene and preserve concurrent human edits. If history was pruned (410), fetch the current scene instead of assuming nothing changed. If the range exceeds 4,000 edits (413), read a smaller range.
+
+## Structured diagrams, ports and layers
+
+**Diagram shape** in Sketch settings adds a cylinder, cloud, document or person. The API kinds are `cylinder`, `cloud`, `document` and `person`. They support labels, styles and arrow bindings.
+
+Set `routing: "elbow"` for right-angle arrows. `from_port` and `to_port` optionally pin the corresponding bound end to `top`, `bottom`, `left` or `right`. Without a port, elbow routing chooses a side automatically. Straight arrows default to the original shape-boundary behavior. Explicit ports and elbow routing take precedence over the parallel-lane offset. The router tries a bounded set of detours around shape boxes, preferring clear paths. Crowded or overlapping shapes can still require manual repositioning. Frame borders are not obstacles. Scoped SVG/PNG preserves route geometry without exporting excluded shapes or their metadata. Native scoped JSON remains a semantic excerpt and can recompute a different path without the original obstacles.
+
+**Lock selection** protects from normal canvas edits. Use the same control to unlock. Locked frame members are not moved by a container drag. The REST `locked` flag isn't an authorization rule. API callers should preserve locked elements unless explicitly asked to edit them. **Bring to front** and **Send to back** set persistent signed integer `layer` values, ordered lowest to highest with zero by default. Equal layers use normal drawing order. Use normal revision-checked edits for both fields.
+
+### Layered graph placement
+
+Use the existing `draw --board UUID --input FILE` helper or POST `/whiteboards/{id}/graph`. Save a UUID-based intent before writing. Set `"layout": "layered"` and `"direction": "right"` or `"down"`. Add `label`, `from_port`, and `to_port` to edge objects as needed. Optional `regions` contain `{id, kind, label, members}`, where kind is `frame` or `group` and members are node UUIDs from that request. Regions imply layered layout. All IDs must be fresh and unique, and nodes may belong to at most one region. No nested regions or self-edges in layered mode.
+
+The backend ranks nodes by edge dependencies, puts cycles in the same rank, and keeps each region in its own cross-axis band. It appends the drawing below existing work in a single guarded operation. The response is the normal scene with coordinates, regions and bound elbow arrows. Limits are 40 nodes, 80 edges and 20 regions per call, subject to the board limit. Requests without layout or regions keep the original linear placement and straight arrows.

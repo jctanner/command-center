@@ -31,11 +31,12 @@ class WhiteboardClient(Client):
 def main():
     parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--url',default=os.environ.get('CC_URL','http://127.0.0.1:8080'));sub=parser.add_subparsers(dest='command',required=True)
     sub.add_parser('list')
-    for command in ['get','description','history','export','create','rename','draw','apply','patch','delete-element','check','regions','region']:
+    for command in ['get','description','history','changes','export','create','rename','draw','apply','patch','delete-element','check','regions','region']:
         child=sub.add_parser(command)
         if command!='create':child.add_argument('--board',required=True,help='Whiteboard UUID')
         if command in ['create','rename','draw','apply','patch','delete-element','region']:child.add_argument('--input',required=True,type=Path,help='Saved JSON intent; see Whiteboard API reference')
         if command in ['patch','delete-element']:child.add_argument('--element',required=True)
+        if command=='changes':child.add_argument('--since',type=int,required=True);child.add_argument('--through',type=int)
         if command=='check':child.add_argument('--operation',required=True)
     export=sub.choices['export'];export.add_argument('--export-id');export.add_argument('--output-dir',type=Path,required=True);export.add_argument('--scope',choices=['board','selection','frame','group'],default='board');export.add_argument('--elements',nargs='+');export.add_argument('--region');export.add_argument('--region-revision');export.add_argument('--revision',type=int);export.add_argument('--scale',type=float,default=1);export.add_argument('--theme',choices=['light','dark'],default='dark');export.add_argument('--format',choices=['all','png','svg','json','text'],default='all')
     download=sub.add_parser('download');download.add_argument('--export-id',required=True);download.add_argument('--output-dir',type=Path,required=True);download.add_argument('--format',choices=['all','png','svg','json','text'],default='all')
@@ -49,10 +50,10 @@ def main():
         else:
             if args.command!='create':uuid.UUID(args.board)
             route='whiteboards'+('/'+args.board if args.command!='create'else'')
-            if args.command in ['get','description','history','export','check','regions']:
+            if args.command in ['get','description','history','changes','export','check','regions']:
                 if args.command=='check':uuid.UUID(args.operation);route+='/operations/'+args.operation
                 elif args.command!='get':route+='/'+args.command
-                result=client.get(route)
+                result=client.get(route,**({'since':args.since,'through':args.through}if args.command=='changes'else{}))
             else:
                 with args.input.open('rb')as stream:raw=stream.read(2*1024*1024+1)
                 if len(raw)>2*1024*1024:raise ReadError('Drawing input exceeds 2 MiB')
