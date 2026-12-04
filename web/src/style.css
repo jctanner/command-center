@@ -264,6 +264,7 @@ button:disabled { opacity: .5; cursor: default; }
 
 .agent-state { display:inline-flex; align-items:center; align-self:flex-start; gap:6px; font-size:11px; font-weight:600; border-radius:12px; padding:4px 8px; background:var(--cc-hover); color:var(--cc-muted); white-space:nowrap; }
 .agent-state::before { content:''; width:6px; height:6px; border-radius:50%; background:currentColor; }
+.agent-state[data-state=rate_limited] { color:var(--cc-yellow); background:var(--cc-yellow-soft); }
 .agent-state[data-state=working] { color:var(--cc-yellow); background:var(--cc-yellow-soft); }
 .agent-state[data-state=ready] { color:var(--cc-accent); background:var(--cc-accent-soft); }
 .agent-state[data-state=approval] { color:var(--cc-orange); background:var(--cc-red-soft); }

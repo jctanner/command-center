@@ -73,6 +73,41 @@ def send_line(stream, data):
     stream.write(raw)
     stream.flush()
 
+# Legacy Claude adapter errors can wrap a provider notice in a generic
+# internal error. Require an exact standalone notice from the same failed turn.
+CLAUDE_LIMIT = re.compile(
+    r"You['’]ve hit your (?:[1-9][0-9]?-hour|weekly|daily) limit"
+    r"(?:\s*[·–—-]\s*resets? (?P<reset>[A-Za-z0-9 /_(),:+.-]{1,100}))?",
+    re.IGNORECASE,
+)
+
+def prompt_rate_limit(provider, error, text):
+    if not isinstance(error, dict):return None
+    data=error.get('data')
+    data=data if isinstance(data,dict)else{}
+    code=error.get('code')
+    if code in (-32700,-32600,-32601,-32602):return None
+    kind=data.get('errorKind')
+    if provider=='claude' and kind=='rate_limit':
+        info=data.get('rateLimit')
+        at=info.get('resetsAt') if isinstance(info,dict) else None
+        if type(at)is int and 0<at<4102444800:
+            reset=datetime.fromtimestamp(at,timezone.utc).strftime('%Y-%m-%d %H:%M UTC')
+            return dict(reset=reset,reset_at=at)
+        for notice in (error.get('message'),text):
+            m=CLAUDE_LIMIT.fullmatch(notice.strip()) if isinstance(notice,str) else None
+            if m:return dict(reset=m.group('reset'))
+        return dict(reset=None)
+    if provider=='claude' and kind is None and code in (-32603, -32000, 429):
+        for notice in (error.get('message'),text):
+            m=CLAUDE_LIMIT.fullmatch(notice.strip()) if isinstance(notice,str) else None
+            if m:return dict(reset=m.group('reset'))
+    if code==429 or data.get('status')==429 or data.get('type')=='rate_limit_error':
+        reset=data.get('reset_at') or data.get('resetAt')
+        if not isinstance(reset,str) or not re.fullmatch(r'[A-Za-z0-9 /_(),:+.-]{1,100}',reset):reset=None
+        return dict(reset=reset)
+    return None
+
 class Broker:
     def __init__(self, root, executable, cwd):
         os.umask(0o077)
@@ -93,6 +128,7 @@ class Broker:
         self.state, self.session = 'starting', None
         self.turn = None
         self.failure = None
+        self.rate_limit = None
         self.active_command = None
         self.harness_shell = False
         self.native_command = None
@@ -205,8 +241,8 @@ class Broker:
         with self.lock:
             self.expire_queue()
             queued=self.db.execute('select count(*) from prompt_queue').fetchone()[0]
-            blocked=bool(queued and(self.state in ('failed','exited')or self.unresolved_sends()))
-            return dict(harness_commands=self.harness_shell,harness_command_scope=NATIVE_SHELL_EXECUTION if self.harness_shell else None,harness_command_running=bool(self.native_command),local_commands=self.host_commands and self.prompt_session_ready,command_running=bool(self.active_command),command_id=self.active_command['id']if self.active_command else None,command_timeout=COMMAND_TIMEOUT,command_output_limit=COMMAND_OUTPUT_BYTES,usage=self.usage,queue_blocked=blocked,prompt_queue=self.prompt_session_ready,queued_prompts=queued,queue_limit=MAX_QUEUED,instance=self.instance, sequence=self.sequence, protocol='acp', provider=self.provider, handoff_supported=self.provider in ('codex','claude','goose'),failed_restart_supported=self.provider in ('codex','claude'),container=self.container, path=self.cwd, state=self.state, failure=self.failure, session_id=self.session,
+            blocked=bool(queued and(self.state in ('failed','exited','rate_limited')or self.unresolved_sends()))
+            return dict(harness_commands=self.harness_shell,harness_command_scope=NATIVE_SHELL_EXECUTION if self.harness_shell else None,harness_command_running=bool(self.native_command),local_commands=self.host_commands and self.prompt_session_ready,command_running=bool(self.active_command),command_id=self.active_command['id']if self.active_command else None,command_timeout=COMMAND_TIMEOUT,command_output_limit=COMMAND_OUTPUT_BYTES,usage=self.usage,queue_blocked=blocked,prompt_queue=self.prompt_session_ready,queued_prompts=queued,queue_limit=MAX_QUEUED,instance=self.instance, sequence=self.sequence, protocol='acp', provider=self.provider, handoff_supported=self.provider in ('codex','claude','goose'),failed_restart_supported=self.provider in ('codex','claude'),container=self.container, path=self.cwd, state=self.state, failure=self.failure, rate_limit=self.rate_limit if self.state=='rate_limited' else None, session_id=self.session,
                         messages=list(self.messages), tools=list(self.tools.values()), permissions=list(self.permissions.values()), receipts=self.receipt_snapshot())
 
     def receipt_snapshot(self):
@@ -422,9 +458,11 @@ class Broker:
         self.state='working';self.turn=ident
         def completed(reply):
             with self.lock:
-                self.state='ready'if 'error'not in reply else'failed'
+                answer=next((m['text'] for m in reversed(self.messages) if m['role']=='assistant' and m.get('turn')==ident),'')
+                self.rate_limit=prompt_rate_limit(self.provider,reply.get('error'),answer)
+                self.state='rate_limited' if self.rate_limit is not None else 'ready' if 'error' not in reply else 'failed'
                 self.permissions.clear();self.calls.clear()
-                self.finish_receipt(value,'completed'if 'error'not in reply else'failed')
+                self.finish_receipt(value,'rate_limited' if self.rate_limit is not None else 'completed' if 'error' not in reply else 'failed')
                 self.drain_queue()
             display('\n[turn %s]\n> '%self.state,end='',flush=True)
         try:
@@ -591,7 +629,7 @@ class Broker:
                 failed_restart = (request.get('mode') == 'acp_restart' and self.state == 'failed'
                                   and self.provider in ('codex', 'claude') and request.get('session') == self.session
                                   and bool(self.session))
-                unresolved=any(r.get('state')in ('claimed','uncertain')or r.get('kind')in ('prompt','harness_command')and r.get('state')not in ('completed','cancelled','expired')or r.get('kind')=='local_command'and r.get('state')not in ('completed','cancelled','expired','failed')for r in (json.loads(row[0])for row in self.db.execute('select data from receipts')) if not (failed_restart and r.get('kind')=='prompt' and r.get('state')=='failed'))
+                unresolved=any(r.get('state')in ('claimed','uncertain')or r.get('kind')in ('prompt','harness_command')and r.get('state')not in ('completed','cancelled','expired','rate_limited')or r.get('kind')=='local_command'and r.get('state')not in ('completed','cancelled','expired','failed')for r in (json.loads(row[0])for row in self.db.execute('select data from receipts')) if not (failed_restart and r.get('kind')=='prompt' and r.get('state')=='failed'))
                 if self.provider not in ('codex','claude','goose') or (self.state!='ready' and not failed_restart) or self.permissions or self.active_command or self.native_command or unresolved or any(t.get('status')in ('pending','in_progress')for t in self.tools.values()):
                     raise ValueError('Handoff requires an idle agent with no unresolved receipts')
                 value,_=self.receipt(ident,request);self.state='switching';self.emit()
@@ -611,8 +649,11 @@ class Broker:
                 if action=='harness_command'and(not self.harness_shell or request.get('execution')!=NATIVE_SHELL_EXECUTION or not text.lstrip().startswith('!')or not text.lstrip()[1:].strip()):raise ValueError('Native harness commands unavailable or empty; nothing executed')
                 row=self.db.execute('select id from receipts where id=?',(ident,)).fetchone()
                 self.expire_queue()
+                probe=self.state=='rate_limited' and action=='prompt'
                 if not row:
-                    if self.state not in ('ready','working','approval')or not self.prompt_session_ready:raise ValueError('Agent session is not ready for prompt queuing')
+                    if probe and (self.db.execute('select 1 from prompt_queue limit 1').fetchone() or self.unresolved_sends()):
+                        raise ValueError('Provider limit holds queued messages. Cancel the held messages before sending a new prompt; nothing sent.')
+                    if (self.state not in ('ready','working','approval') and not probe) or not self.prompt_session_ready:raise ValueError('Agent session is not ready for prompt queuing')
                     if self.db.execute('select count(*) from prompt_queue').fetchone()[0]>=MAX_QUEUED:raise ValueError('Prompt queue is full; keep your draft')
                 value,fresh=self.receipt(ident,request)
                 if not fresh:return value
@@ -621,6 +662,7 @@ class Broker:
                 self.db.execute('update receipts set data=? where id=?',(json.dumps(value),ident));self.db.commit()
                 self.messages.append(dict(id=ident,role='user',text=text,**({'kind':'command'}if action=='local_command'else{'kind':'harness_command'}if action=='harness_command'else{})));self.messages=self.messages[-MAX_HISTORY:]
                 while len(json.dumps(self.messages).encode())>256000 and len(self.messages)>1:del self.messages[0]
+                if probe:self.state='ready';self.rate_limit=None
                 self.emit();self.drain_queue(raise_io=True)
                 return json.loads(self.db.execute('select data from receipts where id=?',(ident,)).fetchone()[0])
             if action=='cancel_command':

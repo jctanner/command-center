@@ -72,6 +72,17 @@ for(const provider of ['claude','codex','goose'])for(const width of [1440,393])t
  tmux('send-keys','-t',launch.target.pane,'-l','from terminal');tmux('send-keys','-t',launch.target.pane,'Enter');await expect(chat.getByLabel('ACP conversation messages')).toContainText('from terminal');
  await page.reload();await expect(page.locator('.queue-card').filter({hasText:'My ACP agent'})).toBeVisible();await page.locator('.queue-card').filter({hasText:'My ACP agent'}).click();await expect(chat.getByLabel('ACP conversation messages')).toContainText('from terminal');
  expect(sockets).toBe(0);expect(errors).toEqual([]);expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);await page.screenshot({path:`../test-results/acp-integrated-${provider}-${width}.png`});
+ if(provider==='claude'&&width===1440){
+  await input.fill('fixture-legacy-limit');
+  await chat.getByRole('button',{name:'Send message',exact:true}).click();
+  await expect(chat.getByRole('status').filter({hasText:'Provider usage limit · resets 12pm (America/New_York)'})).toBeVisible();
+  const limited=page.locator('.queue-card.selected');
+  await expect(limited.locator('.agent-state')).toHaveText('Usage limited');
+  await expect(limited).toContainText('resets 12pm (America/New_York)');
+  await input.fill('fresh explicit prompt');
+  await chat.getByRole('button',{name:'Send message',exact:true}).click();
+  await expect(limited.locator('.agent-state')).toHaveText('Ready');
+ }
  tmux('set-option','-w','-t',launch.target.window,'remain-on-exit','on');
  await page.getByRole('button',{name:'Details',exact:true}).click();await chat.getByRole('button',{name:'Close agent…',exact:true}).click();const closeReview=page.getByRole('dialog',{name:'Close ACP agent',exact:true});await expect(closeReview.getByRole('button',{name:'Cancel',exact:true})).toBeFocused();await closeReview.getByRole('button',{name:'Close agent',exact:true}).click();await expect(page.locator('.queue-card').filter({hasText:'My ACP agent'})).toHaveCount(0,{timeout:15000});expect(tmux('display-message','-p','-t',launch.target.pane,'#{pane_dead}')).toBe('1');
 });

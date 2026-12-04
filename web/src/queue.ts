@@ -16,7 +16,7 @@ import { AgentNotifications } from './notifications';
 import { AgentLauncher, type LaunchedAgent } from './agent-launch';
 import { compactClient, compactViewport } from './layout';
 type ReadState = { key: string; instance: string; revision: number; finished: boolean; new_approval: boolean; unread_reply: boolean; needs_attention: boolean; conversation?: string; reply_cursor?: string; history_id?: string };
-type AgentState = 'working' | 'ready' | 'approval' | 'awaiting_trust' | 'unknown' | 'disconnected';
+type AgentState = 'working' | 'ready' | 'approval' | 'awaiting_trust' | 'rate_limited' | 'unknown' | 'disconnected';
 type Activity = { state: AgentState; source: string; reason: string; evidence_at?: number; observed_at: number; transition?: string };
 export type AgentFileTarget={host:string;connection:string;path:string};
 export type QueueTarget = { instance?:string|null;host: string; connection: string; session: string; window: string; pane: string };
@@ -36,8 +36,8 @@ const agentTitle = (item: Item) => item.card?.name || (item.acp&&['Claude ACP','
 const waiting = (item: Item) => ['approval','awaiting_trust'].includes(stateOf(item));
 const unread = (state?: ReadState) => !!state && (state.finished || state.new_approval || state.unread_reply);
 const needsAttention = (item: Item) => waiting(item) || unread(item.attention);
-const stateLabel = (state: AgentState, source?: string) => ({ awaiting_trust:'Needs folder trust',working: 'Working', ready: 'Ready', approval: source === 'terminal_question' ? 'Input (detected)' : inputSource(source) ? 'Awaiting input' : source === 'terminal_prompt' ? 'Approval (detected)' : 'Awaiting approval', unknown: 'Unknown', disconnected: 'Disconnected' })[state];
-const rank: Record<AgentState, number> = { awaiting_trust:0,approval: 0, ready: 1, working: 2, unknown: 3, disconnected: 4 };
+const stateLabel = (state: AgentState, source?: string) => ({ awaiting_trust:'Needs folder trust',rate_limited:'Usage limited',working: 'Working', ready: 'Ready', approval: source === 'terminal_question' ? 'Input (detected)' : inputSource(source) ? 'Awaiting input' : source === 'terminal_prompt' ? 'Approval (detected)' : 'Awaiting approval', unknown: 'Unknown', disconnected: 'Disconnected' })[state];
+const rank: Record<AgentState, number> = { awaiting_trust:0,approval: 0, ready: 1, working: 2, rate_limited:3, unknown: 3, disconnected: 4 };
 function runtimeLabel(seconds:unknown){
   if(typeof seconds!=='number'||!Number.isSafeInteger(seconds)||seconds<0)return '—';
   const minutes=Math.floor(seconds/60),hours=Math.floor(minutes/60),days=Math.floor(hours/24);
@@ -185,7 +185,7 @@ export class AttentionQueue {
 
     this.hostSelect.setAttribute('aria-label', 'Queue machine'); this.projectSelect.setAttribute('aria-label', 'Queue project');
     this.statusSelect.setAttribute('aria-label', 'Agent status');
-    this.options(this.statusSelect, 'All agents', [['needs_attention', 'Needs attention'],['awaiting_trust','Needs folder trust'], ['attention', 'Awaiting input / approval'], ['ready', 'Ready for a message'], ['working', 'Working'], ['unknown', 'Unknown'], ['disconnected', 'Disconnected']], '');
+    this.options(this.statusSelect, 'All agents', [['needs_attention', 'Needs attention'],['awaiting_trust','Needs folder trust'], ['attention', 'Awaiting input / approval'], ['ready', 'Ready for a message'], ['working', 'Working'], ['rate_limited','Usage limited'], ['unknown', 'Unknown'], ['disconnected', 'Disconnected']], '');
     this.hostSelect.onchange = () => { this.openedForRead = ''; this.host = this.hostSelect.value; this.project = ''; this.render(); };
     this.projectSelect.onchange = () => { this.openedForRead = ''; this.project = this.projectSelect.value; this.render(); };
     this.statusSelect.onchange = () => { this.openedForRead = ''; this.render(); };
@@ -298,7 +298,7 @@ export class AttentionQueue {
     this.selected = id; this.openedForRead = id; this.body.dataset.detail = 'true'; this.render();
   }
   private acpTarget(host:Host,item:Item):AcpTarget{return{host:host.id,connection_revision:host.connection_revision,endpoint:item.acp!.endpoint||host.connection_revision,broker:item.acp!.broker,instance:item.acp!.instance,label:agentTitle(item),machine:host.name,path:item.project,session:item.session,window:item.window,pane:item.pane,disconnected:!!host.error||stateOf(item)==='disconnected',muted:item.attention?this.notifications.isMuted(JSON.stringify([item.attention.key,item.attention.instance])):false};}
-  private observeAcp(snapshot:AcpSnapshot){const chosen=this.chosen();if(!chosen?.item.acp||chosen.item.acp.instance!==snapshot.instance)return;const before=JSON.stringify([chosen.item.activity?.state,chosen.item.attention,chosen.item.acp.command_running,chosen.item.card?.revision]);chosen.item.acp.command_running=!!snapshot.command_running;chosen.item.token_metrics=snapshot.token_metrics;this.cardTokens.get(chosen.item.id)?.update(snapshot.token_metrics,!!chosen.h.error||stateOf(chosen.item)==='disconnected');chosen.item.activity=snapshot.activity;chosen.item.status=snapshot.activity?.state==='approval'?'attention':snapshot.activity?.state==='disconnected'?'disconnected':'live';chosen.item.attention=snapshot.read_state as ReadState;chosen.item.acp.conversation=snapshot.session_id;if(snapshot.card&&snapshot.card_instance)this.mergeCard(chosen.item,snapshot.card_instance,snapshot.card);if(before!==JSON.stringify([chosen.item.activity?.state,chosen.item.attention,chosen.item.acp.command_running,chosen.item.card?.revision]))this.render();}
+  private observeAcp(snapshot:AcpSnapshot){const chosen=this.chosen();if(!chosen?.item.acp||chosen.item.acp.instance!==snapshot.instance)return;const before=JSON.stringify([chosen.item.activity?.state,chosen.item.activity?.reason,chosen.item.attention,chosen.item.acp.command_running,chosen.item.card?.revision]);chosen.item.acp.command_running=!!snapshot.command_running;chosen.item.token_metrics=snapshot.token_metrics;this.cardTokens.get(chosen.item.id)?.update(snapshot.token_metrics,!!chosen.h.error||stateOf(chosen.item)==='disconnected');chosen.item.activity=snapshot.activity;chosen.item.status=snapshot.activity?.state==='approval'?'attention':snapshot.activity?.state==='disconnected'?'disconnected':'live';chosen.item.attention=snapshot.read_state as ReadState;chosen.item.acp.conversation=snapshot.session_id;if(snapshot.card&&snapshot.card_instance)this.mergeCard(chosen.item,snapshot.card_instance,snapshot.card);if(before!==JSON.stringify([chosen.item.activity?.state,chosen.item.activity?.reason,chosen.item.attention,chosen.item.acp.command_running,chosen.item.card?.revision]))this.render();}
   private mergeCard(item:Item,instance:string,card:AgentCard){const key=`${item.id}/${instance}`,old=this.cardVersions.get(key);if(old&&old.revision>card.revision)item.card=old;else{item.card=card;this.cardVersions.set(key,card);}if(this.cardVersions.size>512)this.cardVersions.delete(this.cardVersions.keys().next().value!);}
   private openModeSwitch(host:Host,item:Item,restart=false){
     const instance=item.attention?.instance;if(!instance||!(['codex','claude'].includes(item.agent)||restart&&item.agent==='goose'&&item.acp)||stateOf(item)==='disconnected')return;
@@ -423,6 +423,7 @@ export class AttentionQueue {
       if(item.acp?.command_running){const command=node('span','Command running');command.className='queue-background-count';context.append(command);}
       const background=backgroundLabel(item.background_tasks,stateOf(item)==='disconnected');if(background){for(const parent of [machine,context]){const badge=node('span',background);badge.className='queue-background-count';if(parent===context)parent.prepend(badge,document.createTextNode(' · '));else parent.append(badge);}}
       b.title=`${name.textContent}\n${context.title}\nRight-click or Shift+F10 for agent actions`;
+      if(stateOf(item)==='rate_limited'){const limit=node('small',item.activity?.reason||'Provider usage limit');limit.className='queue-card-note';limit.title=limit.textContent||'';b.append(limit);}
       if(item.folder_trust){const trust=node('small',item.folder_trust.title);trust.className='queue-card-prompt';b.append(trust);}
       const tokens=new AgentTokenMetrics();this.cardTokens.set(item.id,tokens);tokens.update(item.token_metrics,!!h.error||stateOf(item)==='disconnected');const duration=node('span',runtimeLabel(item.runtime_seconds));duration.className='queue-card-runtime';duration.title=`${h.error||stateOf(item)==='disconnected'?'Last observed runtime':'Runtime'} since ${item.acp?'ACP broker':'agent process'} start${duration.textContent==='—'?' unavailable':`: ${duration.textContent}`}`;duration.setAttribute('aria-label',duration.title);tokens.element.append(duration);
       b.append(machine,stateBadge(item.activity,stateOf(item)),name,folder,context,node('small',`${item.session_name} / ${item.window_name} / ${item.pane}`),tokens.element);

@@ -49,6 +49,7 @@ pub(crate) enum AgentState {
     Ready,
     Approval,
     AwaitingTrust,
+    RateLimited,
     Unknown,
     Disconnected,
 }

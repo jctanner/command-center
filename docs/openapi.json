@@ -5730,7 +5730,8 @@
               "approval",
               "unknown",
               "disconnected",
-              "awaiting_trust"
+              "awaiting_trust",
+              "rate_limited"
             ]
           },
           "source": {
@@ -9353,7 +9354,8 @@
               "queued",
               "cancelled",
               "expired",
-              "blocked"
+              "blocked",
+              "rate_limited"
             ]
           },
           "kind": {
@@ -9433,7 +9435,8 @@
               "working",
               "approval",
               "failed",
-              "exited"
+              "exited",
+              "rate_limited"
             ]
           },
           "session_id": {
@@ -9657,6 +9660,29 @@
             ],
             "minimum": 0,
             "description": "Observed elapsed seconds since the verified ACP broker process started, computed by remote transport; unknown if unavailable."
+          },
+          "rate_limit": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Provider limit evidence from the failed prompt, not a broker crash. No automatic replay.",
+            "properties": {
+              "reset": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "maxLength": 100
+              },
+              "reset_at": {
+                "type": "integer",
+                "description": "Provider-reported Unix seconds when available."
+              }
+            },
+            "required": [
+              "reset"
+            ]
           }
         }
       },

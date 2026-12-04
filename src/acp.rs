@@ -590,11 +590,26 @@ pub(crate) async fn enrich(
         Some("ready") => "ready",
         Some("working") => "working",
         Some("approval") => "approval",
+        Some("rate_limited") => "rate_limited",
         Some("unavailable") => "disconnected",
         _ => "unknown",
     };
+    let reason = if phase == "rate_limited" {
+        match value["rate_limit"]["reset"]
+            .as_str()
+            .filter(|v| !v.is_empty() && v.len() <= 100 && !v.chars().any(char::is_control))
+        {
+            Some(reset) => format!("Provider usage limit · resets {reset}"),
+            None => "Provider usage limit · reset time not reported".into(),
+        }
+    } else {
+        format!(
+            "ACP broker: {}",
+            value["state"].as_str().unwrap_or("unknown")
+        )
+    };
     let activity = crate::queue::Activity::from_value(
-        &json!({"state":phase,"source":"acp_broker","reason":format!("ACP broker: {}",value["state"].as_str().unwrap_or("unknown")),"observed_at":now,"evidence_at":now,"transition":if phase=="approval"{value["approval_cursor"].clone()}else{value["reply_cursor"].clone()}}),
+        &json!({"state":phase,"source":"acp_broker","reason":reason,"observed_at":now,"evidence_at":now,"transition":if phase=="approval"{value["approval_cursor"].clone()}else{value["reply_cursor"].clone()}}),
         "",
     );
     let (endpoint, key) = crate::attention::scope(config, session, window, pane);
@@ -617,11 +632,12 @@ pub(crate) async fn enrich(
     {
         let mut observed = state.acp.observed.lock().await;
         let fingerprint = format!(
-            "{phase}/{}/{}/{}/{}",
+            "{phase}/{}/{}/{}/{}/{}",
             value["reply_cursor"],
             value["approval_cursor"],
             value["usage"],
-            value["command_running"]
+            value["command_running"],
+            value["rate_limit"]
         );
         let scope = format!("{key}/{identity}");
         if observed.get(&scope) != Some(&fingerprint) {

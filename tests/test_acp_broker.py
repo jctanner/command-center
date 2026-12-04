@@ -68,6 +68,48 @@ class BrokerTests(unittest.TestCase):
     def action(self, **kwargs):
         return dict(instance=self.broker.instance, id=str(uuid.uuid4()), **({'execution':'cc_broker'} if kwargs.get('action')=='local_command' else {'execution':'codex_native_full_access'} if kwargs.get('action')=='harness_command' else {}), **kwargs)
 
+    def test_claude_structured_prompt_limit_and_explicit_recovery(self):
+        request=self.action(action='prompt',text='fixture-structured-limit')
+        self.broker.dispatch(request)
+        wait(lambda:self.broker.state=='rate_limited')
+        snapshot=self.broker.snapshot()
+        self.assertEqual(snapshot['rate_limit']['reset_at'],1796403600)
+        self.assertEqual(snapshot['rate_limit']['reset'],'2026-12-04 17:00 UTC')
+        self.assertIsNone(self.broker.agent.poll())
+        self.assertEqual(self.broker.dispatch(request)['state'],'rate_limited')
+        self.broker.dispatch(self.action(action='prompt',text='fresh explicit prompt'))
+        wait(lambda:self.broker.state=='ready')
+        self.assertIsNone(self.broker.snapshot()['rate_limit'])
+
+    def test_claude_legacy_limit_holds_followups_without_replay(self):
+        first=self.action(action='prompt',text='fixture-legacy-limit')
+        followup=self.action(action='prompt',text='held followup')
+        self.broker.dispatch(first)
+        self.assertEqual(self.broker.dispatch(followup)['state'],'queued')
+        wait(lambda:self.broker.state=='rate_limited')
+        snapshot=self.broker.snapshot()
+        self.assertEqual(snapshot['rate_limit']['reset'],'12pm (America/New_York)')
+        self.assertTrue(snapshot['queue_blocked'])
+        self.assertEqual(self.broker.dispatch(followup)['state'],'queued')
+        with self.assertRaisesRegex(ValueError,'Cancel the held messages'):
+            self.broker.dispatch(self.action(action='prompt',text='new prompt'))
+        self.broker.dispatch(self.action(action='cancel_queued',prompt=followup['id']))
+        self.assertEqual(self.broker.dispatch(followup)['state'],'cancelled')
+        self.assertEqual(self.broker.state,'rate_limited')
+
+    def test_claude_protocol_failure_not_reclassified_by_notice(self):
+        req=self.action(action='prompt',text='fixture-protocol-failure')
+        self.broker.dispatch(req)
+        wait(lambda:self.broker.state=='failed')
+        self.assertEqual(self.broker.dispatch(req)['state'],'failed')
+        self.assertIsNone(self.broker.snapshot()['rate_limit'])
+
+    def test_claude_quoted_limit_is_not_a_provider_notice(self):
+        req=self.action(action='prompt',text='fixture-quoted-limit')
+        self.broker.dispatch(req)
+        wait(lambda:self.broker.state=='failed')
+        self.assertIsNone(self.broker.snapshot()['rate_limit'])
+
     def test_bang_is_not_silently_executed_by_broker_terminal(self):
         for text in ('!pwd','  !echo hello','!!pwd'):
             with self.subTest(text=text),self.assertRaisesRegex(ValueError,'Nothing sent or executed'):

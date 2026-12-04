@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-import json,sys,os
+import json,sys,os,time
 from pathlib import Path
 native_enabled=(Path(__file__).parent/"enable-native-shell").exists()
 native_pending=None
@@ -34,6 +34,17 @@ for line in sys.stdin:
   pending=m['id']
   if native_enabled:
    with open('native-fixture-calls.jsonl','a')as log:log.write(json.dumps({'method':method,'params':m['params']})+'\n')
+  prompt=m['params']['prompt'][0]['text']
+  if prompt in ('fixture-structured-limit','fixture-legacy-limit','fixture-protocol-failure','fixture-quoted-limit'):
+   notice="You've hit your 5-hour limit · resets 12pm (America/New_York)"
+   if prompt!='fixture-structured-limit':
+    text='Example: '+notice if prompt=='fixture-quoted-limit' else notice
+    for chunk in (text[:23],text[23:]):
+     print(json.dumps({'jsonrpc':'2.0','method':'session/update','params':{'sessionId':session,'update':{'sessionUpdate':'agent_message_chunk','content':{'type':'text','text':chunk}}}}),flush=True)
+   if prompt=='fixture-legacy-limit':time.sleep(.15)
+   error={'code':-32601 if prompt=='fixture-protocol-failure' else -32603,'message':'Internal error'}
+   if prompt=='fixture-structured-limit':error['data']={'errorKind':'rate_limit','rateLimit':{'resetsAt':1796403600}}
+   print(json.dumps({'jsonrpc':'2.0','id':pending,'error':error}),flush=True);continue
   if m['params']['prompt'][0]['text']=='hold':continue
   if m['params']['prompt'][0]['text']=='permission':
    print(json.dumps({'jsonrpc':'2.0','id':'permission-call','method':'session/request_permission','params':{'sessionId':session,'toolCall':{'toolCallId':'tool1','title':'Fixture tool','rawInput':{'command':'echo test'}},'options':[{'optionId':'allow','name':'Allow once','kind':'allow_once'},{'optionId':'deny','name':'Reject once','kind':'reject_once'}]}}),flush=True);continue
