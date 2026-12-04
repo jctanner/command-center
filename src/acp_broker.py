@@ -360,7 +360,10 @@ class Broker:
                 text = content['text'][:24000]
                 message=(self.messages[-1]if self.messages and self.messages[-1]['role']==role and self.messages[-1].get('turn')is None else None)if self.turn is None else next((m for m in reversed(self.messages)if m['role']==role and m.get('turn')==self.turn),None)
                 if message is None:
-                    message=dict(id=str(uuid.uuid4()),role=role,text='',turn=self.turn);self.messages.append(message)
+                    message=dict(id=str(uuid.uuid4()),role=role,text='',turn=self.turn)
+                    if self.turn is not None and self.state in ('working','approval'):
+                        message['at']=time.time()
+                    self.messages.append(message)
                 message['text']=(message['text']+text)[-64000:]
                 self.messages = self.messages[-MAX_HISTORY:]
                 display(text, end='', flush=True)
@@ -484,7 +487,7 @@ class Broker:
         if output.get('done')is True:suffix+='\n[Exit '+str(code)+']'
         message=next((m for m in self.messages if m['id']==self.native_command['output']),None)
         if message is None:
-            message=dict(id=self.native_command['output'],role='assistant',kind='harness_command_output',turn=self.native_command['id'],text='');self.messages.append(message)
+            message=dict(id=self.native_command['output'],role='assistant',kind='harness_command_output',turn=self.native_command['id'],text='',at=time.time());self.messages.append(message)
         message['text']=(text or '(command produced no output)'if output.get('done')is True else text or 'Codex shell running…')+suffix
         previous_text=self.native_command.get('displayed','')
         chunk=text[len(previous_text):]if text.startswith(previous_text)else'\n'+text
@@ -499,7 +502,7 @@ class Broker:
     def start_native_command(self,value,text):
         self.state='working';self.turn=value['id']
         self.native_command=dict(id=value['id'],output=str(uuid.uuid4()))
-        self.messages.append(dict(id=self.native_command['output'],role='assistant',kind='harness_command_output',turn=value['id'],text='Codex is running your shell command…'))
+        self.messages.append(dict(id=self.native_command['output'],role='assistant',kind='harness_command_output',turn=value['id'],at=time.time(),text='Codex is running your shell command…'))
         def completed(reply):
             with self.lock:
                 result=reply.get('result',{});meta=result.get('_meta',{})
@@ -544,7 +547,7 @@ class Broker:
             finally:os.close(directory)
             command['process']=process;command['start']=start_identity(process.pid)
             command['output_id']=str(uuid.uuid4())
-            self.messages.append(dict(id=command['output_id'],role='assistant',kind='command_output',turn=value['id'],text='Running command…'));self.trim_messages()
+            self.messages.append(dict(id=command['output_id'],role='assistant',kind='command_output',turn=value['id'],at=time.time(),text='Running command…'));self.trim_messages()
             self.finish_receipt(value,'submitted')
         except Exception:
             if command.get('process') is not None:
@@ -557,7 +560,7 @@ class Broker:
                 for stream in (command['process'].stdout,command['process'].stderr):stream.close()
                 self.finish_receipt(value,'uncertain')
             else:self.finish_receipt(value,'failed')
-            self.messages.append(dict(id=str(uuid.uuid4()),role='assistant',kind='command_output',turn=value['id'],text='Local command could not start; project directory or shell unavailable. No retry made.'))
+            self.messages.append(dict(id=str(uuid.uuid4()),role='assistant',kind='command_output',turn=value['id'],at=time.time(),text='Local command could not start; project directory or shell unavailable. No retry made.'))
             self.active_command=None;self.trim_messages();self.emit()
             if value['state']!='uncertain':self.drain_queue()
             return
@@ -611,7 +614,7 @@ class Broker:
                 except OSError:pass
                 message=next((m for m in self.messages if m['id']==command['output_id']),None)
                 if message is not None:message['text']=text
-                else:self.messages.append(dict(id=command['output_id'],role='assistant',kind='command_output',turn=value['id'],text=text))
+                else:self.messages.append(dict(id=command['output_id'],role='assistant',kind='command_output',turn=value['id'],at=time.time(),text=text))
                 value.update(exit_code=process.returncode,timed_out=timed_out,output_truncated=truncated)
                 self.finish_receipt(value,'uncertain'if uncertain else'cancelled'if command.get('cancelled')else'completed')
                 self.active_command=None;self.trim_messages();self.emit();self.drain_queue()
@@ -660,7 +663,7 @@ class Broker:
                 value['state']='queued'
                 self.db.execute('insert into prompt_queue values(?,?,?,?,?)',(ident,self.instance,self.session,text,time.time()+QUEUE_TTL))
                 self.db.execute('update receipts set data=? where id=?',(json.dumps(value),ident));self.db.commit()
-                self.messages.append(dict(id=ident,role='user',text=text,**({'kind':'command'}if action=='local_command'else{'kind':'harness_command'}if action=='harness_command'else{})));self.messages=self.messages[-MAX_HISTORY:]
+                self.messages.append(dict(id=ident,role='user',text=text,at=value['at'],**({'kind':'command'}if action=='local_command'else{'kind':'harness_command'}if action=='harness_command'else{})));self.messages=self.messages[-MAX_HISTORY:]
                 while len(json.dumps(self.messages).encode())>256000 and len(self.messages)>1:del self.messages[0]
                 if probe:self.state='ready';self.rate_limit=None
                 self.emit();self.drain_queue(raise_io=True)

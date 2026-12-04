@@ -73,6 +73,20 @@ for(const provider of ['claude','codex','goose'])for(const width of [1440,393])t
  await page.reload();await expect(page.locator('.queue-card').filter({hasText:'My ACP agent'})).toBeVisible();await page.locator('.queue-card').filter({hasText:'My ACP agent'}).click();await expect(chat.getByLabel('ACP conversation messages')).toContainText('from terminal');
  expect(sockets).toBe(0);expect(errors).toEqual([]);expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);await page.screenshot({path:`../test-results/acp-integrated-${provider}-${width}.png`});
  if(provider==='claude'&&width===1440){
+  const multiline='multiline fixture\n  indented line\n\nlast line';
+  await input.fill(multiline);
+  const sent=page.waitForRequest(r=>/\/acp\/[0-9a-f-]+$/.test(r.url())&&r.method()==='POST');
+  await input.press('Enter');
+  expect((await sent).postDataJSON().text).toBe(multiline);
+  const bubble=chat.locator('.agent-message.user').last();
+  await expect(bubble.locator('div').first()).toHaveJSProperty('textContent',multiline);
+  await expect(bubble.locator('div').first()).toHaveCSS('white-space','pre-wrap');
+  await expect(bubble.locator('time')).toHaveAttribute('datetime',/Z$/);
+  await expect(chat.locator('.agent-message.assistant').last().locator('time')).toHaveAttribute('datetime',/Z$/);
+  await expect(input).toHaveValue('');
+  await input.fill('my unsent draft');
+  await input.press('ArrowUp');await expect(input).toHaveValue(multiline);
+  await input.press('Control+End');await input.press('ArrowDown');await expect(input).toHaveValue('my unsent draft');
   await input.fill('fixture-legacy-limit');
   await chat.getByRole('button',{name:'Send message',exact:true}).click();
   await expect(chat.getByRole('status').filter({hasText:'Provider usage limit · resets 12pm (America/New_York)'})).toBeVisible();

@@ -68,6 +68,24 @@ class BrokerTests(unittest.TestCase):
     def action(self, **kwargs):
         return dict(instance=self.broker.instance, id=str(uuid.uuid4()), **({'execution':'cc_broker'} if kwargs.get('action')=='local_command' else {'execution':'codex_native_full_access'} if kwargs.get('action')=='harness_command' else {}), **kwargs)
 
+    def test_live_multiline_prompt_and_reply_keep_text_and_observation_times(self):
+        text='multiline fixture\n  indented line\n\nlast line'
+        req=self.action(action='prompt',text=text)
+        result=self.broker.dispatch(req)
+        wait(lambda:self.broker.state=='ready')
+        user,assistant=self.broker.snapshot()['messages'][-2:]
+        self.assertEqual((user['text'],assistant['text']),(text,text))
+        self.assertEqual(user['at'],result['at'])
+        self.assertGreaterEqual(assistant['at'],user['at'])
+
+    def test_unstamped_replay_does_not_get_a_live_timestamp(self):
+        with self.broker.lock:
+            self.broker.state='starting'
+            self.broker.update({'sessionUpdate':'agent_message_chunk','content':{'type':'text','text':'Old reply'}})
+        replay=self.broker.snapshot()['messages'][-1]
+        self.assertEqual(replay['text'],'Old reply')
+        self.assertNotIn('at',replay)
+
     def test_claude_structured_prompt_limit_and_explicit_recovery(self):
         request=self.action(action='prompt',text='fixture-structured-limit')
         self.broker.dispatch(request)

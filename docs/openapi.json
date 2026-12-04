@@ -9477,6 +9477,11 @@
                     "harness_command",
                     "harness_command_output"
                   ]
+                },
+                "at": {
+                  "type": "number",
+                  "minimum": 0,
+                  "description": "Broker-observed Unix seconds for a live message. Omitted when replay does not supply a timestamp."
                 }
               }
             }
