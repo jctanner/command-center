@@ -470,7 +470,10 @@ function navigateWorkspace(requested:Workspace,replace=false){
   else if(next==='terminal'){if(drawerVisible)void ensureFiles('context');terminal?.fit();terminal?.focus();void refresh();}
 }
 const memory=new MemoryWorkspace();
-const schedules=new SchedulesWorkspace();
+const schedules=new SchedulesWorkspace(async target=>{
+  await attention.openTarget(target);
+  if(currentWorkspace()==='schedules')navigateWorkspace('queue');
+});
 for(const [id,workspace] of Object.entries({'show-terminal':'terminal','toggle-files':'files','show-queue':'queue','show-slack':'slack','show-email':'email','show-jira':'jira','show-board':'board','show-whiteboard':'whiteboard','show-memory':'memory','show-schedules':'schedules','open-settings':'settings'}))el(id).onclick=()=>navigateWorkspace(workspace as Workspace);
 function restoreWorkspace(){const requested=readWorkspace()||(compactClient()?'queue':'terminal');const next=compactClient()&&requested==='terminal'?'queue':requested;if(currentWorkspace()!==next||location.hash!==`#/${next}`)navigateWorkspace(next,true);}
 window.addEventListener('popstate',restoreWorkspace);

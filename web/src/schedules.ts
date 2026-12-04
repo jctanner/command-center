@@ -1,7 +1,8 @@
+import type {QueueTarget} from './queue';
 type Timing={kind:'cron';expression:string;timezone:string}|{kind:'once';local:string;timezone:string};
 type Fields={title:string;timing:Timing;enabled:boolean;singleton:boolean;host:string;path:string;provider:string;model:string|null;python_venv:string|null;prompt:string};
-type Schedule=Fields&{id:string;revision:number;retired?:boolean;completed?:boolean;next_at:number|null};
-type Run={due:number;manual_id?:string;phase:string;note:string;launch_id:string|null;window:string|null;pane:string|null};
+type Schedule=Fields&{id:string;revision:number;retired?:boolean;completed?:boolean;next_at:number|null;cadence?:string;latest_run?:Run|null};
+type Run={instance?:string;host:string;endpoint:string;due:number;manual_id?:string;phase:string;note:string;launch_id:string|null;window:string|null;pane:string|null};
 type Host={id:string;name:string};
 const el=<K extends keyof HTMLElementTagNameMap>(tag:K,text='')=>{const n=document.createElement(tag);n.textContent=text;return n;};
 const button=(text:string,action:()=>void)=>{const n=el('button',text);n.type='button';n.onclick=action;return n;};
@@ -14,14 +15,20 @@ function uuid(){
  return Array.from(b,n=>n.toString(16).padStart(2,'0')).join('').replace(/^(........)(....)(....)(....)(............)$/,'$1-$2-$3-$4-$5');
 }
 const time=(seconds:number,timeZone:string)=>new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeStyle:'short',timeZone}).format(new Date(seconds*1000));
+const phases:Record<string,string>={missed:'Missed',claimed:'Claimed',attempted:'Launch attempted',skipped:'Skipped',failed:'Launch failed',uncertain:'Launch uncertain',launched:'Launched',finished:'No longer active'};
+const runPhase=(r:Run)=>phases[r.phase]||'Unknown';
 const label=(t:Timing)=>t.kind==='cron'?t.expression+' · '+t.timezone:t.local.replace('T',' ')+' · '+t.timezone;
 export class SchedulesWorkspace {
  private root=document.getElementById('schedules-pane')!;
- private list=el('div');private status=el('p');private dialog=el('dialog');private history=el('section');
+ private list=el('div');private status=el('p');private dialog=el('dialog');private history=el('dialog');private historyBody=el('section');
  private hosts:Host[]=[];private pending=new Set<string>();private visible=false;private seq=0;private historySeq=0;
- constructor(){
+ constructor(private openAgent:(target:QueueTarget)=>Promise<void>){
   const head=el('div');head.className='schedules-toolbar';head.append(el('h2','Schedules'),button('New schedule',()=>void this.openNew()),button('Refresh',()=>void this.refresh()));
   this.status.setAttribute('role','status');this.list.className='schedules-list';this.dialog.setAttribute('aria-label','Schedule editor');
+  head.querySelector('button')!.classList.add('schedule-primary');
+  this.history.className='schedule-history';this.history.setAttribute('aria-label','Schedule run history');
+  const historyHead=el('div');historyHead.className='schedule-history-head';historyHead.append(el('h2','Run history'),button('Close',()=>this.history.close()));
+  this.history.append(historyHead,this.historyBody);this.history.onclose=()=>{this.historySeq++;};
   this.root.append(head,this.status,this.list,this.history,this.dialog);
  }
  private async openNew(){
@@ -34,34 +41,75 @@ export class SchedulesWorkspace {
    const [items,hosts]=await Promise.all([api<Schedule[]>('schedules'),api<Host[]>('hosts')]);if(seq!==this.seq)return;this.hosts=hosts;
    this.status.textContent=items.length?'':'No schedules yet.';
    this.list.replaceChildren(...items.map(item=>{
-    const row=el('article');row.append(el('h3',item.title),el('p',label(item.timing)),el('p',[(hosts.find(h=>h.id===item.host)?.name||item.host),item.provider,item.singleton?'Singleton':'Overlap allowed'].join(' · ')),el('p',item.retired?'Retired':item.completed?'Completed':item.next_at!=null?'Next run '+time(item.next_at,item.timing.timezone):item.enabled?'No next run':'Paused'));
+    const row=el('article');row.className='schedule-row';
+    const identity=el('div');identity.className='schedule-identity';
+    const cadence=item.timing.kind==='once'?'Once · '+label(item.timing):(item.cadence||item.timing.expression)+' · '+item.timing.timezone;
+    identity.append(el('h3',item.title),el('p',cadence));
+    const details=el('details');details.append(el('summary','Details'),el('p',[
+     hosts.find(h=>h.id===item.host)?.name||item.host,item.provider,item.model,item.singleton?'Singleton':'Overlap allowed'
+    ].filter(Boolean).join(' · ')),el('p',item.path),el('p',label(item.timing)));identity.append(details);
+    const next=el('div');next.className='schedule-fact';
+    next.append(el('span','Next run'),el('strong',item.retired?'Retired':item.completed?'Completed':item.next_at!=null?time(item.next_at,item.timing.timezone):item.enabled?'Not scheduled':'Paused'));
+    if(item.completed)next.title='The one-time launch was accepted. This does not confirm task completion.';
+    const latest=el('div');latest.className='schedule-fact';latest.append(el('span','Latest run'));
+    if(item.latest_run)latest.append(this.runBadge(item.latest_run),el('p',time(item.latest_run.due,item.timing.timezone)),...this.openAction(item.latest_run,this.status));
+    else latest.append(el('strong','No runs yet'));
+    const actions=el('div');actions.className='schedule-actions';
+    actions.append(button('Run history',()=>void this.runs(item)));
     if(!item.retired){
-     const actions=[button('Edit',()=>this.edit(item)),button('Run now…',()=>void this.change(item,'run')),button('Retire…',()=>void this.change(item,'retire'))];
-     for(const [index,b] of actions.entries())b.disabled=this.pending.has(item.id)||index>0&&!!item.completed;
-     row.append(...actions);
+     const edit=button('Edit',()=>this.edit(item)),run=button('Run now…',()=>void this.change(item,'run')),retire=button('Retire…',()=>void this.change(item,'retire'));
+     edit.disabled=this.pending.has(item.id);run.disabled=retire.disabled=edit.disabled||!!item.completed;
+     actions.append(edit,run);
+     if(item.enabled&&!item.completed){const pause=button('Pause',()=>void this.change(item,'pause'));pause.disabled=edit.disabled;actions.append(pause);}
+     actions.append(retire);
     }
-    row.append(button('Run history',()=>void this.runs(item)));
+    row.append(identity,next,latest,actions);
     return row;
    }));
   }catch(e){if(seq===this.seq)this.status.textContent=String(e);}
  }
- private async runs(item:Schedule){
-  const seq=++this.historySeq;this.history.replaceChildren(el('h3',item.title+' · Run history'),el('p','Loading…'));
-  try{const rows=await api<Run[]>('schedules/'+item.id+'/runs');if(seq!==this.historySeq)return;
-   this.history.replaceChildren(el('h3',item.title+' · Run history'),...rows.map(r=>el('p',time(r.due,item.timing.timezone)+(r.manual_id?' · Manual':'')+' · '+r.phase+' · '+r.note+(r.launch_id?' · Launch '+r.launch_id:''))));
-   if(!rows.length)this.history.append(el('p','No runs yet.'));
-  }catch(e){if(seq===this.historySeq)this.history.append(el('p',String(e)));}
+ private runBadge(r:Run){const chip=el('strong',runPhase(r));chip.className='schedule-run-phase';chip.dataset.phase=r.phase;return chip;}
+ private openAction(r:Run,feedback:HTMLElement){
+  if(r.phase!=='launched'||!r.launch_id||!r.window||!r.pane)return [];
+  const open=button('Open agent',()=>{void (async()=>{
+   open.disabled=true;feedback.textContent='Checking the original launch…';
+   try{
+    const q=new URLSearchParams({endpoint:r.endpoint,launch_id:r.launch_id!});
+    const live=await api<{found:boolean;running:boolean;exited:boolean;replacement?:boolean;identity?:string;launch_id:string;connection_revision:string;session:string;window:string;pane:string}>('hosts/'+encodeURIComponent(r.host)+'/agents/launch-status?'+q);
+    if(!live.found||!live.running||live.exited||live.replacement||!live.identity||r.instance!==undefined&&live.identity!==r.instance||live.launch_id!==r.launch_id||live.window!==r.window||live.pane!==r.pane)throw Error('The original agent is no longer available or could not be verified.');
+    await this.openAgent({host:r.host,connection:live.connection_revision,session:live.session,window:live.window,pane:live.pane,instance:live.identity});
+    this.history.close();feedback.textContent='';
+   }catch(e){feedback.textContent=String(e);}finally{open.disabled=false;}
+  })();});
+  return [open];
  }
- private async change(item:Schedule,action:'run'|'retire'){
+ private async runs(item:Schedule){
+  const seq=++this.historySeq;if(!this.history.open)this.history.showModal();
+  this.historyBody.replaceChildren(el('h3',item.title),el('p','Loading…'));
+  try{const rows=await api<Run[]>('schedules/'+item.id+'/runs');if(seq!==this.historySeq)return;
+   const feedback=el('p');feedback.setAttribute('role','status');
+   this.historyBody.replaceChildren(el('h3',item.title),feedback,...rows.map(r=>{
+    const row=el('article');row.className='schedule-run';row.append(this.runBadge(r),el('p',time(r.due,item.timing.timezone)+(r.manual_id?' · Manual':' · Scheduled')),el('p',r.note),...this.openAction(r,feedback));
+    if(r.launch_id){const details=el('details');details.append(el('summary','Launch receipt'),el('p',r.launch_id));row.append(details);}
+    return row;
+   }));
+   if(!rows.length)this.historyBody.append(el('p','No runs yet.'));
+  }catch(e){if(seq===this.historySeq)this.historyBody.append(el('p',String(e)));}
+ }
+ private async change(item:Schedule,action:'run'|'retire'|'pause'){
   if(this.pending.has(item.id)||item.completed)return;
   const host=this.hosts.find(h=>h.id===item.host)?.name||item.host;
-  if(!confirm(action==='run'?`Run “${item.title}” once now on ${host}?\n${item.provider} · ${item.path}\nThis leaves its timer unchanged and respects the singleton setting.`:`Retire “${item.title}”? Its history will remain and running agents will not be stopped.`))return;
+  if(action==='pause'&&!confirm('Pause '+item.title+'? Running agents will not be stopped.'))return;
+  if(action!=='pause'&&!confirm(action==='run'?`Run “${item.title}” once now on ${host}?\n${item.provider} · ${item.path}\nThis leaves its timer unchanged and respects the singleton setting.`:`Retire “${item.title}”? Its history will remain and running agents will not be stopped.`))return;
   this.pending.add(item.id);
   const path='schedules/'+encodeURIComponent(item.id), id=uuid();
   void this.refresh();
   let feedback='';
   try{
-   if(action==='retire'){
+   if(action==='pause'){
+    await api(path+'/pause',{revision:item.revision});
+    feedback='Schedule paused. Existing agents were left running.';
+   }else if(action==='retire'){
     await api(path+'/retire',{revision:item.revision});
     feedback='Schedule retired. Existing agents and run history were kept.';
    }else{
@@ -72,7 +120,7 @@ export class SchedulesWorkspace {
      catch{throw Error(`${String(e)} Check Run history before trying again. Manual receipt ID ${id}.`);}
     }
     feedback=`Manual run: ${run.phase}. ${run.note}`;
-    await this.runs(item);
+
    }
   }catch(e){feedback=String(e);}
   finally{this.pending.delete(item.id);await this.refresh();this.status.textContent=feedback;}

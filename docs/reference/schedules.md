@@ -21,3 +21,11 @@ The OpenAPI contract documents `GET/POST /api/v1/schedules`, `POST /api/v1/sched
 For a human-requested manual run, POST `/api/v1/schedules/{id}/runs` with `{"id":"MANUAL_RUN_UUID","revision":CURRENT_REVISION}`. Save that UUID before sending. Inspect `GET /api/v1/schedules/{id}/runs/{run_id}` if the response is lost. A receipt that is absent or still claimed does not justify a retry. For retirement, POST `/api/v1/schedules/{id}/retire` with the exact current revision, then read the schedule to verify the state. No automatic retry.
 
 A one-time singleton with a recorded successful launch is **Completed**. Its Run now and Retire controls are disabled, and the API rejects new requests for either action. If Run now completed it before its automatic slot, that slot cannot launch it a second time. A failed or missed attempt alone does not mark it complete. Recurring singleton schedules still prevent overlap rather than limiting the schedule to one run.
+
+## Schedule overview and run history
+
+Rows show the cadence, next run and latest recorded occurrence. Open **Details** for machine, harness, project and raw timing. **Run history** opens a full-height view on phones. A **Launched** receipt does not mean the task completed. **No longer active** means the scheduler observed the earlier launch exit or disappear, not that it succeeded.
+
+**Open agent** rechecks the receipt's endpoint, launch identity and original pane, then opens the verified process in Agents. An unavailable or replaced process is not opened and no terminal is attached.
+
+**Pause** stops future timer runs without re-binding the machine or stopping existing agents. It uses `POST /api/v1/schedules/{id}/pause` with the current revision. Use Edit to enable the schedule again. The list API includes `cadence` and `latest_run`, which is null if nothing has run yet.

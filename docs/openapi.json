@@ -4796,6 +4796,59 @@
           }
         }
       }
+    },
+    "/schedules/{id}/pause": {
+      "post": {
+        "operationId": "pauseSchedule",
+        "tags": [
+          "Schedules"
+        ],
+        "description": "Disable future timer dispatch with the exact schedule revision. Preserve its endpoint, manual Run now availability and run history. Do not stop existing agents.",
+        "responses": {
+          "200": {
+            "description": "Paused schedule.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Schedule"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Schedule revision, retirement, dispatch, or request identity conflict. Inspect existing state before another action."
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScheduleRetire"
+              }
+            }
+          }
+        },
+        "summary": "Pause future runs without changing the endpoint or stopping a running agent",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/UUID"
+            }
+          },
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -10997,6 +11050,21 @@
           "completed": {
             "type": "boolean",
             "description": "Present in the list. A one-time singleton has already launched and cannot be run now or retired."
+          },
+          "cadence": {
+            "type": "string",
+            "description": "Human-readable timing, present in the list."
+          },
+          "latest_run": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScheduleRun"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Most recent recorded occurrence, present in the list. Not a task outcome."
           }
         },
         "required": [
@@ -11085,6 +11153,10 @@
             "type": "string",
             "format": "uuid",
             "description": "Present for an explicitly requested Run now receipt."
+          },
+          "instance": {
+            "type": "string",
+            "description": "Observed launch process identity when available."
           }
         },
         "required": [

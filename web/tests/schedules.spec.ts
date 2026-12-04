@@ -53,7 +53,9 @@ test('mobile preview, save paused by default, and read run history',async({page}
  await expect(edit).toBeHidden();
  await expect(pane).toContainText('Paused');
  await pane.getByRole('button',{name:'Run history'}).click();
- await expect(pane).toContainText('No runs yet.');
+ const history=page.getByRole('dialog',{name:'Schedule run history'});
+ await expect(history).toContainText('No runs yet.');
+ await expect(history).toHaveCSS('height','852px');
  expect(terminalSockets).toBe(0);
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
 });
@@ -99,7 +101,7 @@ test('Run now on a paused schedule preserves its timer and receipts, including a
  const first=await result.json();expect(first.phase,JSON.stringify(first)).toBe('launched');
  await expect.poll(()=>readFileSync(join(dir,'fixture-prompt'),'utf8')).toBe(prompt);
  const current=(await (await api('schedules')).json()).find((v:{id:string})=>v.id===id);
- expect(current).toEqual({...original,completed:false});
+ expect(current).toMatchObject({...original,completed:false,latest_run:first});
  const again=await (await api(runPath,{id:manual,revision:current.revision})).json();expect(again.phase).toBe('skipped');
  expect(await (await api(runPath,{id:manual,revision:current.revision})).json()).toEqual(again);
  expect(await (await api(runPath+'/'+first.manual_id)).json()).toEqual(first);
@@ -110,7 +112,7 @@ test('Run now on a paused schedule preserves its timer and receipts, including a
  expect((await api(runPath,{id:randomUUID(),revision:current.revision+1})).status).toBe(409);
  expect((await (await api(runPath)).json()).map((r:{manual_id:string})=>r.manual_id)).toEqual([manual,first.manual_id]);
  await card.getByRole('button',{name:'Run history'}).click();
- await expect(page.locator('#schedules-pane')).toContainText('Manual · launched');
+ await expect(page.getByRole('dialog',{name:'Schedule run history'}).locator('.schedule-run-phase').filter({hasText:'Launched'})).toBeVisible();
 });
 
 test('a completed one-time singleton keeps history but cannot run or retire again',async({page})=>{
@@ -127,5 +129,32 @@ test('a completed one-time singleton keeps history but cannot run or retire agai
  expect((await api(path+'/runs',{id:randomUUID(),revision})).status).toBe(409);
  expect((await api(path+'/retire',{revision})).status).toBe(409);
  await card.getByRole('button',{name:'Run history'}).click();
- await expect(page.locator('#schedules-pane')).toContainText('Manual · launched');
+ await expect(page.getByRole('dialog',{name:'Schedule run history'}).locator('.schedule-run-phase').filter({hasText:'Launched'})).toBeVisible();
+});
+
+test('next and latest run are visible and the original agent opens without terminal attach', async({page})=>{
+ const id=randomUUID(),path='schedules/'+id, title='Morning review';
+ const entry={title,timing:{kind:'cron',expression:'0 9 * * 1-5',timezone:'America/New_York'},enabled:true,singleton:true,host:'local',path:dir,provider:'claude',prompt:'Review fixture'};
+ const {revision,endpoint}=await (await api('schedules',{id,revision:null,entry})).json();
+ const run=await (await api(path+'/runs',{id:randomUUID(),revision})).json();expect(run.phase).toBe('launched');
+ let terminalSockets=0;page.on('websocket',socket=>{if(socket.url().includes('/terminal'))terminalSockets++;});
+ await page.goto(base+'/#/schedules');
+ const card=page.locator('.schedule-row').filter({has:page.getByRole('heading',{name:title,exact:true})});
+ await expect(card).toContainText('Next run');await expect(card).toContainText('America/New_York');await expect(card).toContainText('Launched');
+ page.once('dialog',d=>void d.accept());await card.getByRole('button',{name:'Pause',exact:true}).click();
+ await expect(card).toContainText('Paused');
+ const saved=(await (await api('schedules')).json()).find((e:any)=>e.id===id);
+ expect(saved.endpoint).toBe(endpoint);expect(saved.revision).toBe(revision+1);expect(saved.next_at).toBeNull();
+ const open=card.getByRole('button',{name:'Open agent'});
+ await page.route('**/agents/launch-status?*',async route=>{
+  const url=new URL(route.request().url());
+  expect(url.searchParams.get('endpoint')).toBe(endpoint);expect(url.searchParams.get('launch_id')).toBe(run.launch_id);
+  await route.fulfill({json:{found:true,running:true,window:run.window,pane:'%999',identity:'wrong',launch_id:run.launch_id}});
+ },{times:1});
+ await open.click();
+ await expect(page.getByRole('status').filter({hasText:'original agent is no longer available'})).toBeVisible();
+ await expect(page).toHaveURL(/#\/schedules$/);
+ await open.click();
+ await expect(page).toHaveURL(/#\/queue$/);
+ expect(terminalSockets).toBe(0);
 });

@@ -17,6 +17,7 @@ use std::{sync::Arc, time::Duration};
 pub(crate) fn init(c: &Connection) -> rusqlite::Result<()> {
     c.execute_batch("CREATE TABLE IF NOT EXISTS schedules(id TEXT PRIMARY KEY, revision INTEGER NOT NULL, next_at INTEGER, data TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS schedule_runs(id TEXT NOT NULL, due INTEGER NOT NULL, phase TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY(id,due));
+    CREATE INDEX IF NOT EXISTS schedule_runs_by_time ON schedule_runs(id,CAST(json_extract(data,'$.due') AS INTEGER) DESC);
     CREATE UNIQUE INDEX IF NOT EXISTS schedule_runs_manual_id ON schedule_runs(json_extract(data,'$.manual_id')) WHERE json_extract(data,'$.manual_id') IS NOT NULL;")
 }
 pub(crate) fn routes() -> Router<Arc<AppState>> {
@@ -26,6 +27,7 @@ pub(crate) fn routes() -> Router<Arc<AppState>> {
         .route("/api/v1/schedules/{id}/runs", get(history).post(run_now))
         .route("/api/v1/schedules/{id}/runs/{run_id}", get(manual_receipt))
         .route("/api/v1/schedules/{id}/retire", post(retire))
+        .route("/api/v1/schedules/{id}/pause", post(pause))
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
@@ -126,6 +128,8 @@ struct Run {
     host: String,
     endpoint: String,
     launch_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    instance: Option<String>,
     window: Option<String>,
     pane: Option<String>,
 }
@@ -171,16 +175,20 @@ fn dates(t: &Timing, start: i64) -> Result<Vec<i64>, ApiError> {
     }
     Ok(out)
 }
-async fn preview(Json(t): Json<Timing>) -> Result<Json<Value>, ApiError> {
-    let runs = dates(&t, now())?;
-    let description = match t {
+fn cadence(t: &Timing) -> Result<String, ApiError> {
+    Ok(match t {
         Timing::Cron { expression, .. } => expression
             .parse::<Cron>()
             .map_err(|_| bad("Invalid cron expression"))?
             .describe(),
         Timing::Once { .. } => "Runs once at the selected local time.".into(),
-    };
-    Ok(Json(json!({"next_runs": runs, "description": description})))
+    })
+}
+async fn preview(Json(t): Json<Timing>) -> Result<Json<Value>, ApiError> {
+    let runs = dates(&t, now())?;
+    Ok(Json(
+        json!({"next_runs": runs, "description": cadence(&t)?}),
+    ))
 }
 fn completed_singleton(c: &Connection, cfg: &Schedule) -> Result<bool, ApiError> {
     if !cfg.fields.singleton || !matches!(cfg.fields.timing, Timing::Once { .. }) {
@@ -197,8 +205,13 @@ async fn list(State(s): State<Arc<AppState>>) -> Result<Json<Vec<Value>>, ApiErr
         stmt.query_map([],|r|Ok((r.get::<_,String>(0)?,r.get::<_,Option<i64>>(1)?))).map_err(db)?
             .map(|r|{let (raw,next)=r.map_err(db)?; let cfg:Schedule=decode(raw)?;
                   let completed=completed_singleton(c,&cfg)?;
+                  let latest: Option<String>=c.query_row("SELECT data FROM schedule_runs WHERE id=? ORDER BY CAST(json_extract(data,'$.due') AS INTEGER) DESC,rowid DESC LIMIT 1", [&cfg.id], |r|r.get(0)).optional().map_err(db)?;
+                  let latest=latest.map(decode::<Run>).transpose()?;
+                  let description=cadence(&cfg.fields.timing)?;
                   let mut item=serde_json::to_value(cfg).map_err(db)?;
                   item["completed"]=json!(completed);
+                  item["latest_run"]=json!(latest);
+                  item["cadence"]=json!(description);
                   item["next_at"]=json!(next);
                   Ok(item)}).collect()
     }).await?))
@@ -311,6 +324,7 @@ fn claim(c: &mut Connection, at: i64) -> Result<Option<(Schedule, Run)>, ApiErro
         host: config.fields.host.clone(),
         endpoint: config.endpoint.clone(),
         launch_id: None,
+        instance: None,
         window: None,
         pane: None,
     };
@@ -460,6 +474,7 @@ async fn dispatch(s: &Arc<AppState>, cfg: &Schedule, run: &mut Run) -> Result<()
         }),
     )
     .await?;
+    run.instance = v["identity"].as_str().map(str::to_owned);
     run.window = v["window"].as_str().map(str::to_owned);
     run.pane = v["pane"].as_str().map(str::to_owned);
     run.phase = "launched".into();
@@ -523,12 +538,27 @@ async fn retire(
     Path(id): Path<String>,
     Json(b): Json<Retire>,
 ) -> Result<Json<Value>, ApiError> {
+    disable_schedule(s, id, b.revision, true).await
+}
+async fn pause(
+    State(s): State<Arc<AppState>>,
+    Path(id): Path<String>,
+    Json(b): Json<Retire>,
+) -> Result<Json<Value>, ApiError> {
+    disable_schedule(s, id, b.revision, false).await
+}
+async fn disable_schedule(
+    s: Arc<AppState>,
+    id: String,
+    revision: i64,
+    retire: bool,
+) -> Result<Json<Value>, ApiError> {
     let v = s
         .board
         .with(move |c| {
             let tx = c.transaction().map_err(db)?;
             let mut cfg = read_schedule(&tx, &id)?;
-            if cfg.revision != b.revision || cfg.retired {
+            if cfg.revision != revision || cfg.retired {
                 return Err(conflict(
                     "Schedule changed or is retired; refresh before continuing",
                 ));
@@ -536,7 +566,7 @@ async fn retire(
             if completed_singleton(&tx, &cfg)? {
                 return Err(conflict("This one-time singleton is already complete"));
             }
-            cfg.retired = true;
+            cfg.retired = retire;
             cfg.fields.enabled = false;
             cfg.revision += 1;
             tx.execute(
@@ -589,6 +619,7 @@ async fn run_now(
                 host: cfg.fields.host.clone(),
                 endpoint: cfg.endpoint.clone(),
                 launch_id: None,
+                instance: None,
                 window: None,
                 pane: None,
             };
