@@ -28,3 +28,4 @@
 .wb-container-dialog fieldset {margin:10px 0;max-height:45dvh;overflow:auto;}
 .wb-container-dialog fieldset label {display:block;overflow-wrap:anywhere;}
 .wb-properties:has(details[open]){max-height:calc(100% - 64px);overflow-y:auto;overscroll-behavior:contain}
+.wb-lock-badge { color:var(--cc-wb-yellow); }

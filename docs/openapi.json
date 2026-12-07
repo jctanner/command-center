@@ -1263,6 +1263,21 @@
           },
           "default": {
             "$ref": "#/components/responses/Error"
+          },
+          "423": {
+            "description": "Board or element is locked. Unlock explicitly before editing.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
           }
         },
         "requestBody": {
@@ -1309,6 +1324,21 @@
           },
           "default": {
             "$ref": "#/components/responses/Error"
+          },
+          "423": {
+            "description": "Board or element is locked. Unlock explicitly before editing.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
           }
         },
         "requestBody": {
@@ -1374,6 +1404,21 @@
           },
           "default": {
             "$ref": "#/components/responses/Error"
+          },
+          "423": {
+            "description": "Board or element is locked. Unlock explicitly before editing.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
           }
         },
         "requestBody": {
@@ -1429,6 +1474,21 @@
           },
           "default": {
             "$ref": "#/components/responses/Error"
+          },
+          "423": {
+            "description": "Board or element is locked. Unlock explicitly before editing.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
           }
         },
         "requestBody": {
@@ -1492,6 +1552,21 @@
           },
           "default": {
             "$ref": "#/components/responses/Error"
+          },
+          "423": {
+            "description": "Board or element is locked. Unlock explicitly before editing.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
           }
         },
         "requestBody": {
@@ -1553,6 +1628,21 @@
           },
           "default": {
             "$ref": "#/components/responses/Error"
+          },
+          "423": {
+            "description": "Board or element is locked. Unlock explicitly before editing.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
           }
         },
         "requestBody": {
@@ -1608,6 +1698,21 @@
           },
           "default": {
             "$ref": "#/components/responses/Error"
+          },
+          "423": {
+            "description": "Board or element is locked. Unlock explicitly before editing.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
           }
         },
         "requestBody": {
@@ -2518,6 +2623,21 @@
           },
           "default": {
             "$ref": "#/components/responses/Error"
+          },
+          "423": {
+            "description": "Board or element is locked. Unlock explicitly before editing.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
           }
         }
       }
@@ -7090,6 +7210,10 @@
             "items": {
               "$ref": "#/components/schemas/WhiteboardElement"
             }
+          },
+          "locked": {
+            "type": "boolean",
+            "default": false
           }
         },
         "required": [
@@ -7137,6 +7261,10 @@
           "elements": {
             "type": "integer",
             "minimum": 0
+          },
+          "locked": {
+            "type": "boolean",
+            "default": false
           }
         },
         "required": [
@@ -7271,11 +7399,41 @@
                 "type": "null"
               }
             ]
+          },
+          "locked": {
+            "type": "boolean"
+          },
+          "actor": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
           }
         },
         "required": [
-          "revision",
-          "name"
+          "revision"
+        ],
+        "oneOf": [
+          {
+            "required": [
+              "name"
+            ],
+            "not": {
+              "required": [
+                "locked"
+              ]
+            }
+          },
+          {
+            "required": [
+              "locked",
+              "actor"
+            ],
+            "not": {
+              "required": [
+                "name"
+              ]
+            }
+          }
         ]
       },
       "WhiteboardPatch": {
@@ -11455,6 +11613,10 @@
                       }
                     }
                   }
+                },
+                "board_locked": {
+                  "type": "boolean",
+                  "description": "Present on attributed board lock/unlock revisions."
                 }
               }
             }

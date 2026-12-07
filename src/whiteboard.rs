@@ -128,9 +128,23 @@ pub(crate) struct Scene {
     pub name: String,
     pub revision: u64,
     pub metadata_revision: String,
+    #[serde(default)]
+    pub locked: bool,
     pub ticket: Option<String>,
     pub elements: Vec<Element>,
     pub updated_at: u64,
+}
+impl Scene {
+    pub(crate) fn require_unlocked(&self) -> Result<(), ApiError> {
+        if self.locked {
+            Err(error(
+                StatusCode::LOCKED,
+                "Whiteboard is locked; unlock it before editing",
+            ))
+        } else {
+            Ok(())
+        }
+    }
 }
 pub(crate) fn load(c: &Connection, id: &str) -> Result<Scene, ApiError> {
     let data: Option<String> = c
@@ -372,6 +386,7 @@ fn apply(c: &mut Connection, id: &str, b: Operations) -> Result<Scene, ApiError>
         }
         return Ok(s);
     }
+    s.require_unlocked()?;
     let mut ids = HashSet::new();
     let mut expected = b.dependencies.clone();
     for up in &b.upserts {
@@ -417,6 +432,68 @@ fn apply(c: &mut Connection, id: &str, b: Operations) -> Result<Scene, ApiError>
             return Err(bad("Invalid or repeated deletion ID"));
         }
         expected.insert(removed.id.clone(), removed.revision.clone());
+    }
+    let mut containers: BTreeMap<_, Vec<_>> = BTreeMap::new();
+    for e in s.elements.iter().filter(|e| e.drawing.locked == Some(true)) {
+        for id in e.drawing.members.iter().flatten() {
+            containers.entry(id).or_default().push(e.id.as_str());
+        }
+    }
+    let mut locked = std::collections::BTreeSet::new();
+    for e in &s.elements {
+        if !ids.contains(&e.id) {
+            continue;
+        }
+        if let Some(owners) = containers.get(&e.id) {
+            locked.extend(owners);
+        }
+        if e.drawing.locked == Some(true) {
+            let unlock_only = b.upserts.iter().find(|up| up.id == e.id).is_some_and(|up| {
+                let mut unlocked = e.drawing.clone();
+                unlocked.locked = up.element.locked;
+                up.element.locked != Some(true) && unlocked == up.element
+            });
+            if !unlock_only {
+                locked.insert(e.id.as_str());
+            }
+        }
+    }
+    for e in s.elements.iter().filter(|e| e.drawing.kind == "arrow") {
+        if e.drawing.locked != Some(true) && !containers.contains_key(&e.id) {
+            continue;
+        }
+        for id in [&e.drawing.from, &e.drawing.to].into_iter().flatten() {
+            if !ids.contains(id) {
+                continue;
+            }
+            let previous = s.elements.iter().find(|item| &item.id == id);
+            let next = b.upserts.iter().find(|item| &item.id == id);
+            let geometry_changed = match (previous, next) {
+                (Some(old), Some(new)) => {
+                    let (old, new) = (&old.drawing, &new.element);
+                    old.kind != new.kind
+                        || [old.x, old.y, old.w, old.h] != [new.x, new.y, new.w, new.h]
+                }
+                _ => true,
+            };
+            if geometry_changed {
+                if e.drawing.locked == Some(true) {
+                    locked.insert(e.id.as_str());
+                }
+                if let Some(owners) = containers.get(&e.id) {
+                    locked.extend(owners);
+                }
+            }
+        }
+    }
+    if !locked.is_empty() {
+        return Err(error(
+            StatusCode::LOCKED,
+            format!(
+                "Unlock elements first: {}",
+                locked.into_iter().collect::<Vec<_>>().join(", ")
+            ),
+        ));
     }
     let required = dependencies(&s, &ids, &b.upserts);
     let mut missing = s
@@ -569,35 +646,7 @@ fn apply(c: &mut Connection, id: &str, b: Operations) -> Result<Scene, ApiError>
         ],
     )
     .map_err(db)?;
-    let mut historical: Value = serde_json::from_str(&result).map_err(db)?;
-    historical["actor"] = json!(b.actor);
-    tx.execute(
-        "INSERT INTO whiteboard_history VALUES(?1,?2,?3)",
-        params![
-            id,
-            s.revision,
-            serde_json::to_string(&historical).map_err(db)?
-        ],
-    )
-    .map_err(db)?;
-    tx.execute(
-        "DELETE FROM whiteboard_history WHERE board=?1 AND revision < ?2",
-        params![id, s.revision.saturating_sub(100)],
-    )
-    .map_err(db)?;
-    loop {
-        let bytes: i64 = tx
-            .query_row(
-                "SELECT coalesce(sum(length(data)),0) FROM whiteboard_history",
-                [],
-                |r| r.get(0),
-            )
-            .map_err(db)?;
-        if bytes <= 32 * 1024 * 1024 {
-            break;
-        }
-        tx.execute("DELETE FROM whiteboard_history WHERE rowid=(SELECT rowid FROM whiteboard_history ORDER BY rowid LIMIT 1)",[]).map_err(db)?;
-    }
+    save_history(&tx, &s, Some(&b.actor), false)?;
     crate::whiteboard_images::gc(&tx)?;
     tx.commit().map_err(db)?;
     Ok(s)
@@ -662,6 +711,7 @@ async fn create(
                 name: b.name,
                 revision: 1,
                 metadata_revision: rev(),
+                locked: false,
                 ticket: b.ticket,
                 elements: vec![],
                 updated_at: now(),
@@ -676,7 +726,7 @@ async fn create(
         .await
 }
 async fn list(State(s): State<Arc<AppState>>) -> Result<Json<Value>, ApiError> {
-    s.board.whiteboard_write(|c|{let mut q=c.prepare("SELECT data FROM whiteboards WHERE deleted=0 ORDER BY rowid DESC LIMIT 100").map_err(db)?;let rows=q.query_map([],|r|r.get::<_,String>(0)).map_err(db)?;let mut out=vec![];for row in rows{let scene:Scene=serde_json::from_str(&row.map_err(db)?).map_err(db)?;out.push(json!({"id":scene.id,"name":scene.name,"revision":scene.revision,"metadata_revision":scene.metadata_revision,"ticket":scene.ticket,"updated_at":scene.updated_at,"elements":scene.elements.len()}));}Ok(Json(json!({"whiteboards":out})))}).await
+    s.board.whiteboard_write(|c|{let mut q=c.prepare("SELECT data FROM whiteboards WHERE deleted=0 ORDER BY rowid DESC LIMIT 100").map_err(db)?;let rows=q.query_map([],|r|r.get::<_,String>(0)).map_err(db)?;let mut out=vec![];for row in rows{let scene:Scene=serde_json::from_str(&row.map_err(db)?).map_err(db)?;out.push(json!({"id":scene.id,"name":scene.name,"revision":scene.revision,"metadata_revision":scene.metadata_revision,"locked":scene.locked,"ticket":scene.ticket,"updated_at":scene.updated_at,"elements":scene.elements.len()}));}Ok(Json(json!({"whiteboards":out})))}).await
 }
 async fn detail(
     State(s): State<Arc<AppState>>,
@@ -690,16 +740,66 @@ async fn detail(
 #[serde(deny_unknown_fields)]
 struct Metadata {
     revision: String,
-    name: String,
+    name: Option<String>,
     #[serde(default)]
     ticket: Option<String>,
+    locked: Option<bool>,
+    actor: Option<String>,
+}
+fn save_history(
+    tx: &Connection,
+    s: &Scene,
+    actor: Option<&str>,
+    lock_change: bool,
+) -> Result<(), ApiError> {
+    let mut historical: Value = serde_json::to_value(s).map_err(db)?;
+    historical["actor"] = json!(actor);
+    if lock_change {
+        historical["board_locked"] = json!(s.locked);
+    }
+    tx.execute(
+        "INSERT INTO whiteboard_history VALUES(?1,?2,?3)",
+        params![
+            s.id,
+            s.revision,
+            serde_json::to_string(&historical).map_err(db)?
+        ],
+    )
+    .map_err(db)?;
+    tx.execute(
+        "DELETE FROM whiteboard_history WHERE board=?1 AND revision < ?2",
+        params![s.id, s.revision.saturating_sub(100)],
+    )
+    .map_err(db)?;
+    loop {
+        let bytes: i64 = tx
+            .query_row(
+                "SELECT coalesce(sum(length(data)),0) FROM whiteboard_history",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(db)?;
+        if bytes <= 32 * 1024 * 1024 {
+            break;
+        }
+        tx.execute("DELETE FROM whiteboard_history WHERE rowid=(SELECT rowid FROM whiteboard_history ORDER BY rowid LIMIT 1)",[]).map_err(db)?;
+    }
+    Ok(())
 }
 async fn metadata(
     State(s): State<Arc<AppState>>,
     Path(id): Path<String>,
     Json(b): Json<Metadata>,
 ) -> Result<Json<Scene>, ApiError> {
-    if !valid_name(&b.name) {
+    if b.locked.is_some() {
+        if b.name.is_some() || b.ticket.is_some() || !b.actor.as_deref().is_some_and(actor) {
+            return Err(bad(
+                "Send a separate lock change with revision, locked and actor",
+            ));
+        }
+    } else if !b.name.as_deref().is_some_and(valid_name)
+        || b.actor.as_deref().is_some_and(|v| !actor(v))
+    {
         return Err(bad("Invalid whiteboard name"));
     }
     s.board
@@ -709,13 +809,22 @@ async fn metadata(
             if scene.metadata_revision != b.revision {
                 return Err(conflict("Board details changed; refresh before editing"));
             }
-            valid_ticket(&tx, &b.ticket)?;
-            scene.name = b.name;
-            scene.ticket = b.ticket;
+            if let Some(locked) = b.locked {
+                if scene.locked == locked {
+                    return Ok(Json(scene));
+                }
+                scene.locked = locked;
+            } else {
+                scene.require_unlocked()?;
+                valid_ticket(&tx, &b.ticket)?;
+                scene.name = b.name.ok_or_else(|| bad("Invalid whiteboard name"))?;
+                scene.ticket = b.ticket;
+            }
             scene.metadata_revision = rev();
             scene.revision += 1;
             scene.updated_at = now();
             write(&tx, &scene)?;
+            save_history(&tx, &scene, b.actor.as_deref(), b.locked.is_some())?;
             tx.commit().map_err(db)?;
             Ok(Json(scene))
         })
@@ -735,6 +844,7 @@ async fn delete_board(
         .whiteboard_write(move |c| {
             let tx = c.transaction().map_err(db)?;
             let scene = load(&tx, &id)?;
+            scene.require_unlocked()?;
             if scene.revision != b.revision {
                 return Err(conflict("Board changed; refresh before deleting"));
             }
@@ -1083,7 +1193,11 @@ fn revisions_diff(c: &Connection, id: &str, range: Since) -> Result<Value, ApiEr
                 "Diff exceeds 4,000 edits; request a smaller through range",
             ));
         }
-        revisions.push(json!({"revision":revision,"actor":payload["actor"],"changes":diff}));
+        let mut entry = json!({"revision":revision,"actor":payload["actor"],"changes":diff});
+        if let Some(locked) = payload["board_locked"].as_bool() {
+            entry["board_locked"] = json!(locked);
+        }
+        revisions.push(entry);
         previous = Some(elements);
         expected += 1;
     }
@@ -1426,6 +1540,7 @@ mod tests {
             name: "Synthetic whiteboard".into(),
             revision: 1,
             metadata_revision: rev(),
+            locked: false,
             ticket: None,
             elements: vec![],
             updated_at: now(),
@@ -1642,6 +1757,37 @@ mod tests {
             .unwrap_err()
             .0,
             StatusCode::GONE
+        );
+    }
+    #[test]
+    fn a_locked_frame_requires_a_separate_unlock_before_member_edits() {
+        let mut c = Connection::open_in_memory().unwrap();
+        let board = fixture(&c);
+        let member = add("Member");
+        let mut frame = add("Frame");
+        frame.element.kind = "frame".into();
+        frame.element.members = Some(vec![member.id.clone()]);
+        frame.element.locked = Some(true);
+        let saved = apply(&mut c, &board.id, batch(vec![member, frame])).unwrap();
+        let edit = |e: &Element| Upsert {
+            id: e.id.clone(),
+            expected_revision: Some(e.revision.clone()),
+            element: e.drawing.clone(),
+        };
+        let mut unlocked = edit(&saved.elements[1]);
+        unlocked.element.locked = Some(false);
+        let mut moved = edit(&saved.elements[0]);
+        moved.element.x += 20.;
+        let combined = batch(vec![unlocked.clone(), moved.clone()]);
+        let err = apply(&mut c, &board.id, combined).unwrap_err();
+        assert_eq!(err.0, StatusCode::LOCKED);
+        assert!(err.1.contains(&saved.elements[1].id));
+        assert_eq!(load(&c, &board.id).unwrap().revision, saved.revision);
+        apply(&mut c, &board.id, batch(vec![unlocked])).unwrap();
+        let edited = apply(&mut c, &board.id, batch(vec![moved])).unwrap();
+        assert_eq!(
+            edited.elements[0].drawing.x,
+            saved.elements[0].drawing.x + 20.
         );
     }
     #[test]

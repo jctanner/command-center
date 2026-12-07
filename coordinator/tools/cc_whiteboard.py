@@ -24,7 +24,7 @@ class WhiteboardClient(Client):
             return json.loads(raw)
         except urllib.error.HTTPError as error:
             code=error.code
-            if code==409:
+            if code in (409,423):
                 detail=''
                 try:
                     raw=error.read(32*1024+1)
@@ -36,6 +36,8 @@ class WhiteboardClient(Client):
                     pass
                 finally:
                     error.close()
+                if code==423:
+                    raise ReadError('HTTP 423 locked'+(': '+detail if detail else '')+'. Keep the draft. Unlock only with explicit authorization; no retry made')from None
                 raise ReadError('HTTP 409 conflict'+(': '+detail if detail else '')+'. Keep the drawing draft, GET scene, and reconcile affected element revisions; no retry made')from None
             error.close()
             raise ReadError(f'HTTP {code}; inspect the same board/operation before any further write; no retry made')from None
@@ -44,10 +46,10 @@ class WhiteboardClient(Client):
 def main():
     parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--url',default=os.environ.get('CC_URL','http://127.0.0.1:8080'));sub=parser.add_subparsers(dest='command',required=True)
     sub.add_parser('list')
-    for command in ['get','description','history','changes','export','create','rename','draw','apply','patch','delete-element','check','regions','region']:
+    for command in ['get','description','history','changes','export','create','rename','lock-board','draw','apply','patch','delete-element','check','regions','region']:
         child=sub.add_parser(command)
         if command!='create':child.add_argument('--board',required=True,help='Whiteboard UUID')
-        if command in ['create','rename','draw','apply','patch','delete-element','region']:child.add_argument('--input',required=True,type=Path,help='Saved JSON intent; see Whiteboard API reference')
+        if command in ['create','rename','lock-board','draw','apply','patch','delete-element','region']:child.add_argument('--input',required=True,type=Path,help='Saved JSON intent; see Whiteboard API reference')
         if command in ['patch','delete-element']:child.add_argument('--element',required=True)
         if command=='changes':child.add_argument('--since',type=int,required=True);child.add_argument('--through',type=int)
         if command=='check':child.add_argument('--operation',required=True)
@@ -72,12 +74,14 @@ def main():
                 if len(raw)>2*1024*1024:raise ReadError('Drawing input exceeds 2 MiB')
                 body=json.loads(raw)
                 if not isinstance(body,dict):raise ReadError('Expected a JSON object')
+                if args.command=='lock-board' and (set(body)!={'revision','locked','actor'} or type(body['locked']) is not bool):
+                    raise ReadError('Board lock intent must contain only revision, locked (boolean), and actor; nothing sent')
                 if args.command in ['patch','delete-element']:uuid.UUID(args.element);route+='/elements/'+args.element
                 if args.command=='draw':route+='/graph'
                 if args.command=='apply':route+='/operations'
                 if args.command=='region':route+='/regions'
-                if args.command not in ['rename']:uuid.UUID(body['id']if args.command in ['create','region']else body['operation_id'])
-                method='PATCH'if args.command in ['rename','patch']else'DELETE'if args.command=='delete-element'else'POST'
+                if args.command not in ['rename','lock-board']:uuid.UUID(body['id']if args.command in ['create','region']else body['operation_id'])
+                method='PATCH'if args.command in ['rename','lock-board','patch']else'DELETE'if args.command=='delete-element'else'POST'
                 print('Whiteboard intent: '+str(body.get('operation_id',body.get('id',getattr(args,'board','')))),file=sys.stderr)
                 result=client.write(method,route,body)
         print(json.dumps(result,ensure_ascii=False,indent=2))

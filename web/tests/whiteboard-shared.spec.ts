@@ -81,3 +81,40 @@ test('editing a framed text element ignores a concurrent sibling change',async({
  await expect.poll(async()=>(await api(path)).elements.find((e:any)=>e.id===note).text).toBe('Independent edit');
  expect((await api(path)).elements.find((e:any)=>e.id===sibling).x).toBe(310);
 });
+
+test('a locked frame shields its members and a locked board preserves an in-flight draft',async({page})=>{
+ const board=await api('whiteboards',{id:randomUUID(),name:'Lock fixture'}),path='whiteboards/'+board.id;
+ const note=randomUUID(),frame=randomUUID();
+ await api(path+'/operations',{operation_id:randomUUID(),actor:'Fixture',upserts:[
+  {id:note,element:{kind:'text',text:'Locked note',x:60,y:100,w:170,h:70}},
+  {id:frame,element:{kind:'frame',text:'Protected frame',x:20,y:45,w:460,h:160,members:[note],locked:true}}
+ ]});
+ await page.goto(base+'/whiteboard.html');
+ const noteNode=page.locator(`[data-element-id="${note}"]`);
+ await expect(noteNode).toHaveAttribute('data-locked','true');
+ await noteNode.locator('tspan').first().dblclick();
+ const input=page.getByRole('textbox',{name:'Edit canvas text'});await expect(input).toHaveCount(0);
+ const current=await api(path), group=current.elements.find((e:any)=>e.id===frame);
+ await api(path+'/elements/'+frame,{operation_id:randomUUID(),actor:'Fixture',revision:group.revision,changes:{locked:false}},'PATCH');
+ await expect(noteNode).not.toHaveAttribute('data-locked');
+ await noteNode.locator('tspan').first().dblclick();await input.fill('Draft while locking');
+ const latest=await api(path);
+ await api(path,{revision:latest.metadata_revision,locked:true,actor:'Fixture'},'PATCH');
+ await input.press('Enter');
+ await expect(page.locator('.wb-lock-badge')).toBeVisible();
+ await expect(page.locator('.wb-sync-status')).toContainText('draft kept');
+ await expect(noteNode).toContainText('Draft while locking');
+ expect((await api(path)).elements.find((e:any)=>e.id===note).text).toBe('Locked note');
+ page.once('dialog',d=>d.accept());
+ await page.getByRole('button',{name:'Use server version',exact:true}).click();
+ await expect(noteNode).toContainText('Locked note');
+ const before=await page.locator('#wb-world').getAttribute('transform');
+ await page.getByRole('button',{name:'Zoom in',exact:true}).click();
+ await expect(page.locator('#wb-world')).not.toHaveAttribute('transform',before!);
+ page.once('dialog',d=>d.accept());
+ await page.getByRole('button',{name:'Unlock board',exact:true}).click();
+ await expect(page.locator('.wb-lock-badge')).toBeHidden();
+ expect((await api(path)).locked).toBe(false);
+ await page.getByRole('button',{name:'Lock board',exact:true}).click();
+ await expect(page.locator('.wb-lock-badge')).toBeVisible();
+});

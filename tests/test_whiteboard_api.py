@@ -102,6 +102,30 @@ class WhiteboardApi(unittest.TestCase):
   self.assertIn('Stale revisions: '+a,proc.stderr)
   self.assertIn('no retry made',proc.stderr)
   self.assertEqual(objects(self.call(path)),result)
+ def test_board_and_frame_lock_enforcement(self):
+  board=self.create();path='whiteboards/'+board['id'];member,frame=[uid()for _ in range(2)]
+  def drawing(kind,**fields):return {'kind':kind,'text':kind,'x':10,'y':10,'w':80,'h':80,**fields}
+  scene=self.call(path+'/operations','POST',{'actor':'Fixture','operation_id':uid(),'upserts':[{'id':member,'element':drawing('rectangle')},{'id':frame,'element':drawing('frame',members=[member],locked=True)}]})
+  def patch(id,changes,status=200):
+   obj=next(e for e in self.call(path)['elements']if e['id']==id)
+   return self.call(path+'/elements/'+id,'PATCH',{'actor':'Fixture','operation_id':uid(),'revision':obj['revision'],'changes':changes},status)
+  self.assertIn(frame,patch(member,{'x':25},423)['error'])
+  self.assertIn(frame,patch(frame,{'locked':False,'x':25},423)['error'])
+  patch(frame,{'locked':False});patch(member,{'x':25});patch(member,{'locked':True})
+  current=self.call(path);obj=next(e for e in current['elements']if e['id']==member)
+  self.assertIn(member,self.call(path+'/elements/'+member,'DELETE',{'actor':'Fixture','operation_id':uid(),'revision':obj['revision']},423)['error'])
+  patch(member,{'locked':False})
+  current=self.call(path);locked=self.call(path,'PATCH',{'revision':current['metadata_revision'],'locked':True,'actor':'Fixture'})
+  self.assertTrue(locked['locked'])
+  self.assertIn('locked',self.call(path+'/graph','POST',{'operation_id':uid(),'actor':'Fixture','nodes':[{'id':uid(),'label':'Blocked'}]},423)['error'].lower())
+  patch(member,{'text':'Blocked'},423)
+  self.call(path,'DELETE',{'revision':locked['revision']},423)
+  self.assertTrue(self.call(path+'/export')['scene']['locked'])
+  event=self.call(path+'/changes?since='+str(current['revision']))['revisions'][0]
+  self.assertTrue(event['board_locked']);self.assertEqual(event['actor'],'Fixture')
+  self.call(path,'PATCH',{'revision':current['metadata_revision'],'locked':False,'actor':'Fixture'},409)
+  unlocked=self.call(path,'PATCH',{'revision':locked['metadata_revision'],'locked':False,'actor':'Fixture'})
+  self.assertFalse(unlocked['locked']);patch(member,{'text':'Editable again'})
  def test_metadata_ticket_binding_and_logical_delete(self):
   board=self.create();path='whiteboards/'+board['id'];ticket=self.call('board/tickets','POST',{'id':uid(),'title':'Fixture','description':'','status':'review','priority':'normal','context':{},'checklist':[]})
   saved=self.call(path,'PATCH',{'revision':board['metadata_revision'],'name':'Linked','ticket':ticket['id']});self.assertEqual(saved['ticket'],ticket['id']);self.call(path,'PATCH',{'revision':board['metadata_revision'],'name':'Stale'},409)

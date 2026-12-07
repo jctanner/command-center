@@ -126,6 +126,7 @@ fn store(
 ) -> Result<(), ApiError> {
     let tx = c.transaction().map_err(db)?;
     let s = whiteboard::load(&tx, board)?;
+    s.require_unlocked()?;
     if s.revision != revision {
         return Err(ApiError(
             StatusCode::CONFLICT,
@@ -187,6 +188,7 @@ async fn upload(
     s.board
         .with(move |c| {
             let scene = whiteboard::load(c, &check)?;
+            scene.require_unlocked()?;
             if scene.revision != q.revision {
                 return Err(ApiError(
                     StatusCode::CONFLICT,

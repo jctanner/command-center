@@ -18,3 +18,6 @@ Retain the exact JSON intent with a newly generated operation UUID before each w
 Before revising existing artwork, run `cc_whiteboard.py changes --board UUID --since N` using the revision you originally read. Check the revision actor and each element's author separately, especially for deletions. If the history is gone, inspect the current scene and preserve human edits. Keep using revision-checked operations. See the Whiteboard API reference for optional line styles, arrow labels and lanes, text styles, and canvas frame/group membership.
 
 For a new structured diagram, use `draw --board UUID --input FILE` with `layout: "layered"`, labelled edges and optional `regions` of kind `frame` or `group`. This places the diagram and routes the arrows without manual coordinates. Preserve locked objects and existing drawing revisions. See the API reference for port names, new shape kinds and layout limits.
+
+
+Treat a board or element lock as deliberate human intent. A locked frame/group protects its members. Do not strip or bypass locks to finish an edit. When explicitly authorized, unlock separately using current revisions (board via `lock-board --board UUID --input FILE`, element via `patch` with only `changes.locked`), then read the new revisions before editing. On 423, keep the draft and report the lock rather than retrying.
