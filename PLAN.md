@@ -8,6 +8,7 @@ Read [AGENTS.md](AGENTS.md) and the [work ledger](docs/work-ledger.md) before st
 - [Milestone 0001: maintainable project records](docs/milestones/0001-maintainable-project-records.md) — complete.
 
 ## Active work
+- [Task 0209: Assistant Markdown accents](docs/tasks/done/0209-chat-markdown-accents.md) — verified locally, not deployed.
 - [Task 0208: ACP chat parity](docs/tasks/done/0208-acp-chat-parity.md) — verified locally, not deployed.
 - [Task 0207: ACP provider rate limits](docs/tasks/done/0207-acp-provider-rate-limits.md) — verified locally, not deployed.
 - [Task 0206: Schedule run overview](docs/tasks/done/0206-schedule-run-overview.md) — verified locally, not deployed.

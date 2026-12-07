@@ -502,6 +502,16 @@ test('assistant Markdown is readable, sanitized, and contained on phones while u
  await body.getByRole('button',{name:'Copy code',exact:true}).click();expect(await page.evaluate(()=>(window as any).copiedChatCode)).toBe(code);
  expect(await body.locator('pre').evaluate(el=>el.scrollWidth>el.clientWidth)).toBe(true);expect(await body.locator('.chat-table-scroll').evaluate(el=>el.scrollWidth>el.clientWidth)).toBe(true);expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
  await page.screenshot({path:'../test-results/chat-markdown-phone.png'});
+ const tones=()=>body.evaluate(el=>['p','strong','p code','th'].map(selector=>getComputedStyle(el.querySelector(selector)!).color));
+ const dark=await tones();
+ expect(new Set(dark).size).toBe(4);
+ await page.setViewportSize({width:1440,height:900});
+ await page.locator('#header-theme-select').selectOption('flexoki-light');
+ await expect.poll(tones).not.toEqual(dark);
+ const light=await tones();
+ expect(new Set(light).size).toBe(4);
+ for(let i=1;i<light.length;i++)expect(light[i]).not.toBe(dark[i]);
+
 });
 
 

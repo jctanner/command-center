@@ -927,6 +927,17 @@ button:disabled { opacity: .5; cursor: default; }
 .agent-message .agent-markdown table { border-collapse:collapse;min-width:100%;font-size:.9em; }
 .agent-message .agent-markdown :is(th,td) { border:1px solid var(--cc-border);padding:8px 10px;text-align:left;min-width:100px; }
 .agent-message .agent-markdown th { background:var(--cc-raised);font-weight:600; }
+/* Accent semantic assistant text, not agent-supplied colors or code tokens. */
+.agent-message.assistant .agent-markdown th {
+  color:color-mix(in srgb, var(--cc-wb-yellow) 55%, var(--cc-text));
+  background:color-mix(in srgb, var(--cc-wb-yellow) 7%, var(--cc-raised));
+}
+.agent-message.assistant .agent-markdown strong:not(:where(a *,button *,th *)) {
+  color:color-mix(in srgb, var(--cc-wb-purple) 52%, var(--cc-text));
+}
+.agent-message.assistant .agent-markdown code:not(:where(pre *,a *,button *)) {
+  color:color-mix(in srgb, var(--cc-wb-blue) 60%, var(--cc-text));
+}
 .agent-message .agent-markdown blockquote { border-left:3px solid var(--cc-accent);margin:12px 0;padding:0 12px;color:var(--cc-muted); }
 .agent-message .agent-markdown hr { border:0;border-top:1px solid var(--cc-border);margin:18px 0; }
 @media(max-width:900px), (pointer:coarse) and (max-width:1100px) {
