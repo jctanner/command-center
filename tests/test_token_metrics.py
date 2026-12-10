@@ -41,6 +41,27 @@ class Usage(unittest.TestCase):
   usage=dict(input=2,output=3,cacheRead=5,cacheWrite=0,totalTokens=10)
   self.write(dict(type='session',version=3,id='session',cwd='/project'),dict(type='message',id='a',parentId=None,message=dict(role='assistant',content='PRIVATE',usage=usage)),dict(type='compaction',id='compact',parentId='a',summary='SECRET SUMMARY',tokensBefore=500,usage=usage),dict(type='message',id='branch',parentId='a',message=dict(role='user',content='OTHER BRANCH')))
   result=self.collect('pi',leaf='branch');self.assertEqual(result['leaf'],'branch');self.assertEqual(result['records'][1]['usage']['total'],10);self.assertTrue(result['records'][2]['invalidate']);self.assertEqual(result['records'][3]['parent'],'a');self.assertNotIn('PRIVATE',json.dumps(result));self.assertNotIn('SECRET SUMMARY',json.dumps(result))
+ def test_pi_config_exact_match_only_with_native_precedence_and_idle_cursor(self):
+  config=self.path.with_name('models.json')
+  provider={'apiKey':'PRIVATE_KEY','models':[{'id':'custom/glm','contextWindow':1048576}]}
+  config.write_text(json.dumps({'providers':{'local':provider}}))
+  def assistant(id,provider,**fields):
+   return dict(type='message',id=id,message=dict(role='assistant',model='custom/glm',provider=provider,usage={'totalTokens':200},**fields))
+  self.write(assistant('a','local'),assistant('b','other'),assistant('c','local',contextWindow=1000))
+  first=self.collect('pi',pi_models_path=config)
+  self.assertEqual([n.get('configured_window') for n in first['records']],[1048576,None,None])
+  self.assertNotIn('PRIVATE_KEY',json.dumps(first))
+  self.assertEqual(self.collect('pi',first['cursor'],pi_models_path=config)['bytes_read'],0)
+  provider['models'].append({'id':'custom/glm','contextWindow':100000})
+  config.write_text(json.dumps({'providers':{'local':provider}}))
+  changed=self.collect('pi',first['cursor'],pi_models_path=config)
+  self.assertTrue(changed['reset'])
+  self.assertNotIn('configured_window',changed['records'][0])
+  config.write_text(json.dumps({'providers':{'local':{'models':provider['models'][:1]}}}))
+  project=m.collect(self.path,'pi','conversation','process','project',pi_models_path=config)
+  self.assertNotIn('configured_window',project['records'][0])
+  config.write_text(' '* (m.LINE+1))
+  self.assertNotIn('configured_window',self.collect('pi',pi_models_path=config)['records'][0])
  def test_claude_tail_reports_context_after_gap_and_stops_at_compaction(self):
   self.path.write_text('invalid JSON\n'+json.dumps(self.claude())+'\n')
   first=self.collect()

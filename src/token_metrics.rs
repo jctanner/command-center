@@ -60,6 +60,7 @@ struct Node {
     invalidate: bool,
     model: Option<String>,
     window: Option<u64>,
+    configured_window: Option<u64>,
     recorded_at: Option<String>,
 }
 #[derive(Default, Deserialize)]
@@ -362,6 +363,16 @@ impl Entry {
         } else {
             None
         };
+        let native_window = context.and_then(|c| c.window);
+        let configured_window = context
+            .filter(|_| self.provider == "pi" && self.association == "process")
+            .and_then(|c| c.configured_window)
+            .filter(|v| *v > 0 && *v <= MAX);
+        let window_source = if native_window.is_some() {
+            Some("reported")
+        } else {
+            configured_window.map(|_| "pi_model_config")
+        };
         let note = if self.limited {
             "Session exceeds bounded accounting capacity; totals unknown"
         } else if self.gap {
@@ -373,7 +384,7 @@ impl Entry {
         } else {
             "Native reported usage; context is the last reported request, not a live estimate"
         };
-        json!({"source":format!("{}_native_usage",self.provider),"provider":self.provider,"conversation":self.conversation,"instance":self.instance,"association":self.association,"stale":false,"complete":complete,"limited":self.limited||self.gap,"session":totals,"input_includes_cache":self.provider=="codex","context":{"used":context.and_then(|c|c.usage.as_ref()).and_then(|c|c.total),"window":context.and_then(|c|c.window),"reported_at":context.and_then(|c|c.recorded_at.clone()).or_else(||self.reported_at.clone())},"model":self.reported_model(),"observed_at":SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs(),"note":note})
+        json!({"source":format!("{}_native_usage",self.provider),"provider":self.provider,"conversation":self.conversation,"instance":self.instance,"association":self.association,"stale":false,"complete":complete,"limited":self.limited||self.gap,"session":totals,"input_includes_cache":self.provider=="codex","context":{"used":context.and_then(|c|c.usage.as_ref()).and_then(|c|c.total),"window":native_window.or(configured_window),"window_source":window_source,"reported_at":context.and_then(|c|c.recorded_at.clone()).or_else(||self.reported_at.clone())},"model":self.reported_model(),"observed_at":SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs(),"note":note})
     }
 }
 struct Slot {
@@ -457,6 +468,31 @@ mod tests {
     }
     fn node(id: &str, total: u64) -> Value {
         json!({"id":id,"billable":true,"context":true,"usage":{"input":total-10,"output":10,"cached_input":0,"cache_write":0,"total":total},"model":"reported-model"})
+    }
+    #[test]
+    fn pi_context_capacity_uses_selected_branch_and_prefers_native() {
+        let mut a = node("a", 100);
+        a["configured_window"] = json!(1000);
+        let mut b = node("b", 200);
+        b["configured_window"] = json!(2000);
+        b["window"] = json!(3000);
+        let mut e = Entry::default();
+        let mut input = batch("pi", json!([a.clone(), b]));
+        input.leaf = json!("a");
+        e.apply(input);
+        assert_eq!(e.view()["context"]["window"], 1000);
+        assert_eq!(e.view()["context"]["window_source"], "pi_model_config");
+        let mut input = batch("pi", json!([]));
+        input.leaf = json!("b");
+        e.apply(input);
+        assert_eq!(e.view()["context"]["window"], 3000);
+        assert_eq!(e.view()["context"]["window_source"], "reported");
+        let mut project = batch("pi", json!([a]));
+        project.leaf = json!("a");
+        project.association = "project".into();
+        let mut e = Entry::default();
+        e.apply(project);
+        assert!(e.view()["context"]["window"].is_null());
     }
     #[test]
     fn claude_updates_one_native_message_without_double_counting_or_inventing_missing_fields() {

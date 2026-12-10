@@ -263,6 +263,10 @@ Read [AGENTS.md](AGENTS.md) and the [work ledger](docs/work-ledger.md) before st
 
 ## Completed work
 
+- [Task 0213: Chat list file links](docs/tasks/done/0213-chat-list-file-links.md) — verified locally, not deployed.
+
+- [Task 0212: Pi configured context capacity](docs/tasks/done/0212-pi-configured-context-capacity.md) — verified locally, not deployed.
+
 - [Task0081: ACP directory layout](docs/tasks/done/0081-acp-directory-layout.md) — deployed; full-width path and compact setup.
 
 - [Task0080: launch modal desktop width](docs/tasks/done/0080-launch-modal-desktop-width.md) — deployed; desktop cap1100px, compact unchanged.

@@ -48,6 +48,20 @@ function tableDirectory(node:HTMLElement):string|undefined{
   if(!/\b(?:in|under|inside|to)\s*$/i.test(prefix))return;
   return filePath(folder,'',true)||undefined;
 }
+function listDirectory(node:HTMLElement,href:string,project:string,literal=false):string|undefined{
+  try{if((literal?href:decodeURIComponent(href.split(/[?#]/,1)[0])).trim().includes('/'))return;}catch{return;}
+  const list=node.closest('li')?.parentElement;
+  if(!list?.matches('ul,ol'))return;
+  const paragraph=list.previousElementSibling;
+  if(paragraph?.tagName!=='P')return;
+  const folders=[...paragraph.querySelectorAll('code')].filter(code=>code.textContent?.endsWith('/'));
+  if(folders.length!==1)return;
+  const folder=folders[0].textContent||'';
+  const [prefix,suffix,extra]=(paragraph.textContent||'').split(folder);
+  if(extra!==undefined||!/^\s*[:.!]?\s*$/.test(suffix||'')||!/\b(?:in|under|inside|to)\s*$/i.test(prefix))return;
+  if(folder.split('/').includes('..'))return;
+  return filePath(folder,project,true)||undefined;
+}
 function resolveFilePath(href:string,files:ChatFileContext,text:string,literal=false,directory?:string):string|null{
   const path=filePath(href,files.project,literal);if(!path||href.startsWith('/')||href.startsWith('~/'))return path;
   const relative=(literal?href:decodeURIComponent(href.split(/[?#]/,1)[0])).replace(/^\.\//,'');
@@ -77,7 +91,7 @@ export function chatMarkdown(text: string,files?:ChatFileContext): HTMLElement {
   for (const link of body.querySelectorAll<HTMLAnchorElement>('a')) {
     const href = link.getAttribute('href') || '';
     if (/^(https?:|mailto:)/i.test(href)) {link.target='_blank';link.rel='noopener noreferrer';continue;}
-    const path=files&&resolveFilePath(href,files,text,false,tableDirectory(link));
+    const path=files&&resolveFilePath(href,files,text,false,tableDirectory(link)??listDirectory(link,href,files.project));
     if(!files||!path){link.removeAttribute('href');continue;}
     link.replaceWith(fileButton(link,files,path));
   }
@@ -86,7 +100,7 @@ export function chatMarkdown(text: string,files?:ChatFileContext): HTMLElement {
     const value=code.textContent||'';
     // Whole, file-like tokens only; don't reinterpret code, URLs or shell paths.
     if(!(/^(?:~\/|\/|\.\.?\/)?[a-z0-9_@+.-]+(?:\/[a-z0-9_@+.-]+)*\.(?:html?|md|markdown|txt|json|jsonl|ya?ml|toml|csv|ts|tsx|js|jsx|py|rs|sh|css|sql|log|svg|png|jpe?g|gif|webp|pdf|mp4|webm|mov|mkv|m4v|avi|mp3|wav|flac|ogg|zip|gz|tar|7z)$/i.test(value)||/^(?:~\/|\/)[^\\\x00-\x1f\x7f]+\.(?:html?|md|txt|json|png|jpe?g|gif|webp|svg|pdf|mp4|webm|mov|mkv|m4v|avi|mp3|wav|flac|ogg|zip|gz|tar|7z)$/i.test(value)))continue;
-    const path=resolveFilePath(value,files,text,true,tableDirectory(code));if(!path)continue;
+    const path=resolveFilePath(value,files,text,true,tableDirectory(code)??listDirectory(code,value,files.project,true));if(!path)continue;
     const button=fileButton(code.cloneNode(true) as HTMLElement,files,path);code.replaceWith(button);
   }
   if(files){const walker=document.createTreeWalker(body,NodeFilter.SHOW_TEXT);const nodes:Text[]=[];while(walker.nextNode()){const n=walker.currentNode as Text;if(!n.parentElement?.closest('pre,code,a,button'))nodes.push(n);}for(const n of nodes){const text=n.data,pattern=/(?:^|[\s(])(\/(?!\/)[^\s<>"'`(),;]+\.(?:html?|md|txt|json|png|jpe?g|gif|webp|pdf|mp4|webm|mov|mkv|m4v|avi|mp3|wav|flac|ogg|zip|gz|tar|7z))(?=$|[\s),.;])/gi;let end=0,matched=false;const fragment=document.createDocumentFragment();for(const m of text.matchAll(pattern)){const start=m.index!+m[0].length-m[1].length,path=resolveFilePath(m[1],files,text,true);if(!path)continue;fragment.append(text.slice(end,start));const label=document.createElement('span');label.textContent=m[1];fragment.append(fileButton(label,files,path));end=start+m[1].length;matched=true;}if(matched){fragment.append(text.slice(end));n.replaceWith(fragment);}}}

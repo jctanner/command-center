@@ -1700,7 +1700,7 @@ def observed_token_metrics(request, observation, chosen, association):
     if not isinstance(code,str) or not chosen:return None
     try:
         namespace={};exec(code,namespace)
-        return namespace['collect'](chosen['path'],observation['kind'],chosen['id'],observation.get('identity'),association,request.get('_token_cursor'),chosen.get('leaf_id',False))
+        return namespace['collect'](chosen['path'],observation['kind'],chosen['id'],observation.get('identity'),association,request.get('_token_cursor'),chosen.get('leaf_id',False),pi_home(observation)/'models.json' if observation['kind']=='pi' and chosen.get('linked') and association=='process' else None)
     except (OSError,ValueError,TypeError,KeyError,RuntimeError):return None
 
 def reply_observation(chosen, kind, known_version=None, page=None):

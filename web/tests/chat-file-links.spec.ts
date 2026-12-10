@@ -148,3 +148,20 @@ test('native send reveals its own pending bubble before a receipt or response',a
   expect(await history.evaluate(e=>e.scrollHeight-e.clientHeight-e.scrollTop)).toBeLessThanOrEqual(2);
  }finally{release();}
 });
+
+for(const width of [1280,393])test(`introduced project-relative list scopes bare file links at ${width}px`,async({page})=>{
+ const folder=join(dir,'var/recordings/frontdoor/build');mkdirSync(folder,{recursive:true});
+ const bytes=Buffer.from([0,1,2,255]);writeFileSync(join(folder,'frontdoor-demo.mp4'),bytes);
+ const messages=[{id:'files',role:'assistant',text:'**Files** are in `var/recordings/frontdoor/build/`:\n- `frontdoor-demo.mp4`: the video.\n- [Transcript](transcript.md)\n- [Explicit path](reports/notes.md)\n\nOutside the list: `outside.md`.'}];
+ await page.setViewportSize({width,height:852});const {reads,traffic}=await fixture(page,{artifacts:true,chatProject:dir,contextMessages:messages,expectedLinks:4});
+ const body=page.locator('[data-message-id=files]');
+ const checkPath=async(label:string,path:string)=>await expect(body.getByRole('button',{name:label,exact:true})).toHaveAttribute('title',`Remote machine › ${path}`);
+ await checkPath('Open Transcript in Files on Remote machine',join(folder,'transcript.md'));
+ await checkPath('Open Explicit path in Files on Remote machine',join(dir,'reports/notes.md'));
+ await checkPath('Open outside.md in Files on Remote machine',join(dir,'outside.md'));
+ await body.getByRole('button',{name:'Open file actions for frontdoor-demo.mp4 on Remote machine',exact:true}).click();
+ const downloadEvent=page.waitForEvent('download');await page.getByRole('menuitem',{name:'Download file'}).click();
+ const download=await downloadEvent;expect(new URL(download.url()).searchParams.get('path')).toBe(join(folder,'frontdoor-demo.mp4'));
+ expect((await import('node:fs')).readFileSync((await download.path())!)).toEqual(bytes);
+ expect(reads).toEqual([]);if(width===393)expect(traffic).toEqual([]);
+});

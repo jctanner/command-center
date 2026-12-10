@@ -9050,6 +9050,10 @@
                   }
                 ]
               },
+              "window_source": {
+                "enum": ["reported", "pi_model_config", null],
+                "description": "Capacity provenance when provided. pi_model_config means the exact model's configured capacity, not a capacity reported by the session."
+              },
               "reported_at": {
                 "type": [
                   "string",

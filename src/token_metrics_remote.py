@@ -1,5 +1,5 @@
 """Numeric-only native usage extraction. Source paths come from verified history discovery."""
-import hashlib,json,os
+import hashlib,json,os,stat
 from datetime import datetime,timezone
 MAX_NUMBER=9007199254740991
 SCAN=512*1024
@@ -90,12 +90,54 @@ def claude_tail(f,size):
         if model is not None and decided:break
     return model,evidence
 
-def collect(path,kind,conversation,instance,association,cursor=None,leaf=False):
+def pi_config_stamp(path):
+    try:
+        info=os.stat(path)
+        if stat.S_ISREG(info.st_mode) and info.st_size<=LINE:
+            return (info.st_dev,info.st_ino,info.st_size,info.st_mtime_ns,info.st_ctime_ns)
+    except OSError:pass
+    return None
+
+def unique_object(pairs):
+    result={}
+    for key,value in pairs:
+        if key in result:raise ValueError('duplicate config key')
+        result[key]=value
+    return result
+
+def pi_config_windows(path,expected):
+    if expected is None:return {}
+    try:
+        with os.fdopen(os.open(path,os.O_RDONLY|os.O_NONBLOCK),'rb') as f:
+            info=os.fstat(f.fileno())
+            if not stat.S_ISREG(info.st_mode) or (info.st_dev,info.st_ino,info.st_size,info.st_mtime_ns,info.st_ctime_ns)!=expected:return {}
+            raw=f.read(LINE+1)
+            if len(raw)>LINE or pi_config_stamp(path)!=expected:return {}
+            config=json.loads(raw,object_pairs_hook=unique_object)
+    except (OSError,ValueError,RecursionError):return {}
+    providers=config.get('providers') if isinstance(config,dict) else None
+    windows={}
+    if not isinstance(providers,dict):return windows
+    for provider,entry in providers.items():
+        models=entry.get('models') if isinstance(entry,dict) else None
+        if not isinstance(models,list):continue
+        for model in models:
+            ident=model.get('id') if isinstance(model,dict) else None
+            if not isinstance(ident,str) or not 0<len(ident)<=200:continue
+            key=(provider,ident)
+            windows[key]=None if key in windows else number(model.get('contextWindow'),True)
+    return windows
+
+def collect(path,kind,conversation,instance,association,cursor=None,leaf=False,pi_models_path=None):
     if kind not in ('codex','claude','pi'):return None
     with open(path,'rb') as f:
         stat=os.fstat(f.fileno());size=stat.st_size
         source=hashlib.sha256(json.dumps([stat.st_dev,stat.st_ino,conversation,instance,kind]).encode()).hexdigest()
         base=dict(source=source,provider=kind,conversation=conversation,instance=instance,association=association,size=size,records=[],complete=False,gap=False,leaf=leaf)
+        config_stamp=pi_config_stamp(pi_models_path) if kind=='pi' and association=='process' and instance and pi_models_path is not None else None
+        if config_stamp is not None:
+            source=hashlib.sha256(json.dumps([source,str(pi_models_path),config_stamp]).encode()).hexdigest()
+            base['source']=source
         cursor=cursor if isinstance(cursor,dict) and cursor.get('source')==source else {}
         offset=cursor.get('offset',0)
         if not isinstance(offset,int) or isinstance(offset,bool) or not 0<=offset<=size:cursor={};offset=0
@@ -136,6 +178,7 @@ def collect(path,kind,conversation,instance,association,cursor=None,leaf=False):
                 base.update(model=model,claude_tail_checked=True)
                 if evidence:base.update(context=evidence[0],recorded_at=evidence[1])
             f.seek(offset);start=offset;last_id=cursor.get('last_id');idle=False;skipping=bool(cursor.get('skipping'))
+            windows=None
             while f.tell()<size and f.tell()-start<SCAN and len(base['records'])<256:
                 position=f.tell();raw=f.readline(LINE+1)
                 if skipping:
@@ -147,7 +190,14 @@ def collect(path,kind,conversation,instance,association,cursor=None,leaf=False):
                 except (ValueError,UnicodeError):base['gap']=True;continue
                 node,gap,last_id=normalized(r,kind,position,last_id)
                 base['gap']=base['gap'] or gap
-                if node:base['records'].append(node)
+                if node:
+                    if config_stamp is not None and node.get('usage') and node.get('model') and node.get('window') is None and node.get('context'):
+                        provider=r['message'].get('provider')
+                        if isinstance(provider,str) and 0<len(provider)<=200:
+                            if windows is None:windows=pi_config_windows(pi_models_path,config_stamp)
+                            capacity=windows.get((provider,node['model']))
+                            if capacity is not None:node['configured_window']=capacity
+                    base['records'].append(node)
             offset=f.tell();base.update(complete=offset>=size or idle,bytes_read=offset-start)
             base['last_id']=last_id;base['skipping']=skipping
         f.seek(max(0,offset-512));anchor_data=f.read(min(offset,512));prefix_length=min(offset,512);f.seek(0);prefix_data=f.read(prefix_length)
