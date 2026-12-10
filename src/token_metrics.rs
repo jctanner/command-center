@@ -75,6 +75,7 @@ struct Batch {
     snapshot: Option<Counts>,
     context: Option<Context>,
     context_invalidated: bool,
+    claude_tail_checked: bool,
     model: Option<String>,
     recorded_at: Option<String>,
     complete: bool,
@@ -103,6 +104,8 @@ struct Entry {
     pi_explicit_leaf: bool,
     snapshot: Option<Counts>,
     context: Option<Node>,
+    claude_tail_checked: bool,
+    claude_tail_context: Option<Node>,
     model: Option<String>,
     reported_at: Option<String>,
     leaf: Option<String>,
@@ -158,6 +161,22 @@ impl Entry {
                 self.model = valid_model(b.model);
             }
             return;
+        }
+        if self.provider == "claude" && b.claude_tail_checked {
+            self.claude_tail_checked = true;
+            self.claude_tail_context = b.context.and_then(|c| {
+                Some(Node {
+                    usage: Some(Counts {
+                        total: Some(c.used.filter(|v| *v <= MAX)?),
+                        ..Default::default()
+                    }),
+                    window: c.window.filter(|v| *v > 0 && *v <= MAX),
+                    recorded_at: Some(b.recorded_at.filter(|v| {
+                        !v.is_empty() && v.len() <= 64 && !v.chars().any(char::is_control)
+                    })?),
+                    ..Default::default()
+                })
+            });
         }
         let mut scanned_claude_model = None;
         for mut node in b.records.drain(..) {
@@ -336,7 +355,13 @@ impl Entry {
         } else {
             Counts::default()
         };
-        let context = if complete { self.context() } else { None };
+        let context = if self.provider == "claude" && self.claude_tail_checked {
+            self.claude_tail_context.as_ref()
+        } else if complete {
+            self.context()
+        } else {
+            None
+        };
         let note = if self.limited {
             "Session exceeds bounded accounting capacity; totals unknown"
         } else if self.gap {
@@ -510,6 +535,28 @@ mod tests {
         e.apply(b);
         assert!(e.view()["context"]["used"].is_null());
     }
+    #[test]
+    fn claude_context_survives_accounting_gap_but_not_loss_of_tail_evidence() {
+        let mut e = Entry::default();
+        let mut b = batch("claude", json!([node("old", 100)]));
+        b.gap = true;
+        b.claude_tail_checked = true;
+        b.context = Some(Context {
+            used: Some(135),
+            window: Some(1000),
+        });
+        b.recorded_at = Some("2026-12-10T00:00:00Z".into());
+        e.apply(b);
+        assert_eq!(e.view()["context"]["used"], 135);
+        assert_eq!(e.view()["context"]["window"], 1000);
+        assert!(e.view()["session"]["total"].is_null());
+        assert!(e.view()["limited"].as_bool().unwrap());
+        let mut newer = batch("claude", json!([]));
+        newer.claude_tail_checked = true;
+        e.apply(newer);
+        assert!(e.view()["context"]["used"].is_null());
+    }
+
     #[test]
     fn claude_tail_model_is_independent_of_incomplete_token_accounting() {
         let mut e = Entry::default();

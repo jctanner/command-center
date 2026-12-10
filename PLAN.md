@@ -8,6 +8,7 @@ Read [AGENTS.md](AGENTS.md) and the [work ledger](docs/work-ledger.md) before st
 - [Milestone 0001: maintainable project records](docs/milestones/0001-maintainable-project-records.md) — complete.
 
 ## Active work
+- [Task 0211: Claude usage with incomplete history](docs/tasks/done/0211-claude-context-with-incomplete-history.md) — verified locally, not deployed.
 - [Task 0210: Whiteboard locks](docs/tasks/done/0210-whiteboard-locks.md) — verified locally, not deployed.
 - [Task 0209: Assistant Markdown accents](docs/tasks/done/0209-chat-markdown-accents.md) — verified locally, not deployed.
 - [Task 0208: ACP chat parity](docs/tasks/done/0208-acp-chat-parity.md) — verified locally, not deployed.

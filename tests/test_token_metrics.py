@@ -41,6 +41,16 @@ class Usage(unittest.TestCase):
   usage=dict(input=2,output=3,cacheRead=5,cacheWrite=0,totalTokens=10)
   self.write(dict(type='session',version=3,id='session',cwd='/project'),dict(type='message',id='a',parentId=None,message=dict(role='assistant',content='PRIVATE',usage=usage)),dict(type='compaction',id='compact',parentId='a',summary='SECRET SUMMARY',tokensBefore=500,usage=usage),dict(type='message',id='branch',parentId='a',message=dict(role='user',content='OTHER BRANCH')))
   result=self.collect('pi',leaf='branch');self.assertEqual(result['leaf'],'branch');self.assertEqual(result['records'][1]['usage']['total'],10);self.assertTrue(result['records'][2]['invalidate']);self.assertEqual(result['records'][3]['parent'],'a');self.assertNotIn('PRIVATE',json.dumps(result));self.assertNotIn('SECRET SUMMARY',json.dumps(result))
+ def test_claude_tail_reports_context_after_gap_and_stops_at_compaction(self):
+  self.path.write_text('invalid JSON\n'+json.dumps(self.claude())+'\n')
+  first=self.collect()
+  self.assertTrue(first['gap']);self.assertTrue(first['claude_tail_checked'])
+  self.assertEqual(first['context'],{'used':135,'window':None})
+  with self.path.open('a')as f:f.write(json.dumps({'type':'system','subtype':'compact_boundary'})+'\n')
+  next_batch=self.collect(cursor=first['cursor'])
+  self.assertTrue(next_batch['claude_tail_checked'])
+  self.assertNotIn('context',next_batch)
+
  def test_claude_tail_finds_reported_model_before_usage_catches_up(self):
   report=self.claude('recent');report['message']['model']='recent-model';report['message'].pop('usage')
   sidechain=self.claude('sidechain');sidechain['isSidechain']=True

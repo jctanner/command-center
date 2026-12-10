@@ -12,19 +12,20 @@ export class AgentTokenMetrics{
   const prefix=stale?'Last observed · ':data?.association==='project'?'Selected history · ':'';
   const context=valid(used)?`Context ${tokenNumber(used)}${valid(window)&&window>0?` / ${tokenNumber(window)} (${percent}%)`:''}`:'';
   const total=valid(data?.session?.total)?`${tokenNumber(data?.session.total)} tokens`:'';
-  if(this.detail)this.summary.textContent=prefix+([context,total].filter(Boolean).join(' · ')||'Usage unreported');
+  const unavailable=data?.limited?'Incomplete usage history':'Usage unreported';
+  if(this.detail)this.summary.textContent=prefix+([context,total].filter(Boolean).join(' · ')||unavailable);
   else{
-    this.cardContext.textContent=prefix+(context||'Usage unreported');
+    this.cardContext.textContent=prefix+(context||unavailable);
     this.cardContext.dataset.known=String(percent!==null);
     this.cardContext.style.setProperty('--context-fill',`${Math.min(100,percent||0)}%`);
     this.cardContext.dataset.level=percent!==null&&percent>=90?'high':percent!==null&&percent>=70?'medium':'normal';
     this.cardContext.setAttribute('role',percent===null?'note':'meter');
-    this.cardContext.setAttribute('aria-label',prefix+(context||'Context usage unreported'));
+    this.cardContext.setAttribute('aria-label',prefix+(context||(data?.limited?unavailable:'Context usage unreported')));
     for(const [key,value] of Object.entries({'aria-valuemin':'0','aria-valuemax':'100','aria-valuenow':String(Math.min(100,percent||0)),'aria-valuetext':context})){
       if(percent===null)this.cardContext.removeAttribute(key);else this.cardContext.setAttribute(key,value);
     }
   }
-  this.summary.setAttribute('aria-label',`${prefix}${context||'Context usage unreported'}; ${this.detail?(total||'Session total unreported'):''}${valid(used)&&!valid(window)?'; context capacity unreported':''}`);
+  this.summary.setAttribute('aria-label',`${prefix}${context||(data?.limited?unavailable:'Context usage unreported')}; ${this.detail?(total||'Session total unreported'):''}${valid(used)&&!valid(window)?'; context capacity unreported':''}`);
   this.element.dataset.stale=String(stale);this.meter.hidden=!this.detail||percent===null;this.meter.value=Math.min(100,percent||0);this.meter.title=percent===null?'Context window not reported':`${percent}% of the provider-reported window (last reported request)`;
   this.element.title=stale?'Connection unavailable; these are last-observed counters.':[data?.note||'No provider-reported token metrics available for this agent.',valid(used)&&!valid(window)?'Context capacity is unreported; no limit is inferred.':''].filter(Boolean).join(' ');
   const counts=data?.session;const values:[string,unknown][]=[['Session total',counts?.total],['Input'+(data?.input_includes_cache?' (includes cache read)':''),counts?.input],['Output',counts?.output],['Cache read'+(data?.input_includes_cache?' (included in input)':''),counts?.cached_input],['Cache write',counts?.cache_write],['Reasoning (included in output)',counts?.reasoning_output]];
