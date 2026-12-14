@@ -23,6 +23,12 @@ test('Gordon renders standalone states, accepts sample replies and honors reduce
   for(let i=0;i<data.length;i+=40)checksum+=data[i]*i;
   return checksum;
  });
+ const counts=()=>page.locator('#agents button').evaluateAll(btns=>btns.map(b=>b.querySelectorAll('svg').length));
+ expect(await counts()).toEqual([1,2,3,4,5]);
+ await page.keyboard.press('2');
+ expect(await counts()).toEqual([3,4,5,6,7]);
+ await page.screenshot({path:'/tmp/cc227-swarms.png'});
+ await page.keyboard.press('1');
  const idle=await sample();
  await page.waitForTimeout(150);
  expect(await sample()).toBe(idle);

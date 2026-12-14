@@ -1,4 +1,4 @@
-import {butterfly} from './butterfly';
+import {Swarm} from './butterfly';
 import {Gordon,type Mode} from './gordon';
 
 const states:[Mode,string,string,string][]=[
@@ -32,12 +32,12 @@ const butterflies=agents.map((name,i)=>{
  b.onpointerenter=b.onfocus=()=>{hover=i;showTip()};
  b.onpointerleave=b.onblur=()=>{hover=-1;tip.hidden=true};
  b.onclick=()=>select(2,i);
- return {b,flutter:butterfly(b,i%2===1,i/agents.length)};
+ return {b,swarm:new Swarm(b,i%2===1,i/agents.length)};
 });
 function showTip(){
  if(hover<0)return;
  tip.hidden=false;
- tip.textContent=agents[hover]+' · '+(hover===target&&active===3?'Needs you':'Working');
+ tip.textContent=agents[hover]+' · '+(hover===target&&active===3?'Needs you':active===1?'Working':active===5?'Offline':'Idle');
  positionTip();
 }
 const positions=agents.map(()=>({x:0,y:0}));
@@ -54,16 +54,21 @@ function select(index:number,agent=target){
  controls.forEach((b,i)=>b.setAttribute('aria-pressed',String(i===index)));
  document.querySelector('h2')!.textContent=title;
  document.querySelector('#caption')!.textContent=caption.replace('@',agents[agent]);
+ butterflies.forEach(({swarm,b},i)=>{
+  const state=mode==='thinking'?'working':mode==='waiting'&&target===i?'waiting':mode==='offline'?'offline':'idle';
+  swarm.update(state,i/agents.length);
+  b.style.opacity=state==='offline'?'.48':'1';
+ });
  scene.set(mode,target);draw(0,paused);showTip();
 }
-let elapsed=0;
+
 function draw(dt:number,still=false){
  const points=scene.draw(dt,still,true);
- elapsed+=dt;
- butterflies.forEach(({b,flutter},i)=>{
-  flutter(elapsed,active===1);
+
+ butterflies.forEach(({b,swarm},i)=>{
+  swarm.draw(dt,size<540);
   const pos=positions[i];
-  pos.x=points[i].x*size/600;pos.y=points[i].y*size/600;
+  if(active!==5||dt===0){pos.x=points[i].x*size/600;pos.y=points[i].y*size/600;}
   b.style.transform='translate('+pos.x+'px,'+pos.y+'px)';
  });
  positionTip();

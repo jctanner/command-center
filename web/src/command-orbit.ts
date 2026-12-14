@@ -1,10 +1,10 @@
 import {Gordon} from './gordon';
 import type {QueueTarget} from './queue';
-import {butterfly} from './butterfly';
+import {Swarm} from './butterfly';
 
 type Agent={name:string;machine:string;state:string;runtime?:number|null;fill?:number;target:QueueTarget};
 type Host={id:string;connection_revision:string;error?:string;limited:boolean;items:{pane:string;attention?:{instance:string}}[]};
-type Flight={agent:Agent;button:HTMLButtonElement;phase:number;seed:number;flutter:ReturnType<typeof butterfly>};
+type Flight={agent:Agent;button:HTMLButtonElement;phase:number;seed:number;swarm:Swarm;frozenAt?:number};
 const tau=2*Math.PI;
 const needsInput=(s:string)=>s==='approval'||s==='awaiting_trust';
 const key=(t:QueueTarget)=>JSON.stringify([t.host,t.connection,t.session,t.window,t.pane,t.instance]);
@@ -81,7 +81,7 @@ export class CommandOrbit {
     const seed=Math.random(),phase=initial?(.38+tau*this.flights.size/current.size)%tau:nextPhase(this.flights);
     const orange=orangeCount*2<this.flights.size;
     if(orange)orangeCount++;
-    flight={agent,button,seed,phase,flutter:butterfly(button,orange,seed)};
+    flight={agent,button,seed,phase,swarm:new Swarm(button,orange,seed)};
     this.flights.set(id,flight);
     // Hold targets steady while aiming. A parked pointer must not stop the orbit.
     button.onpointermove=button.onpointerdown=()=>{this.holdUntil=performance.now()+1200};
@@ -97,7 +97,9 @@ export class CommandOrbit {
    b.title=[agent.name,agent.machine,status,agent.fill==null?'':Math.round(agent.fill*100)+'% context'].filter(Boolean).join(' · ');
    b.setAttribute('aria-label',b.title);b.dataset.name=agent.name;
    b.disabled=unavailable;b.dataset.waiting=String(input);b.dataset.state=agent.state;
-   b.style.setProperty('--span',(26+20*(agent.fill??0))+'px');
+   if(unavailable)flight.frozenAt??=this.elapsed;
+   else flight.frozenAt=undefined;
+   flight.swarm.update(unavailable?'offline':input?'waiting':agent.state==='working'?'working':'idle',agent.fill);
   }
   this.label.textContent=[current.size+(current.size===1?' agent':' agents'),working+' working',waiting?waiting+' awaiting input':'',
    offline?offline+' offline':'',hosts.some(h=>h.error||h.limited)?'Partial inventory':''].filter(Boolean).join(' · ');
@@ -122,20 +124,22 @@ export class CommandOrbit {
  private paint(dt:number,still:boolean){
   this.scene.draw(dt,still);
   if(performance.now()>this.holdUntil&&!this.field.contains(document.activeElement))this.elapsed+=Math.min(dt,.065);
-  const halfWidth=Math.max(0,this.width/2-30),halfHeight=Math.max(0,this.height/2-47);
+  const compact=this.width<720||this.height<360;
+  const halfWidth=Math.max(0,this.width/2-(compact?34:48)),halfHeight=Math.max(0,this.height/2-(compact?54:66));
+  this.field.classList.toggle('compact-swarms',compact);
   const limit=Math.max(0,this.width/2-60);
   const inner=this.size*.40;
-  for(const {agent,button,phase,seed,flutter} of this.flights.values()){
+  for(const {agent,button,phase,seed,swarm,frozenAt} of this.flights.values()){
    // Spread the first day across the available extra space. Jitter stays fixed across polls.
    const age=Math.min(1,Math.log1p(Math.max(0,agent.runtime??0)/600)/Math.log(145));
    const lane=.22+seed*.32+age*.46;
    const radius=(max:number)=>Math.min(max,inner+Math.max(0,max-inner)*lane);
-   const angle=phase+this.elapsed*.055;
+   const angle=phase+(frozenAt??this.elapsed)*.055;
    const dx=radius(halfWidth)*Math.cos(angle),dy=radius(halfHeight)*Math.sin(angle);
    button.style.transform='translate('+dx+'px,'+dy+'px)';
    button.style.setProperty('--offset',Math.max(-limit,Math.min(limit,dx))-dx+'px');
    if(button.dataset.top!==String(dy<0))button.dataset.top=String(dy<0);
-   flutter(this.elapsed,agent.state==='working');
+   swarm.draw(dt,compact);
   }
  }
 }

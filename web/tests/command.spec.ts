@@ -173,7 +173,9 @@ test('Command hosts native and ACP chats, keeps worker drafts and refuses replac
  await page.setViewportSize({width:1440,height:900});
  await select.selectOption({label:'CC-coordinator.pi · Machine'});
  await expect(composer).toHaveValue(new RegExp(id));
- await pane.getByRole('button',{name:'Worker · Machine · Working'}).press('Enter');
+ const workerSwarm=pane.getByRole('button',{name:'Worker · Machine · Working'});
+ await expect(workerSwarm.locator('svg')).toHaveCount(3); // Unknown context plus two for work.
+ await workerSwarm.press('Enter');
  await expect(page.locator('#queue-pane .queue-card.selected')).toContainText('Worker');
  await expect(composer).toHaveValue('Private worker draft');
  await expect(page.locator('#queue-pane .cmd-orbit')).toHaveCount(0);
@@ -239,8 +241,15 @@ test('Gordon keeps butterflies through idle and partial scans, sizes by context 
  const pane=page.locator('#command-pane'),all=pane.locator('.cmd-butterfly');
  await expect(all).toHaveCount(11);
  const atlas=pane.locator('[data-name=Atlas]'),vega=pane.locator('[data-name=Vega]');
- await expect(atlas.locator('svg')).toHaveCSS('width','26px');
- await expect(vega.locator('svg')).toHaveCSS('width','46px');
+ // Atlas is working at 0%. The remaining fixtures increase in 10% steps.
+ await expect.poll(()=>all.evaluateAll(bs=>bs.map(b=>b.querySelectorAll('svg').length))).toEqual([3,1,2,2,3,3,4,4,5,5,5]);
+ const core=pane.locator('[data-name=Nova] .swarm-core');
+ await expect(core).toBeVisible();
+ const styles=()=>core.evaluate(c=>c.style.transform);
+ const still=await styles();
+ await page.waitForTimeout(150);
+ expect(await styles()).toBe(still);
+ expect(await vega.locator('svg').evaluateAll(nodes=>new Set(nodes.map(n=>n.style.color)).size)).toBe(2);
  await expect(pane.locator('[data-hue=orange]')).toHaveCount(5);
  await expect(pane.locator('[data-hue=blue]')).toHaveCount(6);
  const offset=()=>atlas.evaluate(b=>Math.abs(b.getBoundingClientRect().x+21-innerWidth/2));
@@ -250,13 +259,27 @@ test('Gordon keeps butterflies through idle and partial scans, sizes by context 
  workers[0].token_metrics.context.used=75;
  await refresh.click();
  await expect(atlas).toHaveAttribute('data-state','ready');
- await expect(atlas.locator('svg')).toHaveCSS('width','41px');
+ await expect(atlas.locator('svg')).toHaveCount(4);
  expect(await offset()).toBeGreaterThan(young+400);
  expect(await offset()).toBeGreaterThan(1000);
- await page.screenshot({path:'/tmp/cc226-wide.png'});
+ const center=await offset();
+ workers[0].token_metrics.context.used=80;
+ workers[0].activity.state='working';
+ await refresh.click();
+ await expect(atlas.locator('svg')).toHaveCount(7);
+ expect(await offset()).toBeCloseTo(center);
+ await page.screenshot({path:'/tmp/cc227-wide.png'});
+ await page.emulateMedia({reducedMotion:'no-preference'});
+ await expect.poll(styles).not.toBe(still);
  host.limited=true;host.items=workers.slice(1);
  await refresh.click();
  await expect(atlas).toBeDisabled();
+ await expect(atlas.locator('svg')).toHaveCount(5);
+ const pose=()=>atlas.evaluate(el=>[el.style.transform,el.innerHTML]);
+ const frozen=await pose();
+ const pulse=await styles();
+ await expect.poll(styles).not.toBe(pulse);
+ expect(await pose()).toEqual(frozen);
  await expect(all).toHaveCount(11);
  host.limited=false;
  await refresh.click();
@@ -264,5 +287,5 @@ test('Gordon keeps butterflies through idle and partial scans, sizes by context 
  await expect(all).toHaveCount(10);
  await page.setViewportSize({width:393,height:852});
  await expect(vega).toBeInViewport();
- await page.screenshot({path:'/tmp/cc226-phone.png'});
+ await page.screenshot({path:'/tmp/cc227-phone.png'});
 });

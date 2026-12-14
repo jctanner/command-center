@@ -8,7 +8,8 @@ Read [AGENTS.md](AGENTS.md) and the [work ledger](docs/work-ledger.md) before st
 - [Milestone 0001: maintainable project records](docs/milestones/0001-maintainable-project-records.md) — complete.
 
 ## Active work
-- [Task 0226: Gordon butterflies](docs/tasks/done/0226-gordon-butterflies.md) — verified locally, not deployed.
+- [Task 0227: Gordon butterfly swarms](docs/tasks/done/0227-gordon-swarms.md) — verified locally.
+- [Task 0226: Gordon butterflies](docs/tasks/done/0226-gordon-butterflies.md) — deployed in 0e72133.
 - [Task 0225: Gordon rotation](docs/tasks/done/0225-gordon.md) — deployed in 60a4ff4.
 - [Task 0224: Sole coordinator selection](docs/tasks/done/0224-sole-coordinator.md) — deployed in 2ae0adb.
 - [Task 0223: Command scrollback](docs/tasks/done/0223-command-scrollback.md) — deployed in 114566a.
