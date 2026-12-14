@@ -113,7 +113,7 @@ test('Command hosts native and ACP chats, keeps worker drafts and refuses replac
   const n=new URL(r.request().url()).searchParams.get('pane')?.slice(1);
   return r.fulfill({json:{instance:'process-'+n,provider:'pi',project:'/fixture',context:'',conversations:[],messages:[{id:'message'+n,role:'assistant',text:n==='2'?'I reviewed the release checklist.':'Worker conversation',timestamp:'2026-12-14T12:00:00Z'}],association:'none',send_available:true,message_token:'token-'+n,attention:false}});
  });
- await page.route('**/acp/broker?*',r=>r.fulfill({json:{state:'ready',instance:'broker-instance',messages:[{id:'a',role:'assistant',text:'Claude report'}],tools:[],receipts:[],permissions:[],activity:claude.activity,read_state:claude.attention}}));
+ await page.route('**/acp/broker?*',r=>r.fulfill({json:{state:'ready',instance:'broker-instance',messages:Array.from({length:45},(_,i)=>({id:'a'+i,role:'assistant',text:'Claude report '+i})),tools:[],receipts:[],permissions:[],activity:claude.activity,read_state:claude.attention}}));
  // Keep the stream pending. EOF correctly disconnects the selected coordinator.
  await page.route('**/acp/broker/events?*',()=>{});
  const sends:{token:string;text:string}[]=[];
@@ -161,6 +161,16 @@ test('Command hosts native and ACP chats, keeps worker drafts and refuses replac
  await expect(pane.locator('.agent-history')).toContainText('Claude report');
  await expect(pane.locator('canvas')).toBeVisible();
  await expect(composer).toHaveValue('');
+ const scrollback=pane.locator('.agent-history');
+ for(const [width,height,min,max] of [[1440,900,120,140],[3840,2160,650,850],[2560,1440,350,450],[393,852,120,140]]){
+  await page.setViewportSize({width,height});
+  const visible=await scrollback.evaluate(el=>el.clientHeight);
+  expect(visible).toBeGreaterThanOrEqual(min);
+  expect(visible).toBeLessThanOrEqual(max);
+  await expect(composer).toBeInViewport();
+  await expect(pane.locator('canvas')).toBeInViewport();
+ }
+ await page.setViewportSize({width:1440,height:900});
  await select.selectOption({label:'CC-coordinator.pi · Machine'});
  await expect(composer).toHaveValue(new RegExp(id));
  await pane.getByRole('button',{name:'Worker · Machine · Working'}).press('Enter');

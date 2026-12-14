@@ -31,6 +31,9 @@
 #command-pane .cmd-main:not(.full-history) .queue-detail>:not(.cmd-orbit,.acp-integrated-chat),
 #command-pane .cmd-main:not(.full-history) .acp-integrated-chat>:not(.cmd-orbit) {width:min(100%,800px);margin-inline:auto}
 #command-pane .cmd-main:not(.full-history) .agent-history {flex:0 1 auto;max-height:min(17dvh,130px);padding:4px 0;scrollbar-width:thin;mask-image:linear-gradient(transparent,#000 7px)}
+@media (min-width:721px) and (min-height:900px) {
+ #command-pane .cmd-main:not(.full-history) .agent-history {max-height:min(38dvh,50dvh - 320px)}
+}
 #command-pane .cmd-main:not(.full-history) .agent-message {border:0;background:transparent;padding:4px 8px;margin:0;color:var(--cc-text);font-size:14px}
 #command-pane .cmd-main:not(.full-history) .agent-message.user {width:fit-content;max-width:90%;margin-left:auto;background:var(--cc-raised);border-radius:14px;padding:5px 12px}
 #command-pane .cmd-main:not(.full-history) .agent-message>small:first-child {display:none}
