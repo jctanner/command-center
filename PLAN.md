@@ -8,6 +8,9 @@ Read [AGENTS.md](AGENTS.md) and the [work ledger](docs/work-ledger.md) before st
 - [Milestone 0001: maintainable project records](docs/milestones/0001-maintainable-project-records.md) — complete.
 
 ## Active work
+- [Task 0222: Command focus view](docs/tasks/done/0222-command-focus.md) — verified locally, not deployed.
+- [Task 0221: Parallax rotation](docs/tasks/done/0221-parallax-rotation.md) — preview updated.
+- [Task 0220: Parallax motion study](docs/tasks/done/0220-parallax.md) — standalone preview available.
 - [Task 0219: Command chat](docs/tasks/done/0219-command-chat.md) — verified locally, not deployed.
 - [Task 0218: Command decision inbox](docs/tasks/done/0218-command.md) — verified locally, not deployed.
 - [Task 0211: Claude usage with incomplete history](docs/tasks/done/0211-claude-context-with-incomplete-history.md) — verified locally, not deployed.

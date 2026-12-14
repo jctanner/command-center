@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#070b14">
+<title>Parallax · Command Center</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;color:#e7f2ff;background:#070b14;font:15px/1.4 system-ui,sans-serif;min-height:100dvh;display:flex;flex-direction:column}
+header,footer{display:flex;align-items:center;gap:12px;padding:18px clamp(14px,4vw,65px)}
+header{border-bottom:1px solid #c9e3ff12}
+h1{font-size:17px;letter-spacing:.02em;margin:0;font-weight:570}
+header small,.counter,footer{font:11px/1.5 ui-monospace,monospace;letter-spacing:.12em;text-transform:uppercase;color:#8198b1}
+header small{border-left:1px solid #293442;padding-left:14px}
+header strong{color:#91d8ff;font-size:26px;line-height:1;font-weight:400}
+button{font:inherit;cursor:pointer;background:transparent;border:1px solid transparent;color:#a6b5cc;padding:9px 13px;border-radius:9px;transition:color .15s,background .15s;min-height:40px}
+button:hover{color:white;background:#19273a}
+button:focus-visible{outline:2px solid #79d5ff;outline-offset:2px}
+button[aria-pressed=true]{color:#d5f3ff;border-color:#79c5ff50;background:#6fb7ff19}
+header button{font-size:13px;border-color:#abc5ff26}
+#scale{margin-left:auto}
+#pause{min-width:82px}
+main{flex:1;display:grid;justify-items:center;align-content:center;text-align:center;padding:6px 14px 18px;background:radial-gradient(ellipse 47% 47% at 50% 41%,#101f36,transparent)}
+#stage{position:relative;width:min(92vw,calc(100dvh - 285px),780px);min-width:min(320px,92vw);aspect-ratio:1}
+canvas{position:absolute;inset:0;width:100%;height:100%}
+#stage.compact canvas{width:min(100%,300px);height:auto;aspect-ratio:1;margin:auto}
+#stage.compact:before{content:"";position:absolute;inset:0;margin:auto;width:min(100%,306px);height:min(100%,306px);border:1px solid #9fbada28;border-radius:16px}
+#agents button{position:absolute;left:50%;top:50%;margin:-21px;width:42px;height:42px;border-radius:50%;padding:0}
+#agents button:hover,#agents button:focus-visible{background:#ffffff0b;border-color:#cef4ff60}
+#tip{position:absolute;transform:translate(-50%,-100%);border:1px solid #324662;background:#101a2a;box-shadow:0 6px 16px #0005;font-size:13px;padding:8px 12px;border-radius:8px;pointer-events:none;white-space:nowrap;z-index:1}
+h2{font-size:clamp(22px,3vw,29px);font-weight:500;letter-spacing:-.035em;margin:0}
+#caption{color:#98adc6;margin:6px 0 22px;font-size:14px;min-height:22px}
+nav{display:flex;gap:4px;border-radius:14px;padding:5px;background:#0e1624;border:1px solid #a5c6ff1f;font-size:14px}
+nav button{display:flex;align-items:center;justify-content:center;gap:7px}
+nav svg{width:16px;height:16px;stroke:currentColor;stroke-linejoin:round;stroke-linecap:round;stroke-width:1.5;fill:none}
+footer{justify-content:space-between;letter-spacing:.06em;font-size:10px;flex-wrap:wrap}
+footer span:first-child:before{content:'✦';color:#91d8ff;margin-right:7px}
+@media(max-width:720px){
+ header{gap:6px;padding:12px}header small{display:none}header button{padding:5px 9px}
+ nav{display:grid;grid-template-columns:repeat(3,1fr);width:min(100%,410px);font-size:13px}
+ nav button{padding:7px 4px;gap:4px;min-height:44px}
+ #caption{min-height:40px;max-width:320px;margin-bottom:12px}
+ footer{justify-content:center;padding:8px 8px 14px}footer span:last-child{display:none}
+}
+</style></head>
+<body>
+<header><strong aria-hidden="true">⌘</strong><h1>Parallax</h1><small>Command Center &nbsp; / &nbsp; Motion study</small>
+<button id="scale" aria-pressed="false">Sidebar size</button><button id="pause">Pause</button></header>
+<main>
+<div id="stage"><canvas aria-hidden="true"></canvas><div id="agents" role="group" aria-label="Sample agents"></div><div id="tip" hidden></div></div>
+<div aria-live="polite"><h2></h2><p id="caption"></p></div>
+<nav aria-label="Simulate coordinator activity"></nav>
+</main>
+<footer><span>Simulated agents · Select a star to hear from it</span><span>1 – 6 &nbsp; States &nbsp; / &nbsp; Space &nbsp; Pause</span></footer>
+<script type="module" src="/src/parallax-demo.ts"></script></body></html>

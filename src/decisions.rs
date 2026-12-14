@@ -41,7 +41,19 @@ enum Kind {
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+struct Comparison {
+    label: String,
+    values: Vec<String>,
+}
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Brief {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    request: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    recommended_index: Option<usize>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    comparison: Vec<Comparison>,
     kind: Kind,
     question: String,
     context: String,
@@ -114,6 +126,27 @@ impl Brief {
         check(&self.context, 1200)?;
         check(&self.source, 512)?;
         check(&self.recommendation, 500)?;
+        if let Some(request) = &self.request {
+            check(request, 600)?;
+        }
+        if self
+            .recommended_index
+            .is_some_and(|i| i >= self.options.len())
+        {
+            return Err(bad("Recommended choice is out of range"));
+        }
+        if self.comparison.len() > 4 {
+            return Err(bad("At most four comparisons"));
+        }
+        for row in &self.comparison {
+            check(&row.label, 60)?;
+            if row.values.len() != self.options.len() || self.options.is_empty() {
+                return Err(bad("Supply one comparison value per option"));
+            }
+            for value in &row.values {
+                check(value, 160)?;
+            }
+        }
         if self.options.len() > 5 {
             return Err(bad("At most five choices"));
         }
@@ -283,6 +316,25 @@ async fn history(
 mod tests {
     use super::*;
     #[test]
+    fn comparison_columns_must_match_choices() {
+        let mut brief: Brief = serde_json::from_value(serde_json::json!({
+         "kind":"decision","source":"test","question":"Pick?","options":["A","B"],
+         "context":"Two options","recommendation":"A"
+        }))
+        .unwrap();
+        assert!(brief.validate().is_ok());
+        brief.comparison.push(Comparison {
+            label: "Time".into(),
+            values: vec!["1h".into()],
+        });
+        assert!(brief.validate().is_err());
+        brief.comparison[0].values.push("2h".into());
+        brief.recommended_index = Some(2);
+        assert!(brief.validate().is_err());
+        brief.recommended_index = Some(0);
+        assert!(brief.validate().is_ok());
+    }
+    #[test]
     fn decisions_preserve_answers_and_reject_stale_or_duplicate_work() {
         let mut db = Connection::open_in_memory().unwrap();
         init(&db).unwrap();
@@ -299,6 +351,9 @@ mod tests {
                 Action::Create {
                     topic: "demo".into(),
                     brief: Brief {
+                        request: None,
+                        comparison: vec![],
+                        recommended_index: None,
                         kind: Kind::Review,
                         question: "Which?".into(),
                         context: "Two demos".into(),

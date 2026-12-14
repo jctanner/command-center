@@ -1,10 +1,12 @@
+import {CommandOrbit} from './command-orbit';
+import type {QueueTarget} from './queue';
 
 import './command.css';
 
 type Decision = {
  id:string; topic:string; revision:number; actor:string; updated_at:number;
  status:'open'|'snoozed'|'answered'|'applied'|'superseded';
- brief:{kind:'decision'|'review';question:string;context:string;source:string;options:string[];recommendation:string};
+ brief:{request?:string;comparison?:{label:string;values:string[]}[];recommended_index?:number;kind:'decision'|'review';question:string;context:string;source:string;options:string[];recommendation:string};
  answer?:string; evidence?:string; until?:number;
 };
 function el<K extends keyof HTMLElementTagNameMap>(tag:K,text='',cls=''){
@@ -36,10 +38,19 @@ export class CommandWorkspace {
  private queue=document.getElementById('queue-pane')!;
  private anchor=document.createComment('Agents');
  private main=el('div','','cmd-main');
- private panel=el('div','','cmd-panel');
- private sidebar=el('div','','cmd-sidebar');
- private toggle=button('Decisions',()=>this.sidebar.classList.toggle('expanded'));
- private collapse=button('Decision',()=>this.expand(this.detail.hidden));
+ readonly orbit:CommandOrbit;
+ private panel=el('dialog','','cmd-panel');
+ private toggle=button('Decisions',()=>this.showDecisions());
+ private history=button('History',()=>this.showHistory(!this.full));
+ private full=false;
+ private initialized=false;
+ private close=button('Close',()=>this.panel.close());
+ private back=button('All decisions',()=>this.showDecisions());
+ private error=el('div','','cmd-status');
+ private motion=button('Pause',()=>{
+  const paused=this.motion.textContent==='Pause';
+  this.motion.setAttribute('aria-pressed',String(paused));this.orbit.setPaused(paused);this.motion.textContent=paused?'Play':'Pause';
+ });
  private preferred='';
  private active=false;
  private visible=false;
@@ -55,7 +66,8 @@ export class CommandWorkspace {
  private shelf=0;
  private signature='';
  private listSignature='';
- constructor(prompts:(button:HTMLButtonElement)=>void,select:()=>void,private refreshQueue:()=>void){
+ constructor(prompts:(button:HTMLButtonElement)=>void,select:()=>void,private refreshQueue:()=>void,openAgent:(target:QueueTarget)=>void){
+  this.orbit=new CommandOrbit(openAgent);
   const bar=el('div','','cmd-bar'),body=el('div','','cmd-body');
   const live=button('Live prompts',()=>prompts(live));
   this.queue.before(this.anchor);
@@ -67,28 +79,56 @@ export class CommandWorkspace {
    try{localStorage.setItem('cc.command.coordinator',this.preferred)}catch{}
    select();
   };
-  bar.append(this.toggle,this.chats,live,button('Refresh',()=>{this.refresh();this.refreshQueue()}));
-  this.sidebar.append(this.list);
+  bar.append(this.chats,this.toggle,this.history,live,this.motion,button('Refresh',()=>{this.refresh();this.refreshQueue()}));
   this.toggle.setAttribute('aria-label','Toggle decisions');
+  this.motion.title='Pause or resume Parallax';
   this.detail.className='cmd-brief';
-  this.collapse.className='cmd-collapse';
   const heading=el('div','','cmd-panel-heading');
-  heading.append(this.collapse,this.ask);
-  this.panel.append(heading,this.detail);
-  this.main.append(this.panel);
-  body.append(bar,this.sidebar,this.main);this.root.append(this.status,body);
+  heading.append(this.back,this.ask,this.close);
+  this.panel.setAttribute('aria-label','Decisions');
+  this.error.setAttribute('role','status');
+  this.panel.append(heading,this.error,this.list,this.detail);
+  this.panel.onclose=()=>{this.main.classList.remove('reviewing');this.syncOrbit()};
+  this.main.append(this.orbit.element);
+  body.append(bar,this.main);this.root.append(this.status,body,this.panel);
+ }
+ private syncOrbit(){
+  this.orbit.setVisible(this.visible&&!this.full&&!this.panel.open);
+ }
+ private showHistory(value:boolean){
+  const history=this.queue.querySelector<HTMLElement>('.agent-history');
+  const bottom=history&&history.scrollHeight-history.clientHeight-history.scrollTop<60;
+  this.full=value;
+  this.main.classList.toggle('full-history',value);
+  this.history.textContent=value?'Parallax':'History';
+  this.history.setAttribute('aria-pressed',String(value));
+  this.syncOrbit();
+  if(history&&bottom)history.scrollTop=history.scrollHeight;
+ }
+ private showDecisions(d?:Decision){
+  if(d){
+   this.shelf=group(d);this.selected=d.id;this.render();
+  }
+  this.list.hidden=!!d;this.detail.hidden=!d;
+  this.back.hidden=!d;this.ask.hidden=!d||!this.active;
+  this.error.textContent='';
+  this.main.classList.add('reviewing');
+  if(!this.panel.open)this.panel.showModal();
+  this.syncOrbit();this.close.focus();
  }
  setVisible(value:boolean){
   if(this.visible===value)return;
   this.visible=value;
   clearInterval(this.timer);this.generation++;
   if(!value){
-   this.main.append(this.panel);
+   this.panel.close();
+   this.main.append(this.orbit.element);
+   this.syncOrbit();
    this.anchor.after(this.queue);
-   this.sidebar.classList.remove('expanded');
+
    return;
   }
-  this.main.prepend(this.queue);
+  this.main.prepend(this.queue);this.syncOrbit();
   this.refresh();
   this.timer=window.setInterval(()=>{if(!document.hidden&&!this.busy)void this.load()},12000);
  }
@@ -122,31 +162,27 @@ export class CommandWorkspace {
   const active=!!form;
   this.queue.hidden=!active;
   this.main.classList.toggle('has-chat',active);
-  if(form){
-   if(form.previousElementSibling!==this.panel)form.before(this.panel);
-  }else if(this.panel.parentElement!==this.main)this.main.append(this.panel);
-  if(active!==this.active){
-   this.active=active;
-   this.expand(!active);
-  }
-  this.panel.hidden=active&&!this.selectedBrief;
- }
- private expand(open:boolean){
-  this.detail.hidden=!open;
-  this.collapse.setAttribute('aria-expanded',String(open));
+  const history=form?.parentElement?.querySelector('.agent-history');
+  if(history){
+   if(history.previousElementSibling!==this.orbit.element)history.before(this.orbit.element);
+  }else if(this.orbit.element.parentElement!==this.main)this.main.append(this.orbit.element);
+  this.active=active;
+  this.history.disabled=!active;
+  if(!active&&this.full)this.showHistory(false);
+  this.ask.hidden=!active||!this.list.hidden;
  }
  private discuss(){
   const d=this.selectedBrief,input=this.queue.querySelector<HTMLTextAreaElement>('.agent-composer textarea');
-  if(!d||!input||input.disabled||input.readOnly){this.status.textContent='Wait for the coordinator chat to be ready.';return}
+  if(!d||!input||input.disabled||input.readOnly){this.error.textContent='Wait for the coordinator chat to be ready.';return}
   if(input.value.trim()){
-   this.status.textContent='Finish or save the current chat draft before starting a discussion.';
+   this.panel.close();this.status.textContent='Finish or save the current chat draft before starting a discussion.';
    input.focus();return;
   }
   this.status.textContent='';
   input.value=['Let’s discuss this Command decision before taking action.',d.brief.question,
    'Source: '+d.brief.source,'Decision '+d.id+' · revision '+d.revision,''].join('\n');
   input.dispatchEvent(new Event('input',{bubbles:true}));
-  this.expand(false);input.focus();
+  this.panel.close();input.focus();
  }
  private request=0;
  private async load(){
@@ -157,7 +193,15 @@ export class CommandWorkspace {
    if(this.status.textContent==='Refresh failed. Check your connection.')this.status.textContent='';
    const selected=items.find(d=>d.id===this.selected);
    if(selected&&group(selected)!==this.shelf&&this.drafts.has(selected.id))this.shelf=group(selected);
+   const fresh=this.initialized?items.find(d=>d.status==='open'&&!this.items.some(p=>p.id===d.id&&p.status==='open')):undefined;
+   this.initialized=true;
+   const previous=this.selectedBrief;
    this.items=items;this.render();
+   if(this.panel.open&&this.list.hidden&&previous&&previous.id!==this.selected)this.showDecisions();
+   const input=this.queue.querySelector<HTMLTextAreaElement>('.agent-composer textarea');
+   if(fresh&&this.visible&&!this.full&&!document.hidden&&document.hasFocus()&&!this.busy&&
+      !document.querySelector('dialog[open]')&&!this.queue.querySelector('.agent-approval:not([hidden])')&&
+      !input?.value&&!document.activeElement?.matches('input,select,textarea,[contenteditable]'))this.showDecisions(fresh);
   }catch{if(gen===this.generation&&request===this.request)this.status.textContent='Refresh failed. Check your connection.'}
  }
  private render(){
@@ -177,28 +221,22 @@ export class CommandWorkspace {
   });
   const cards=el('div','','cmd-cards');
   for(const d of rows){
-   const b=button('',()=>{this.selected=d.id;this.render();this.expand(true);this.sidebar.classList.remove('expanded')});
+   const b=button('',()=>this.showDecisions(d));
    b.append(el('small',d.brief.kind+' · '+time(d.updated_at)),el('span',d.brief.question));
    b.setAttribute('aria-current',String(d===current));cards.append(b);
   }
   this.list.append(cards);
   if(!rows.length)this.list.append(el('p',['No open decisions','No pending follow-up','Nothing deferred','No completed decisions'][this.shelf]));
   this.selectedBrief=current;
-  this.panel.hidden=this.active&&!current;
-  this.collapse.textContent=current?.brief.question||'';
-  if(!current)this.expand(true);
   const signature=[this.shelf,current?.id,current?.revision,current?.status].join('/');
   if(this.signature===signature)return;
-  if(this.active)this.expand(!!current&&this.drafts.has(current.id));
+
   this.signature=signature;this.detail.replaceChildren();this.detail.scrollTop=0;
-  if(!current){
-   this.detail.append(el('h2',['No open decisions','No answers awaiting follow-up','Nothing deferred','No completed decisions'][this.shelf]));
-   if(!this.shelf)this.detail.append(el('p','Ask your coordinator to review recent work and bring the most important unanswered decisions here.'),
-    el('blockquote','Use cc-decisions to review recent agent conversations and tickets. Publish up to three decisions that need my input. Include your recommendation and source. Leave the agents untouched.'));
-   return;
-  }
+  if(!current)return;
   const d=current,b=d.brief;
-  this.detail.append(el('small',b.kind+'  /  '+d.status,'cmd-kicker'),el('h2',b.question),el('p',b.context),
+  this.detail.append(el('small',b.kind+'  /  '+d.status,'cmd-kicker'),el('h2',b.question));
+  if(b.request)this.detail.append(el('small','You asked'),el('p',b.request,'cmd-request'));
+  this.detail.append(el('p',b.context),
    el('small',b.source,'cmd-source'));
   const rec=el('blockquote');rec.append(el('strong','Recommendation'),el('p',b.recommendation));this.detail.append(rec);
   if(d.answer)this.detail.append(el('strong','Answer'),el('p',d.answer));
@@ -226,7 +264,7 @@ export class CommandWorkspace {
   this.detail.append(history);
  }
  private compose(d:Decision){
-  const choices=el('div','','cmd-actions'),input=el('textarea'),actions=el('div','','cmd-actions');
+  const choices=el('div','','cmd-options'),input=el('textarea'),actions=el('div','','cmd-actions');
   const draft=this.drafts.get(d.id);
   const save=button('Record answer',()=>this.save(d,{action:'answer',answer:input.value.trim()}));
   save.className='cmd-primary';
@@ -234,14 +272,28 @@ export class CommandWorkspace {
   input.value=draft?.revision===d.revision?draft.text:'';
   const update=()=>{
    save.disabled=!input.value.trim();
-   for(const b of choices.querySelectorAll('button'))b.setAttribute('aria-pressed',String(b.textContent===input.value));
+   for(const b of choices.querySelectorAll('button'))b.setAttribute('aria-pressed',String(b.dataset.answer===input.value));
   };
   input.oninput=()=>{if(input.value)this.drafts.set(d.id,{revision:d.revision,text:input.value});else this.drafts.delete(d.id);update()};
-  for(const option of d.brief.options)choices.append(button(option,()=>{
-   input.value=option;this.drafts.set(d.id,{revision:d.revision,text:option});update();input.focus();
-  }));
+  const choose=(option:string)=>{
+   input.value=option;this.drafts.set(d.id,{revision:d.revision,text:option});update();
+  };
+  d.brief.options.forEach((option,i)=>{
+   const row=button('',()=>choose(option));row.dataset.answer=option;
+   const title=el('span',option);
+   row.append(title);
+   if(i===d.brief.recommended_index)row.append(el('strong','Recommended'));
+   if(d.brief.comparison?.length){
+    const values=el('div','','cmd-values');
+    for(const c of d.brief.comparison){
+     const col=el('span');col.append(el('small',c.label),el('b',c.values[i]));values.append(col);
+    }
+    row.append(values);
+   }
+   choices.append(row);
+  });
   update();
-  actions.append(save,button('In 2 hours',()=>this.save(d,{action:'snooze',until:Math.floor(Date.now()/1000)+7200})),
+  actions.append(save,button('Decline',()=>choose('Decline')),button('In 2 hours',()=>this.save(d,{action:'snooze',until:Math.floor(Date.now()/1000)+7200})),
    button('Tomorrow',()=>{const t=new Date();t.setDate(t.getDate()+1);t.setHours(9,0,0,0);void this.save(d,{action:'snooze',until:t.getTime()/1000})}));
   this.detail.append(choices,input,actions,el('small','Records your choice for the coordinator. Sends no commands or approvals.'));
  }
@@ -252,18 +304,19 @@ export class CommandWorkspace {
    const r=await fetch('/api/v1/decisions',{method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify({id:d.id,revision:d.revision,actor:'human',...change}),signal:AbortSignal.timeout(15000)});
    if(!r.ok){
-    this.status.textContent=r.status===409?'Decision changed. Review the latest revision before answering.':r.status===400?'Check your answer (maximum 2,000 UTF-8 bytes).':'Save unconfirmed. Refresh to check before retrying.';
+    this.error.textContent=r.status===409?'Decision changed. Review the latest revision before answering.':r.status===400?'Check your answer (maximum 2,000 UTF-8 bytes).':'Save unconfirmed. Refresh to check before retrying.';
     if(r.status===409)await this.load();
     return;
    }
    const updated:Decision=await r.json();
    if(updated.status==='answered')this.drafts.delete(d.id);
    else if(this.drafts.get(d.id)?.revision===d.revision)this.drafts.get(d.id)!.revision=updated.revision;
-   this.status.textContent='';
+   this.status.textContent=updated.status==='answered'?'Answer recorded for coordinator follow-up.':updated.status==='snoozed'?'Decision deferred.':'Decision reopened.';
    this.items=this.items.map(v=>v.id===d.id?updated:v);
    if(this.selected===d.id&&!this.items.some(v=>group(v)===this.shelf))this.shelf=group(updated);
    this.render();
-  }catch{this.status.textContent='Save unconfirmed. Refresh to check before retrying.'}
+   if(this.panel.open&&updated.status!=='open'){this.panel.close();this.shelf=0;this.selected='';this.render()}
+  }catch{this.error.textContent='Save unconfirmed. Refresh to check before retrying.'}
   finally{this.busy=false;this.detail.inert=false}
  }
 }

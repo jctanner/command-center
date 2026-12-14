@@ -447,12 +447,22 @@ export class AttentionQueue {
       const picked=this.command.choose(choices,!!this.snapshot);
       if(this.selected!==picked)this.openedForRead='';
       this.selected=picked;
+      const selected=this.chosen();
+      const workers=hosts.flatMap(h=>h.items.flatMap(item=>{
+        const instance=item.attention?.instance,state=stateOf(item);
+        const waiting=state==='approval'||state==='awaiting_trust';
+        if(h.error||!instance||item.id===picked||(!waiting&&state!=='working'))return [];
+        return [{name:agentTitle(item),machine:h.name,waiting,color:item.card?.color||undefined,
+          target:{host:h.id,connection:h.connection_revision,session:item.session,window:item.window,pane:item.pane,instance}}];
+      }));
+      this.command.orbit.update(selected?stateOf(selected.item):'offline',workers,hosts.some(h=>!!h.error||h.limited));
+
     }else if (!entries.some(e => e.item.id === this.selected) && !(this.openedForRead === this.selected && this.chosen())&&!(this.search.value.trim()&&this.chosen())) this.selected = entries[0]?.item.id || '';
     const focusedCard=this.list.contains(document.activeElement)?(document.activeElement as HTMLElement).closest<HTMLElement>('.queue-card')?.dataset.agentId:undefined;
     this.searchStatus.textContent=this.search.value.trim()?`${entries.length} matching agent${entries.length===1?'':'s'}`:'';
     const scroll = this.list.scrollTop;
     this.cardTokens.clear();
-    this.list.replaceChildren(...entries.map(({ h, item }) => {
+    this.list.replaceChildren(...(this.command?[]:entries).map(({ h, item }) => {
       const b = node('button'); b.className = item.id === this.selected ? 'queue-card selected' : 'queue-card'; b.dataset.agentId=item.id;if(item.card?.pinned&&item.card.order_key)b.dataset.orderKey=item.card.order_key;b.setAttribute('aria-pressed', String(item.id === this.selected)); b.classList.toggle('needs-attention', needsAttention(item));
       b.oncontextmenu=event=>{event.preventDefault();this.openCardActions(h,item,event.clientX,event.clientY);};b.onkeydown=event=>{if(event.altKey&&!event.ctrlKey&&!event.shiftKey&&!event.metaKey&&['ArrowDown','ArrowUp'].includes(event.key)&&this.canReorder(item)){event.preventDefault();void this.stepPinned(item.card!.order_key!,event.key==='ArrowUp'?-1:1);return;}if(!event.ctrlKey&&!event.shiftKey&&!event.altKey&&!event.metaKey&&['ArrowDown','ArrowUp','Home','End'].includes(event.key)){event.preventDefault();const cards=[...this.list.querySelectorAll<HTMLButtonElement>('.queue-card')],i=cards.indexOf(b);cards[event.key==='Home'?0:event.key==='End'?cards.length-1:(i+(event.key==='ArrowDown'?1:cards.length-1))%cards.length]?.focus();}else if(event.key==='ContextMenu'||event.shiftKey&&event.key==='F10'){event.preventDefault();const rect=b.getBoundingClientRect();this.openCardActions(h,item,rect.left,rect.bottom);}};b.title='Right-click or Shift+F10 for agent actions';
       const folder = node('span', compactClient() ? projectName(item.project) : item.project); folder.title = item.project; folder.hidden = compactClient() && agentTitle(item) === projectName(item.project);

@@ -471,7 +471,10 @@ function navigateWorkspace(requested:Workspace,replace=false){
   if(next==='files'){closeTerminal();void ensureFiles('workspace');}
   else if(next==='terminal'){if(drawerVisible)void ensureFiles('context');terminal?.fit();terminal?.focus();void refresh();}
 }
-const command=new CommandWorkspace(button=>needsYou.open(button),()=>attention.selectCoordinator(),()=>attention.refreshCoordinators());
+const command=new CommandWorkspace(button=>needsYou.open(button),()=>attention.selectCoordinator(),()=>attention.refreshCoordinators(),target=>{
+  navigateWorkspace('queue');
+  if(currentWorkspace()==='queue')void attention.openTarget(target).catch(error=>notice(String(error)));
+});
 const memory=new MemoryWorkspace();
 const schedules=new SchedulesWorkspace(async target=>{
   await attention.openTarget(target);
