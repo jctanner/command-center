@@ -165,3 +165,26 @@ for(const width of [1280,393])test(`introduced project-relative list scopes bare
  expect((await import('node:fs')).readFileSync((await download.path())!)).toEqual(bytes);
  expect(reads).toEqual([]);if(width===393)expect(traffic).toEqual([]);
 });
+
+for(const acp of [false,true])test(`CC-186 versioned files use one known directory in ${acp?'ACP':'native'} chat`,async({page})=>{
+ const relative='var/recordings/frontdoor',folder=join(dir,relative);
+ mkdirSync(folder,{recursive:true});
+ const bytes=Buffer.from([23,42,0,255]);
+ writeFileSync(join(folder,'demo.v2.mp4'),bytes);
+ const messages=[
+  {id:'first',role:'assistant',text:'The first cut is saved as `var/recordings/frontdoor/demo.v1.mp4`. Script: `var/recordings/frontdoor/DEMO-SCRIPT.md`.'},
+  {id:'other',role:'assistant',text:'`a/other.v1.mp4` and `b/other.v3.mp4`'},
+  {id:'latest',role:'assistant',text:'Ready in `var/recordings/frontdoor/build/demo.mp4`. Updated `DEMO-SCRIPT.md`.\n\n**Earlier versions are kept:**\n- `demo.v1.mp4`\n- `demo.v2.mp4`\n- `other.v2.mp4`\n- `./demo.v2.mp4`'}
+ ];
+ await fixture(page,{artifacts:true,acp,chatProject:dir,contextMessages:messages,expectedLinks:10});
+ const latest=page.locator('[data-message-id=latest]');
+ for(const [name,path] of [['demo.v1.mp4',join(folder,'demo.v1.mp4')],['DEMO-SCRIPT.md',join(folder,'DEMO-SCRIPT.md')],['other.v2.mp4',join(dir,'other.v2.mp4')],['./demo.v2.mp4',join(dir,'demo.v2.mp4')]]){
+  await expect(latest.locator('.chat-file-link').getByText(name,{exact:true}).locator('..')).toHaveAttribute('title',`Remote machine › ${path}`);
+ }
+ await latest.getByRole('button',{name:'Open file actions for demo.v2.mp4 on Remote machine',exact:true}).click();
+ const event=page.waitForEvent('download');
+ await page.getByRole('menuitem',{name:'Download file'}).click();
+ const download=await event;
+ expect(new URL(download.url()).searchParams.get('path')).toBe(join(folder,'demo.v2.mp4'));
+ expect((await import('node:fs')).readFileSync((await download.path())!)).toEqual(bytes);
+});

@@ -24,19 +24,22 @@ function sandboxHref(href:string):string{
   const match=/^sandbox:(\/(?!\/).*)$/i.exec(href);
   return match&&filePath(match[1],'')?match[1]:href;
 }
-function explicitFilePaths(text:string):string[]{
+function explicitFilePaths(text:string,includeRelative=false):string[]{
   const paths=new Set<string>();
   const source=text.replace(/```[\s\S]*?```|~~~[\s\S]*?~~~/g,'');
   for(const m of source.matchAll(/`([^`\n]+)`|\[[^\]\n]*\]\(([^)\n]+)\)/g)){
-    const raw=m[1]??sandboxHref(m[2]);if(!raw.startsWith('/')&&!raw.startsWith('~/'))continue;
-    const path=filePath(raw,'',!!m[1]);if(path&&/\.[a-z0-9]{1,12}$/i.test(path))paths.add(path);
+    const raw=m[1]??sandboxHref(m[2]);
+    const relative=!raw.startsWith('/')&&!raw.startsWith('~/');
+    if(relative&&(!includeRelative||!/^(?:\.\/)?[\w@+.-]+(?:\/[\w@+.-]+)+$/.test(raw)||raw.split('/').includes('..')))continue;
+    const path=filePath(raw,relative?'/':'',!!m[1]);
+    if(path&&(!relative||path.slice(1).includes('/'))&&/\.[a-z0-9]{1,12}$/i.test(path))paths.add(relative?path.slice(1):path);
     if(paths.size>=256)break;
   }
   return [...paths];
 }
 export function conversationFilePaths(messages:readonly {id?:string;text:string;role?:string;kind?:string}[],cache?:Map<string,{text:string;paths:string[]}>):string[]{
   const paths=new Set<string>();let budget=1024*1024;
-  const seen=new Set<string>();for(const m of messages){if(m.role!=='assistant'||m.kind||budget<=0)continue;const text=m.text.slice(0,budget);budget-=text.length;if(m.id)seen.add(m.id);const existing=m.id&&cache?.get(m.id),found=existing&&existing.text===text?existing.paths:explicitFilePaths(text);if(m.id&&cache)cache.set(m.id,{text,paths:found});for(const path of found){paths.add(path);if(paths.size>=256)break;}if(paths.size>=256)break;}
+  const seen=new Set<string>();for(const m of messages){if(m.role!=='assistant'||m.kind||budget<=0)continue;const text=m.text.slice(0,budget);budget-=text.length;if(m.id)seen.add(m.id);const existing=m.id&&cache?.get(m.id),found=existing&&existing.text===text?existing.paths:explicitFilePaths(text,true);if(m.id&&cache)cache.set(m.id,{text,paths:found});for(const path of found){paths.add(path);if(paths.size>=256)break;}if(paths.size>=256)break;}
   if(cache)for(const id of cache.keys())if(!seen.has(id))cache.delete(id);return [...paths];
 }
 function tableDirectory(node:HTMLElement):string|undefined{
@@ -76,8 +79,29 @@ function resolveFilePath(href:string,files:ChatFileContext,text:string,literal=f
       if(dirs.length===1)return filePath(dirs[0]+'/'+relative,files.project,true);
     }
   }
-  const matches=[...new Set((files.references||[]).filter(p=>p.endsWith('/'+relative)))];
-  return matches.length===1?matches[0]:path;
+  const references=files.references||[];
+  const matches=new Set<string>();
+  // Only bare names inherit a project-relative directory. Explicit paths
+  // retain the existing absolute worktree lookup.
+  for(const ref of references){
+    if(!ref.endsWith('/'+relative))continue;
+    if(href.includes('/')&&!ref.startsWith('/')&&!ref.startsWith('~/'))continue;
+    const candidate=filePath(ref,files.project,true);
+    if(candidate)matches.add(candidate);
+  }
+  if(matches.size)return matches.size===1?[...matches][0]:path;
+  // A numbered sibling must share the complete stem and extension.
+  const version=/^([^/]+)\.v\d+(\.[a-z0-9]+)$/i.exec(relative);
+  if(version&&href===relative){
+    for(const ref of references){
+      const slash=ref.lastIndexOf('/');
+      const sibling=/^([^/]+)\.v\d+(\.[a-z0-9]+)$/i.exec(ref.slice(slash+1));
+      if(slash<0||sibling?.[1]!==version[1]||sibling[2]!==version[2])continue;
+      const candidate=filePath(ref.slice(0,slash+1)+relative,files.project,true);
+      if(candidate)matches.add(candidate);
+    }
+  }
+  return matches.size===1?[...matches][0]:path;
 }
 function fileButton(content:HTMLElement,files:ChatFileContext,path:string):HTMLElement{
   const button=document.createElement('button');button.type='button';button.className='chat-file-link';
