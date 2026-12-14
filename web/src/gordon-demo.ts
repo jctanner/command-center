@@ -1,3 +1,4 @@
+import {butterfly} from './butterfly';
 import {Gordon,type Mode} from './gordon';
 
 const states:[Mode,string,string,string][]=[
@@ -25,13 +26,13 @@ const controls=states.map(([,label,,d],index)=>{
  b.innerHTML='<svg viewBox="0 0 20 20" aria-hidden="true"><path d="'+d+'"/></svg>';
  b.append(label);b.onclick=()=>select(index);return b;
 });
-const stars=agents.map((name,i)=>{
+const butterflies=agents.map((name,i)=>{
  const b=make('#agents');
  b.setAttribute('aria-label','Simulate reply from '+name);
  b.onpointerenter=b.onfocus=()=>{hover=i;showTip()};
  b.onpointerleave=b.onblur=()=>{hover=-1;tip.hidden=true};
  b.onclick=()=>select(2,i);
- return b;
+ return {b,flutter:butterfly(b,i%2===1,i/agents.length)};
 });
 function showTip(){
  if(hover<0)return;
@@ -55,9 +56,12 @@ function select(index:number,agent=target){
  document.querySelector('#caption')!.textContent=caption.replace('@',agents[agent]);
  scene.set(mode,target);draw(0,paused);showTip();
 }
+let elapsed=0;
 function draw(dt:number,still=false){
- const points=scene.draw(dt,still);
- stars.forEach((b,i)=>{
+ const points=scene.draw(dt,still,true);
+ elapsed+=dt;
+ butterflies.forEach(({b,flutter},i)=>{
+  flutter(elapsed,active===1);
   const pos=positions[i];
   pos.x=points[i].x*size/600;pos.y=points[i].y*size/600;
   b.style.transform='translate('+pos.x+'px,'+pos.y+'px)';

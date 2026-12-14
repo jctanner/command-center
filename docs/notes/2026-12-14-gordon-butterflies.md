@@ -1,0 +1,5 @@
+# Gordon butterflies
+
+The old orbit omitted idle agents and truncated activity to eight. Command now keeps identified agents in process-keyed controls, including idle agents. A partial or unavailable host retains missing targets as disabled until a complete inventory or a changed identity. Retention is local to the loaded page. Initial phases are spaced evenly. Random variation persists per flight, with additional orbit width based on the first day of runtime. Context fill sets wingspan. The preview uses the same wing art with simulated targets.
+
+npm --prefix web run build -- --outDir dist-next and git diff --check passed. CC_WEB_DIR=dist-next npm --prefix web test -- tests/gordon.spec.ts tests/command.spec.ts tests/keyboard-shortcuts.spec.ts passed 10 tests. Inspected desktop, 3840×2160 and 393×852 Chromium captures using fixtures. Tested 11 agents, idle transitions, missing partial scan, removal, context and age. Physical phone performance and larger live inventories remain untested. No deployment.

@@ -460,12 +460,16 @@ export class AttentionQueue {
       const selected=this.chosen();
       const workers=hosts.flatMap(h=>h.items.flatMap(item=>{
         const instance=item.attention?.instance,state=stateOf(item);
-        const waiting=state==='approval'||state==='awaiting_trust';
-        if(h.error||!instance||item.id===this.selected||(!waiting&&state!=='working'))return [];
-        return [{name:agentTitle(item),machine:h.name,waiting,color:item.card?.color||undefined,
+        if(!instance||item.id===this.selected)return [];
+        const metrics=item.token_metrics,context=metrics?.context;
+        const used=context?.used,capacity=context?.window;
+        const fill=!metrics?.stale&&metrics?.association!=='project'&&(!metrics?.instance||metrics.instance===instance)&&
+          used!=null&&used>=0&&capacity!=null&&capacity>0?Math.min(1,used/capacity):undefined;
+        return [{name:agentTitle(item),machine:h.name,state:h.error?'disconnected':state,
+          runtime:item.runtime_seconds,fill,
           target:{host:h.id,connection:h.connection_revision,session:item.session,window:item.window,pane:item.pane,instance}}];
       }));
-      this.command.orbit.update(selected?stateOf(selected.item):'offline',workers,hosts.some(h=>!!h.error||h.limited));
+      this.command.orbit.update(selected?stateOf(selected.item):'offline',workers,hosts);
 
     }else if (!entries.some(e => e.item.id === this.selected) && !(this.openedForRead === this.selected && this.chosen())&&!(this.search.value.trim()&&this.chosen())) this.selected = entries[0]?.item.id || '';
     const focusedCard=this.list.contains(document.activeElement)?(document.activeElement as HTMLElement).closest<HTMLElement>('.queue-card')?.dataset.agentId:undefined;

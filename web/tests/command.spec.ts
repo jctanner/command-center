@@ -130,8 +130,8 @@ test('Command hosts native and ACP chats, keeps worker drafts and refuses replac
  await expect(pane.locator('.agent-composer')).toBeVisible();
  await expect(pane.locator('.agent-history')).toContainText('I reviewed');
  await expect(composer).toHaveValue('');
- await expect(pane.locator('.cmd-star')).toHaveCount(4);
- await expect(pane.locator('.cmd-star[data-waiting=true]')).toHaveCount(1);
+ await expect(pane.locator('.cmd-butterfly')).toHaveCount(5);
+ await expect(pane.locator('.cmd-butterfly[data-waiting=true]')).toHaveCount(1);
  await expect(pane.locator('canvas')).toBeVisible();
  await page.screenshot({path:'/tmp/cc222-orbit.png'});
  const refresh=pane.locator('.cmd-bar').getByText('Refresh',{exact:true});
@@ -223,4 +223,46 @@ test('Command hosts native and ACP chats, keeps worker drafts and refuses replac
  await expect(select).toHaveValue(/broker-instance/);
  expect(sends).toHaveLength(1);
  expect(errors).toEqual([]);
+});
+
+test('Gordon keeps butterflies through idle and partial scans, sizes by context and spreads across 4K',async({page})=>{
+ await page.emulateMedia({reducedMotion:'reduce'});
+ await page.setViewportSize({width:3840,height:2160});
+ const agent=(name:string,i:number)=>({id:'id'+i,session:'$0',session_name:'work',window:'@'+i,window_name:name,pane:'%'+i,
+  project:'/fixture',agent:'pi',prompt:'Live agent',context:'',status:'live',attention:{instance:'instance'+i},
+  runtime_seconds:i?86400:0,token_metrics:{context:{used:i*10,window:100}},
+  activity:{state:i===0?'working':i===4?'approval':'ready',source:'pi_bridge',observed_at:Date.now()/1000}});
+ const workers=['Atlas','Lyra','Musicamp','Beacon','Nova','CC-178','Audio','Design','Orion','Demo','Vega'].map(agent);
+ const host={id:'fixture',name:'Machine',connection_revision:'rev',limited:false,items:workers};
+ await page.route('**/api/v1/queue',r=>r.fulfill({json:{checked_at:Date.now()/1000,hosts:[host]}}));
+ await page.goto(base+'/#/command');
+ const pane=page.locator('#command-pane'),all=pane.locator('.cmd-butterfly');
+ await expect(all).toHaveCount(11);
+ const atlas=pane.locator('[data-name=Atlas]'),vega=pane.locator('[data-name=Vega]');
+ await expect(atlas.locator('svg')).toHaveCSS('width','26px');
+ await expect(vega.locator('svg')).toHaveCSS('width','46px');
+ await expect(pane.locator('[data-hue=orange]')).toHaveCount(5);
+ await expect(pane.locator('[data-hue=blue]')).toHaveCount(6);
+ const offset=()=>atlas.evaluate(b=>Math.abs(b.getBoundingClientRect().x+21-innerWidth/2));
+ const young=await offset();
+ const refresh=pane.locator('.cmd-bar').getByText('Refresh',{exact:true});
+ workers[0].activity.state='ready';workers[0].runtime_seconds=86400;
+ workers[0].token_metrics.context.used=75;
+ await refresh.click();
+ await expect(atlas).toHaveAttribute('data-state','ready');
+ await expect(atlas.locator('svg')).toHaveCSS('width','41px');
+ expect(await offset()).toBeGreaterThan(young+400);
+ expect(await offset()).toBeGreaterThan(1000);
+ await page.screenshot({path:'/tmp/cc226-wide.png'});
+ host.limited=true;host.items=workers.slice(1);
+ await refresh.click();
+ await expect(atlas).toBeDisabled();
+ await expect(all).toHaveCount(11);
+ host.limited=false;
+ await refresh.click();
+ await expect(atlas).toHaveCount(0);
+ await expect(all).toHaveCount(10);
+ await page.setViewportSize({width:393,height:852});
+ await expect(vega).toBeInViewport();
+ await page.screenshot({path:'/tmp/cc226-phone.png'});
 });

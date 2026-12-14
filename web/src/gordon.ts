@@ -3,7 +3,7 @@ export type Mode='idle'|'thinking'|'reply'|'waiting'|'send'|'offline';
 export type Light={x:number;y:number;color:string};
 const tau=Math.PI*2,{sin,cos,pow,abs}=Math;
 const smooth=(x:number)=>{x=Math.max(0,Math.min(1,x));return x*x*(3-2*x)};
-const colors=['#74d9ff','#fa91ca','#b6a1ff','#6cebcf','#89bfff'];
+const colors=['#49bcff','#ff9d43','#49bcff','#ff9d43','#49bcff'];
 type Point=[number,number];
 type Paint=string|CanvasGradient;
 
@@ -139,7 +139,7 @@ export class Gordon{
   }
   for(const s of [-1,1])this.star(s*113,0,4,s<0?'#67cdff':'#ffae4c');
  }
- draw(delta:number,still=false,agents?:readonly {waiting:boolean;color?:string}[]):Light[]{
+ draw(delta:number,still=false,preview=false):Light[]{
   const g=this.g,mode=this.mode,off=mode==='offline',waiting=mode==='waiting';
   const dt=Math.min(.065,delta),ease=still?1:1-Math.exp(-dt*6);
   this.clock+=dt;
@@ -152,14 +152,13 @@ export class Gordon{
   this.spin=(this.spin+dt*tau*(1/32+this.energy*(1/6-1/32))*this.openness)%tau;
   if(!waiting)this.orbit+=dt*this.openness*.078;
   const t=this.phase;
-  const lights=(agents??colors).map((_,i)=>{
-   const custom=agents?.[i].color;
-   const color=custom&&/^#[a-f0-9]{6}$/i.test(custom)?custom:colors[i%colors.length];
-   const a=-.75+i*tau/(agents?.length??colors.length)+this.orbit;
+  // The standalone demo has sample targets. Command positions its own live agents.
+  const lights=preview?colors.map((color,i)=>{
+   const a=-.75+i*tau/colors.length+this.orbit;
    const r=240+10*sin(t*.4+i*5);
-   return {x:r*cos(a),y:r*sin(a)*.94,color:(agents?agents[i].waiting:waiting&&i===this.target)?'#ffb944':color};
-  });
-  const target=lights[this.target],tracking=mode==='reply'||mode==='send';
+   return {x:r*cos(a),y:r*sin(a)*.94,color};
+  }):[];
+  const target=lights[this.target],tracking=preview&&(mode==='reply'||mode==='send');
   const glance=Math.floor(this.clock/3.2);
   const dx=tracking?target.x*.135:mode==='idle'?12*sin(glance*7+1):0;
   const dy=tracking?target.y*.072:mode==='idle'?5*cos(glance*15+1):0;
@@ -196,13 +195,12 @@ export class Gordon{
   }
   this.eye(open,this.energy);
   lights.forEach(({x,y,color},i)=>{
-   const selected=agents?agents[i].waiting:i===this.target&&mode!=='idle'&&mode!=='thinking',r=Math.hypot(x,y/.94),a=Math.atan2(y/.94,x);
+   const selected=i===this.target&&mode!=='idle'&&mode!=='thinking',r=Math.hypot(x,y/.94),a=Math.atan2(y/.94,x);
    for(let k=0;k<20;k++){
     g.beginPath();g.ellipse(0,0,r,r*.94,0,a-(k+1)*.018,a-k*.018);
     g.globalAlpha=.44*(1-k/20);g.strokeStyle=color;g.lineWidth=1.5;g.stroke();
    }
-   this.circle(x,y,16,color,.66,1);
-   this.star(x,y,selected?14:10,color);
+
    if(selected){
     const wave=still?.35:(age*.78)%1;
     this.circle(x,y,19+wave*14,color,.86*(1-wave),1.5);
