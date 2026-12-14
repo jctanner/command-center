@@ -263,6 +263,8 @@ Read [AGENTS.md](AGENTS.md) and the [work ledger](docs/work-ledger.md) before st
 
 ## Completed work
 
+- [Resumed cards and Codex models, tasks 0216–0217](docs/notes/2026-12-14-resumed-cards-and-models.md) — verified locally.
+
 - [Task 0215: Change native model](docs/tasks/done/0215-change-agent-model.md) — verified locally.
 
 - [Task 0214: Versioned chat files](docs/tasks/done/0214-versioned-chat-files.md) — verified locally.

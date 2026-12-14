@@ -250,6 +250,7 @@ pub(crate) async fn snapshot(State(state): State<Arc<AppState>>) -> Json<Snapsho
         async move {
             let mut result = HostResult { id:host.id.clone(), name:host.name, connection_revision:host.connection_revision.clone(), error:None, limited:false, items:vec![] };
             let mut present=None;
+            let mut card_links=Vec::new();
             let scan = async {
                 let machine = state.registry.get(&host.id).await.map_err(|e| anyhow::anyhow!(e.1))?;
                 let inventory = tmux::inventory(&machine.transport).await?;
@@ -303,6 +304,9 @@ pub(crate) async fn snapshot(State(state): State<Arc<AppState>>) -> Json<Snapsho
                                     let text = value["context"].as_str().unwrap_or("").to_owned();
                                     let activity = Activity::from_value(&value["activity"], &text);
                                     let instance=value["instance"].as_str().map(str::to_owned);
+                                    if let Some(link)=crate::agent_cards::verified_link(&endpoint,&provider,&attention_key,value) {
+                                        card_links.push(link);
+                                    }
                                     let reply=serde_json::from_value::<crate::attention::Reply>(value["reply"].clone()).ok();
                                     (text, activity, instance, reply, value["background_tasks"].clone(),crate::folder_trust::prompt_view(&value["folder_trust"]),value["token_metrics"].clone(),value["runtime_seconds"].as_u64())
                                 }
@@ -339,6 +343,9 @@ pub(crate) async fn snapshot(State(state): State<Arc<AppState>>) -> Json<Snapsho
             // A complete scan establishes absence, including exited agents whose
             // tmux pane remains alive. Only incomplete/unavailable scans need grace.
             if result.error.is_none() && !result.limited {
+                if !card_links.is_empty() && let Err(error)=state.board.with(move |db| crate::agent_cards::reconcile(db,card_links)).await {
+                    eprintln!("Agent card recovery skipped: {}",error.1);
+                }
                 present=Some(result.items.iter().map(|item|(item.session.clone(),item.window.clone(),item.pane.clone())).collect());
             }
             retain_disconnected(&mut result.items, &before, now(), reason,present.as_ref());

@@ -93,6 +93,149 @@ pub(crate) fn initialize(
     .map_err(storage)?;
     Ok(())
 }
+// Each association is private metadata. Never use it to target messages or actions.
+pub(crate) struct Link {
+    conversation: String,
+    card: String,
+}
+
+fn link(
+    endpoint: &str,
+    provider: &str,
+    scope: &str,
+    instance: &str,
+    evidence: &serde_json::Value,
+) -> Option<Link> {
+    let session = evidence["session"].as_str()?;
+    let candidate = evidence["candidate_id"].as_str()?;
+    if !matches!(provider, "claude" | "pi" | "codex" | "goose")
+        || session.is_empty()
+        || session.len() > 256
+        || session.chars().any(char::is_control)
+        || [endpoint, instance, candidate]
+            .iter()
+            .any(|v| v.len() != 64 || !v.bytes().all(|b| b.is_ascii_hexdigit()))
+    {
+        return None;
+    }
+    let conversation = format!(
+        "{:x}",
+        Sha256::digest(json!([endpoint, provider, session, candidate]).to_string())
+    );
+    Some(Link {
+        conversation,
+        card: key(scope, instance),
+    })
+}
+pub(crate) fn verified_link(
+    endpoint: &str,
+    provider: &str,
+    scope: &str,
+    status: &serde_json::Value,
+) -> Option<Link> {
+    let evidence = &status["card_link"];
+    if evidence["provider"] != provider {
+        return None;
+    }
+    link(
+        endpoint,
+        provider,
+        scope,
+        status["instance"].as_str()?,
+        evidence,
+    )
+}
+
+fn historical_link(run: &serde_json::Value) -> Option<Link> {
+    let endpoint = run["endpoint"].as_str()?;
+    let result = &run["result"];
+    let target = &result["recorded_target"];
+    let scope = crate::attention::agent_scope(
+        endpoint,
+        target["session"].as_str()?,
+        target["window"].as_str()?,
+        target["pane"].as_str()?,
+    );
+    let verified = &result["verified_conversation"];
+    verified["verified_at"].as_u64()?;
+    link(
+        endpoint,
+        run["provider"].as_str()?,
+        &scope,
+        result["identity"].as_str()?,
+        verified,
+    )
+}
+
+// Backfill once. Multiple saved sources for the same conversation are ambiguous.
+pub(crate) fn init(c: &rusqlite::Connection) -> rusqlite::Result<()> {
+    if c.table_exists(None, "agent_card_links")? {
+        return Ok(());
+    }
+    let tx = c.unchecked_transaction()?;
+    tx.execute_batch(
+        "CREATE TABLE agent_card_links(conversation TEXT PRIMARY KEY, scope TEXT UNIQUE);",
+    )?;
+    {
+        let mut stmt=tx.prepare("SELECT run.value FROM tickets t, json_each(t.data,'$.runs') run WHERE NOT EXISTS (SELECT 1 FROM ticket_deletions d WHERE d.id=t.id)")?;
+        for row in stmt.query_map([], |r| r.get::<_, String>(0))? {
+            let Ok(run) = serde_json::from_str(&row?) else {
+                continue;
+            };
+            if let Some(l) = historical_link(&run) {
+                tx.execute("INSERT OR IGNORE INTO agent_card_links(conversation,scope) SELECT ?1,scope FROM agent_cards WHERE scope=?2 ON CONFLICT(conversation) DO UPDATE SET scope=NULL WHERE scope<>excluded.scope",params![l.conversation,l.card])?;
+            }
+        }
+    }
+    tx.commit()
+}
+
+// Only fresh, complete host scans participate. A saved revision, even a
+// deliberately cleared card, always wins over historical preferences.
+pub(crate) fn reconcile(c: &mut rusqlite::Connection, links: Vec<Link>) -> Result<(), ApiError> {
+    let tx = c.transaction().map_err(storage)?;
+    for l in &links {
+        if links
+            .iter()
+            .filter(|other| other.conversation == l.conversation)
+            .count()
+            != 1
+        {
+            continue;
+        }
+        let source: Option<Option<String>> = tx
+            .query_row(
+                "SELECT scope FROM agent_card_links WHERE conversation=?1",
+                [&l.conversation],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(storage)?;
+        if source.as_ref().and_then(|v| v.as_ref()) == Some(&l.card) {
+            continue;
+        }
+        // A process that switched conversations cannot lend the old card to a second one.
+        if tx
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM agent_card_links WHERE scope=?1)",
+                [&l.card],
+                |r| r.get::<_, bool>(0),
+            )
+            .map_err(storage)?
+        {
+            continue;
+        }
+        if read(&tx, &l.card)?.revision == 0 {
+            let Some(Some(old)) = source else { continue };
+            if links.iter().any(|other| other.card == old) {
+                continue;
+            }
+            copy_card(&tx, &old, &l.card)?;
+        }
+        tx.execute("INSERT OR IGNORE INTO agent_card_links(conversation,scope) VALUES(?1,?2) ON CONFLICT(conversation) DO UPDATE SET scope=excluded.scope",params![l.conversation,l.card]).map_err(storage)?;
+    }
+    tx.commit().map_err(storage)
+}
 // Only called after an explicit restart's replacement process/session is proven.
 pub(crate) fn transfer_restart(
     c: &rusqlite::Connection,
@@ -100,8 +243,11 @@ pub(crate) fn transfer_restart(
     old: &str,
     new: &str,
 ) -> Result<(), ApiError> {
-    let card = read(c, &key(scope, old))?;
-    if card.revision == 0 || read(c, &key(scope, new))?.revision != 0 {
+    copy_card(c, &key(scope, old), &key(scope, new))
+}
+fn copy_card(c: &rusqlite::Connection, old: &str, new: &str) -> Result<(), ApiError> {
+    let card = read(c, old)?;
+    if card.revision == 0 || read(c, new)?.revision != 0 {
         return Ok(());
     }
     let count: u64 = c
@@ -113,8 +259,8 @@ pub(crate) fn transfer_restart(
             "Agent card metadata limit reached; original settings retained".into(),
         ));
     }
-    c.execute("INSERT OR IGNORE INTO agent_cards(scope,revision,name,notes,color,pinned,chat_color) VALUES(?1,1,?2,?3,?4,?5,?6)",params![key(scope,new),card.name,card.notes,card.color,card.pinned,card.chat_color]).map_err(storage)?;
-    crate::agent_layout::transfer(c, &key(scope, old), &key(scope, new))?;
+    c.execute("INSERT OR IGNORE INTO agent_cards(scope,revision,name,notes,color,pinned,chat_color) VALUES(?1,1,?2,?3,?4,?5,?6)",params![new,card.name,card.notes,card.color,card.pinned,card.chat_color]).map_err(storage)?;
+    crate::agent_layout::transfer(c, old, new)?;
     Ok(())
 }
 
@@ -310,6 +456,93 @@ pub(crate) async fn save(
 #[cfg(test)]
 mod restart_tests {
     use super::*;
+    #[test]
+    fn recover_verified_ticket_card_once_across_panes() {
+        let mut c = rusqlite::Connection::open_in_memory().unwrap();
+        c.execute_batch("CREATE TABLE tickets(id TEXT,data TEXT); CREATE TABLE ticket_deletions(id TEXT); CREATE TABLE agent_cards(scope TEXT PRIMARY KEY, revision INTEGER,name TEXT,notes TEXT,color TEXT,pinned INTEGER,chat_color INTEGER);").unwrap();
+        crate::agent_layout::init(&c).unwrap();
+        let endpoint = "e".repeat(64);
+        let verified = json!({"session":"native","candidate_id":"c".repeat(64),"verified_at":1});
+        let run = json!({"endpoint":endpoint,"provider":"codex","result":{"recorded_target":{"session":"$6","window":"@6","pane":"%6"},"identity":"a".repeat(64),"verified_conversation":verified}});
+        let old = key(
+            &crate::attention::agent_scope(&endpoint, "$6", "@6", "%6"),
+            &"a".repeat(64),
+        );
+        c.execute(
+            "INSERT INTO tickets VALUES('t',?1)",
+            [json!({"runs":[run]}).to_string()],
+        )
+        .unwrap();
+        c.execute(
+            "INSERT INTO agent_cards VALUES(?1,5,'My agent','Notes','#46acec',1,0)",
+            [&old],
+        )
+        .unwrap();
+        crate::agent_layout::pin(&c, &old).unwrap();
+        init(&c).unwrap();
+        let status = json!({"instance":"b".repeat(64),"card_link":{"provider":"codex","session":"native","candidate_id":"c".repeat(64)}});
+        let current = || verified_link(&endpoint, "codex", "new", &status).unwrap();
+        let new = current().card;
+        assert!(
+            verified_link(
+                &endpoint,
+                "codex",
+                "new",
+                &json!({"instance":"b".repeat(64)})
+            )
+            .is_none()
+        );
+        assert!(verified_link(&endpoint, "pi", "new", &status).is_none());
+        let mut different = status.clone();
+        different["card_link"]["candidate_id"] = json!("d".repeat(64));
+        reconcile(
+            &mut c,
+            vec![verified_link(&endpoint, "codex", "new", &different).unwrap()],
+        )
+        .unwrap();
+        reconcile(
+            &mut c,
+            vec![verified_link(&"f".repeat(64), "codex", "new", &status).unwrap()],
+        )
+        .unwrap();
+        reconcile(
+            &mut c,
+            vec![
+                current(),
+                verified_link(&endpoint, "codex", "other", &status).unwrap(),
+            ],
+        )
+        .unwrap();
+        assert_eq!(read(&c, &new).unwrap().revision, 0);
+        reconcile(&mut c, vec![current()]).unwrap();
+        let copy = read(&c, &new).unwrap();
+        assert_eq!(
+            (
+                copy.name.as_str(),
+                copy.notes.as_str(),
+                copy.color.as_str(),
+                copy.pinned,
+                copy.chat_color
+            ),
+            ("My agent", "Notes", "#46acec", true, false)
+        );
+        assert_eq!(
+            crate::agent_layout::read(&c).unwrap().order,
+            vec![new.clone(), old]
+        );
+        c.execute(
+            "UPDATE agent_cards SET name='',revision=2 WHERE scope=?1",
+            [&new],
+        )
+        .unwrap();
+        init(&c).unwrap();
+        reconcile(&mut c, vec![current()]).unwrap();
+        assert_eq!(read(&c, &new).unwrap().name, "");
+        let later = verified_link(&endpoint, "codex", "later", &status).unwrap();
+        let later_key = later.card.clone();
+        reconcile(&mut c, vec![later]).unwrap();
+        assert_eq!(read(&c, &later_key).unwrap().name, "");
+    }
     #[test]
     fn restart_handoff_copies_preferences_once_and_keeps_subsequent_edits() {
         let c = rusqlite::Connection::open_in_memory().unwrap();

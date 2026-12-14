@@ -128,6 +128,31 @@ def pi_config_windows(path,expected):
             windows[key]=None if key in windows else number(model.get('contextWindow'),True)
     return windows
 
+def codex_model(f,start,tail,cursor):
+    # Search complete records backwards, joining split lines at block boundaries.
+    # Only a contiguous, verified append can reuse the previous observation.
+    extra=0
+    while True:
+        if start:
+            boundary=tail.find(b'\n')+1
+            if not boundary:boundary=len(tail)
+        else:boundary=0
+        for raw in reversed(tail[boundary:].splitlines(keepends=True)):
+            if not raw.endswith(b'\n') or b'turn_context' not in raw:continue
+            try:record=json.loads(raw)
+            except (ValueError,UnicodeError,RecursionError):continue
+            if not isinstance(record,dict) or record.get('type')!='turn_context':continue
+            payload=record.get('payload')
+            model=payload.get('model') if isinstance(payload,dict) else None
+            return (model if isinstance(model,str) and 0<len(model)<=200 else None),extra
+        if 'codex_model' in cursor and cursor['offset']>=start+boundary:
+            return cursor['codex_model'],extra
+        if not start or extra>=7*LINE:return None,extra
+        length=min(start,LINE)
+        start-=length;extra+=length
+        f.seek(start)
+        tail=f.read(length)+tail[:boundary]
+
 def collect(path,kind,conversation,instance,association,cursor=None,leaf=False,pi_models_path=None):
     if kind not in ('codex','claude','pi'):return None
     with open(path,'rb') as f:
@@ -155,23 +180,26 @@ def collect(path,kind,conversation,instance,association,cursor=None,leaf=False,p
             start=max(0,size-LINE)
             if cursor and offset<start:base['reset']=True
             f.seek(start)
-            if start:f.readline(LINE)
-            snapshot=None;context=None;invalidated=False;model=None;reported_model=None;at=None
-            for line in f.read(LINE).splitlines(keepends=True):
+            tail=f.read(size-start)
+            model,extra=codex_model(f,start,tail,cursor)
+            base["codex_model_checked"]=True
+            complete_line=tail.endswith(b"\n")
+            if start:tail=tail.partition(b'\n')[2]
+            snapshot=None;context=None;invalidated=False;at=None
+            for line in tail.splitlines(keepends=True):
                 if not line.endswith(b'\n'):continue
                 try:r=json.loads(line)
                 except (ValueError,UnicodeError):continue
                 if not isinstance(r,dict):continue
                 payload=r.get('payload',{})
                 if not isinstance(payload,dict):continue
-                if r.get('type')=='turn_context' and isinstance(payload.get('model'),str):model=payload['model']
                 if r.get('type')=='event_msg' and payload.get('type')=='context_compacted':context=None;invalidated=True
                 if r.get('type')!='event_msg' or payload.get('type')!='token_count' or not isinstance(payload.get('info'),dict):continue
                 info=payload['info'];total=counts(info.get('total_token_usage'),kind)
                 if total is not None:snapshot=total
                 used=counts(info.get('last_token_usage'),kind)
-                context=dict(used=used.get('total') if used else None,window=number(info.get('model_context_window'),True));at=stamp(r.get('timestamp'));reported_model=model;invalidated=False
-            base.update(snapshot=snapshot,context=context,context_invalidated=invalidated,model=reported_model,recorded_at=at,complete=True,bytes_read=min(size,LINE));offset=size
+                context=dict(used=used.get('total') if used else None,window=number(info.get('model_context_window'),True));at=stamp(r.get('timestamp'));invalidated=False
+            base.update(snapshot=snapshot,context=context,context_invalidated=invalidated,model=model,recorded_at=at,complete=True,bytes_read=min(size,LINE)+extra);offset=size
         else:
             if kind=='claude' and (size!=cursor.get('size') or stat.st_mtime_ns!=cursor.get('mtime_ns')):
                 model,evidence=claude_tail(f,size)
@@ -202,4 +230,5 @@ def collect(path,kind,conversation,instance,association,cursor=None,leaf=False,p
             base['last_id']=last_id;base['skipping']=skipping
         f.seek(max(0,offset-512));anchor_data=f.read(min(offset,512));prefix_length=min(offset,512);f.seek(0);prefix_data=f.read(prefix_length)
         base['cursor']=dict(source=source,offset=offset,anchor=hashlib.sha256(anchor_data).hexdigest(),anchor_length=len(anchor_data),prefix=hashlib.sha256(prefix_data).hexdigest(),prefix_length=prefix_length,size=size,mtime_ns=stat.st_mtime_ns,idle=base['complete'],last_id=base.get('last_id'),skipping=base.get('skipping',False))
+        if kind=='codex' and complete_line:base['cursor']['codex_model']=model
         return base

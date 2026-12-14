@@ -194,6 +194,7 @@ impl Board {
             db.execute_batch("BEGIN IMMEDIATE; ALTER TABLE agent_cards ADD COLUMN chat_color INTEGER NOT NULL DEFAULT 1 CHECK(chat_color IN (0,1)); PRAGMA user_version=3; COMMIT;")?;
         }
         crate::agent_layout::init(&db)?;
+        crate::agent_cards::init(&db)?;
         crate::memory::init(&db)?;
         crate::schedules::init(&db)?;
         crate::pi_bridge::init(&db)?;

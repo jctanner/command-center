@@ -76,6 +76,7 @@ struct Batch {
     snapshot: Option<Counts>,
     context: Option<Context>,
     context_invalidated: bool,
+    codex_model_checked: bool,
     claude_tail_checked: bool,
     model: Option<String>,
     recorded_at: Option<String>,
@@ -146,7 +147,6 @@ impl Entry {
             if b.context_invalidated {
                 self.context = None;
             }
-            let reported_context = b.context.is_some();
             if let Some(c) = b.context {
                 self.context = Some(Node {
                     usage: Some(Counts {
@@ -158,7 +158,7 @@ impl Entry {
                     ..Default::default()
                 });
             }
-            if reported_context || b.context_invalidated {
+            if b.model.is_some() || b.codex_model_checked {
                 self.model = valid_model(b.model);
             }
             return;
@@ -536,6 +536,8 @@ mod tests {
         });
         b.model = Some("reported-model".into());
         e.apply(b);
+        assert_eq!(e.view()["model"], "reported-model");
+        e.apply(batch("codex", json!([])));
         assert_eq!(e.view()["model"], "reported-model");
         let v = e.view();
         assert_eq!(v["session"]["total"], 2010);

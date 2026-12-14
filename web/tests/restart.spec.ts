@@ -160,3 +160,24 @@ for(const provider of ['claude','pi','codex'])test(provider+' change model revie
  const args=readFileSync('/proc/'+pid()+'/cmdline','utf8').split('\0').filter(Boolean);
  expect(args.slice(-4)).toEqual([provider==='codex'?'resume':provider==='pi'?'--session':'--resume',provider==='pi'?join(dir,'pi-session.jsonl'):native,'--model','vendor/model-v2']);
 });
+
+test('a native conversation resumed in another pane recovers its edited card across backend restart',async({page})=>{
+ await harness('codex');
+ const t=await target();
+ const settings={name:'Recovered title',notes:'Specific to this session',color:'#46acec',pinned:true,chat_color:false};
+ const save=await fetch(base+'/api/v1/hosts/local/agents/card',{method:'PUT',headers:{Origin:base,'Content-Type':'application/json'},body:JSON.stringify({target:t,revision:0,...settings})});
+ expect(save.status).toBe(200);
+ await stopBackend();await startBackend();
+ const first=await json('/api/v1/queue');
+ expect(first.hosts[0].items[0].card).toMatchObject(settings);
+ await stopBackend();
+ const old=pane;
+ [session,windowId,pane]=tmux('new-session','-d','-P','-F','#{session_id} #{window_id} #{pane_id}','-s','resumed','-c',dir,'sleep','86400').split(' ');
+ tmux('kill-pane','-t',old);
+ tmux('respawn-pane','-k','-t',pane,'env','CODEX_HOME='+home,join(dir,'bin','codex'),'resume',native);
+ await startBackend();
+ await page.goto(base+'/#/queue');
+ await expect(page.locator('.queue-card')).toContainText('Recovered title');
+ const replacement=await target();expect(replacement.instance).not.toBe(t.instance);
+ expect(await json('/api/v1/hosts/local/agents/card?'+new URLSearchParams(replacement))).toMatchObject({...settings,revision:1});
+});

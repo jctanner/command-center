@@ -2164,6 +2164,7 @@ def execute(request):
         chosen = linked[0] if len(linked) == 1 else next((c for c in candidates if c['id'] == request.get('conversation')), None)
         if not chosen and len(candidates) == 1 and not observation['env'].get('CC_LAUNCH_ID'): chosen = candidates[0]
         return dict(runtime_seconds=observation.get('runtime_seconds'),instance=observation['identity'], context=observation['context'],
+                    card_link=dict(provider=observation['kind'],session=chosen.get('session'),candidate_id=chosen.get('id')) if len(linked)==1 and observation.get('identity') else None,
                     _token_metrics=observed_token_metrics(request,observation,chosen if chosen and chosen.get('linked') else None,'process'),
                     reply=reply_observation(chosen, observation['kind'], request.get('known_reply_version')),
                     folder_trust=folder_trust(observation),activity=provider_activity(observation, candidates),background_tasks=observed_background_tasks(observation,chosen if len(linked)==1 and chosen is linked[0] else None))
