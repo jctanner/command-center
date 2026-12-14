@@ -8,6 +8,7 @@ mod attachments;
 mod attention;
 mod board;
 pub mod config;
+mod decisions;
 mod downloads;
 mod email;
 mod features;
@@ -186,6 +187,7 @@ pub fn router(state: Arc<AppState>, web_dir: std::path::PathBuf) -> Router {
         .merge(acp::routes())
         .merge(board::routes())
         .merge(memory::routes())
+        .merge(decisions::routes())
         .merge(schedules::routes())
         .merge(pi_bridge::routes())
         .merge(whiteboard::routes())

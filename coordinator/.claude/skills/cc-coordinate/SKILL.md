@@ -22,3 +22,5 @@ For container Goose profile discovery, host/container path mapping and explicitl
 When a scoped coordination task involves tickets, include their known `upstream` Jira/GitHub keys and supplied URLs in the handoff context. Preserve these separately from CC ticket IDs. Use cc-tickets for authorized metadata edits; upstream references do not authorize external tracker changes.
 
 For durable infrastructure facts and cross-ticket handoff context, use `cc-memory`. Search the shared catalog, follow sourced relationships and include relevant record references plus verification limits in the handoff. Ticket status or historical setup does not establish live state or authorize changes.
+
+For Command, human decision briefs and reconciling answers, read coordinator/.claude/skills/cc-decisions/SKILL.md from the repository root. Draft by default. Publish only in scope. Keep live approvals separate.

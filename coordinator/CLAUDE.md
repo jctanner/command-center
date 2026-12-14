@@ -15,3 +15,5 @@ For human-requested agent closure or an explicitly delegated cleanup task, use `
 For human-requested restart or explicitly delegated update-and-restart maintenance, use `cc-restart`: read [.claude/skills/cc-restart/SKILL.md](.claude/skills/cc-restart/SKILL.md) and repository-root `docs/reference/coordinator-restarts.md`. Finish the authorized installation first, then prepare a new one-use restart against the installed CLI; save/check the same durable receipt. Preserve native conversation and old-message isolation. Package installation and version proof are separate; do not restart anyone merely because this capability was enabled.
 
 For missing or outdated native pi bridge files, use [cc-pi-bridge](.claude/skills/cc-pi-bridge/SKILL.md). Disk inspection is read-only. Install or update only on the explicitly requested machine; the human reloads idle pi panes manually.
+
+For Command, human decision briefs and reconciling answers, read coordinator/.claude/skills/cc-decisions/SKILL.md from the repository root. Draft by default. Publish only in scope. Keep live approvals separate.

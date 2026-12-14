@@ -39,6 +39,111 @@
     }
   ],
   "paths": {
+    "/decisions": {
+      "get": {
+        "operationId": "listCommandDecisions",
+        "description": "Current briefs with expired snoozes shown as open.",
+        "tags": [
+          "Command"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/CommandDecision"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "recordCommandDecision",
+        "description": "Create at revision zero or update at the observed revision. Length limits in UTF-8 bytes. Actor is self-reported. Writes never authorize actions or send input. See docs/reference/command.md.",
+        "tags": [
+          "Command"
+        ],
+        "parameters": [
+          {
+            "name": "Origin",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "in": "header"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommandDecision"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Stale, duplicate or invalid transition. Read list and history."
+          },
+          "400": {
+            "description": "Invalid decision"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CommandWrite"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/decisions/{id}/history": {
+      "get": {
+        "operationId": "commandDecisionHistory",
+        "description": "Last 100 saved revisions, newest first.",
+        "tags": [
+          "Command"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/CommandDecision"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/openapi.json": {
       "get": {
         "operationId": "getOpenApi",
@@ -4556,6 +4661,7 @@
         ]
       },
       "post": {
+        "parameters": [{"name": "Origin", "in": "header", "required": true, "schema": {"type": "string"}}],
         "operationId": "saveMemoryEntry",
         "tags": [
           "Memory"
@@ -4702,6 +4808,7 @@
         }
       },
       "post": {
+        "parameters": [{"name": "Origin", "in": "header", "required": true, "schema": {"type": "string"}}],
         "operationId": "saveSchedule",
         "tags": [
           "Schedules"
@@ -4739,6 +4846,7 @@
     },
     "/schedules/preview": {
       "post": {
+        "parameters": [{"name": "Origin", "in": "header", "required": true, "schema": {"type": "string"}}],
         "operationId": "previewSchedule",
         "tags": [
           "Schedules"
@@ -4806,6 +4914,7 @@
         }
       },
       "post": {
+        "parameters": [{"name": "Origin", "in": "header", "required": true, "schema": {"type": "string"}}],
         "operationId": "runScheduleNow",
         "tags": [
           "Schedules"
@@ -4872,6 +4981,7 @@
         }
       },
       "post": {
+        "parameters": [{"name": "Origin", "in": "header", "required": true, "schema": {"type": "string"}}],
         "operationId": "installPiBridge",
         "tags": [
           "Pi Bridge"
@@ -5004,6 +5114,7 @@
         }
       ],
       "post": {
+        "parameters": [{"name": "Origin", "in": "header", "required": true, "schema": {"type": "string"}}],
         "operationId": "retireSchedule",
         "tags": [
           "Schedules"
@@ -5150,6 +5261,364 @@
   },
   "components": {
     "schemas": {
+      "CommandBrief": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "enum": [
+              "decision",
+              "review"
+            ]
+          },
+          "question": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "context": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1200
+          },
+          "source": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "options": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "maxItems": 5
+          },
+          "recommendation": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          }
+        },
+        "required": [
+          "kind",
+          "question",
+          "context",
+          "source",
+          "options",
+          "recommendation"
+        ],
+        "additionalProperties": false
+      },
+      "CommandDecision": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "actor": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "topic": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160,
+            "pattern": "^[a-z0-9_.-]+$"
+          },
+          "brief": {
+            "$ref": "#/components/schemas/CommandBrief"
+          },
+          "updated_at": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "status": {
+            "enum": [
+              "open",
+              "snoozed",
+              "answered",
+              "applied",
+              "superseded"
+            ]
+          },
+          "until": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "answer": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "evidence": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "actor",
+          "revision",
+          "topic",
+          "brief",
+          "updated_at",
+          "status",
+          "until",
+          "answer",
+          "evidence"
+        ],
+        "additionalProperties": false
+      },
+      "CommandWrite": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "actor": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              },
+              "revision": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "action": {
+                "const": "create"
+              },
+              "topic": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 160,
+                "pattern": "^[a-z0-9_.-]+$"
+              },
+              "brief": {
+                "$ref": "#/components/schemas/CommandBrief"
+              }
+            },
+            "required": [
+              "id",
+              "actor",
+              "revision",
+              "action",
+              "topic",
+              "brief"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "actor": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              },
+              "revision": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "action": {
+                "const": "revise"
+              },
+              "brief": {
+                "$ref": "#/components/schemas/CommandBrief"
+              }
+            },
+            "required": [
+              "id",
+              "actor",
+              "revision",
+              "action",
+              "brief"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "actor": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              },
+              "revision": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "action": {
+                "const": "answer"
+              },
+              "answer": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2000
+              }
+            },
+            "required": [
+              "id",
+              "actor",
+              "revision",
+              "action",
+              "answer"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "actor": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              },
+              "revision": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "action": {
+                "const": "apply"
+              },
+              "evidence": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1000
+              }
+            },
+            "required": [
+              "id",
+              "actor",
+              "revision",
+              "action",
+              "evidence"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "actor": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              },
+              "revision": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "action": {
+                "const": "supersede"
+              },
+              "evidence": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1000
+              }
+            },
+            "required": [
+              "id",
+              "actor",
+              "revision",
+              "action",
+              "evidence"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "actor": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              },
+              "revision": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "action": {
+                "const": "snooze"
+              },
+              "until": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "id",
+              "actor",
+              "revision",
+              "action",
+              "until"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "actor": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              },
+              "revision": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "action": {
+                "const": "reopen"
+              }
+            },
+            "required": [
+              "id",
+              "actor",
+              "revision",
+              "action"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
       "Revision": {
         "type": "string",
         "minLength": 1,

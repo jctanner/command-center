@@ -1,0 +1,362 @@
+//! Human decisions survive provider changes. Recording a choice never performs an action.
+use crate::{ApiError, AppState};
+use axum::{
+    Json, Router,
+    extract::{Path, State},
+    http::StatusCode,
+    routing::get,
+};
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+use std::{
+    sync::Arc,
+    time::{SystemTime, UNIX_EPOCH},
+};
+use uuid::Uuid;
+
+pub(crate) fn init(db: &Connection) -> rusqlite::Result<()> {
+    db.execute_batch("CREATE TABLE IF NOT EXISTS command_decisions(
+ id TEXT PRIMARY KEY, topic TEXT UNIQUE NOT NULL, data TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS command_history(id TEXT NOT NULL, revision INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY(id,revision));")
+}
+pub(crate) fn routes() -> Router<Arc<AppState>> {
+    Router::new()
+        .route("/api/v1/decisions", get(list).post(save))
+        .route("/api/v1/decisions/{id}/history", get(history))
+}
+#[derive(Serialize, Deserialize, PartialEq, Debug)]
+#[serde(rename_all = "snake_case")]
+enum Status {
+    Open,
+    Snoozed,
+    Answered,
+    Applied,
+    Superseded,
+}
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Kind {
+    Decision,
+    Review,
+}
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Brief {
+    kind: Kind,
+    question: String,
+    context: String,
+    source: String,
+    options: Vec<String>,
+    recommendation: String,
+}
+#[derive(Serialize, Deserialize)]
+struct Item {
+    id: Uuid,
+    topic: String,
+    revision: u64,
+    updated_at: u64,
+    actor: String,
+    status: Status,
+    brief: Brief,
+    until: Option<u64>,
+    answer: Option<String>,
+    evidence: Option<String>,
+}
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+enum Action {
+    Create { topic: String, brief: Brief },
+    Revise { brief: Brief },
+    Snooze { until: u64 },
+    Reopen,
+    Answer { answer: String },
+    Apply { evidence: String },
+    Supersede { evidence: String },
+}
+#[derive(Deserialize)]
+struct Write {
+    id: Uuid,
+    revision: u64,
+    actor: String,
+    #[serde(flatten)]
+    action: Action,
+}
+fn bad(s: &str) -> ApiError {
+    ApiError(StatusCode::BAD_REQUEST, s.into())
+}
+fn conflict() -> ApiError {
+    ApiError(
+        StatusCode::CONFLICT,
+        "Decision changed or topic already exists. Refresh before continuing.".into(),
+    )
+}
+fn error(_: impl std::fmt::Display) -> ApiError {
+    ApiError(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "Decision storage unavailable".into(),
+    )
+}
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
+fn check(s: &str, max: usize) -> Result<(), ApiError> {
+    if s.trim().is_empty() || s.len() > max || s.contains('\0') {
+        return Err(bad("Missing or oversized decision field"));
+    }
+    Ok(())
+}
+impl Brief {
+    fn validate(&self) -> Result<(), ApiError> {
+        check(&self.question, 200)?;
+        check(&self.context, 1200)?;
+        check(&self.source, 512)?;
+        check(&self.recommendation, 500)?;
+        if self.options.len() > 5 {
+            return Err(bad("At most five choices"));
+        }
+        for o in &self.options {
+            check(o, 200)?
+        }
+        Ok(())
+    }
+}
+impl Item {
+    fn wake(&mut self, time: u64) {
+        if self.status == Status::Snoozed && self.until.is_some_and(|t| t <= time) {
+            self.status = Status::Open;
+            self.until = None;
+        }
+    }
+}
+fn persist(db: &mut Connection, w: Write, time: u64) -> Result<Item, ApiError> {
+    check(&w.actor, 100)?;
+    let tx = db.transaction().map_err(error)?;
+    let id = w.id.to_string();
+    let existing: Option<String> = tx
+        .query_row(
+            "SELECT data FROM command_decisions WHERE id=?1",
+            [&id],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(error)?;
+    let item = match existing {
+        None => {
+            let Action::Create { topic, brief } = w.action else {
+                return Err(conflict());
+            };
+            if w.revision != 0 {
+                return Err(conflict());
+            }
+            check(&topic, 160)?;
+            if !topic
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"-_.".contains(&b))
+            {
+                return Err(bad("Use a lowercase topic slug"));
+            }
+            brief.validate()?;
+            Item {
+                id: w.id,
+                topic,
+                revision: 1,
+                actor: w.actor,
+                updated_at: time,
+                status: Status::Open,
+                brief,
+                until: None,
+                answer: None,
+                evidence: None,
+            }
+        }
+        Some(raw) => {
+            let mut d: Item = serde_json::from_str(&raw).map_err(error)?;
+            if d.revision != w.revision {
+                return Err(conflict());
+            }
+            d.wake(time);
+            let pending = matches!(d.status, Status::Open | Status::Snoozed);
+            match w.action {
+                Action::Revise { brief } if pending => {
+                    brief.validate()?;
+                    d.brief = brief;
+                }
+                Action::Snooze { until } if pending => {
+                    if until <= time || until > time + 366 * 86400 {
+                        return Err(bad("Snooze within the next year"));
+                    }
+                    d.until = Some(until);
+                    d.status = Status::Snoozed;
+                }
+                Action::Reopen if d.status == Status::Snoozed => {
+                    d.status = Status::Open;
+                    d.until = None;
+                }
+                Action::Answer { answer } if pending => {
+                    check(&answer, 2000)?;
+                    d.answer = Some(answer);
+                    d.status = Status::Answered;
+                    d.until = None;
+                }
+                Action::Apply { evidence } if d.status == Status::Answered => {
+                    check(&evidence, 1000)?;
+                    d.evidence = Some(evidence);
+                    d.status = Status::Applied;
+                }
+                Action::Supersede { evidence } if pending || d.status == Status::Answered => {
+                    check(&evidence, 1000)?;
+                    d.evidence = Some(evidence);
+                    d.status = Status::Superseded;
+                    d.until = None;
+                }
+                _ => return Err(conflict()),
+            }
+            d.updated_at = time;
+            d.actor = w.actor;
+            d.revision += 1;
+            d
+        }
+    };
+    let data = serde_json::to_string(&item).map_err(error)?;
+    let changed = tx
+        .execute(
+            "INSERT INTO command_decisions VALUES(?1,?2,?3)
+         ON CONFLICT(id) DO UPDATE SET data=excluded.data
+         ON CONFLICT(topic) DO NOTHING",
+            params![id, item.topic, data],
+        )
+        .map_err(error)?;
+    if changed == 0 {
+        return Err(conflict());
+    }
+    tx.execute(
+        "INSERT INTO command_history VALUES(?1,?2,?3)",
+        params![id, item.revision, data],
+    )
+    .map_err(error)?;
+    tx.commit().map_err(error)?;
+    Ok(item)
+}
+async fn save(
+    State(s): State<Arc<AppState>>,
+    Json(w): Json<Write>,
+) -> Result<Json<Item>, ApiError> {
+    Ok(Json(s.board.with(move |db| persist(db, w, now())).await?))
+}
+fn read(db: &Connection, id: Option<String>) -> Result<Vec<Item>, ApiError> {
+    let sql = if id.is_some() {
+        "SELECT data FROM command_history WHERE id=?1 ORDER BY revision DESC LIMIT 100"
+    } else {
+        "SELECT data FROM command_decisions WHERE ?1 IS NULL
+         ORDER BY json_extract(data,'$.updated_at') DESC,id"
+    };
+    let mut stmt = db.prepare(sql).map_err(error)?;
+    let time = now();
+    stmt.query_map([&id], |row| row.get::<_, String>(0))
+        .map_err(error)?
+        .map(|raw| {
+            let mut d: Item = serde_json::from_str(&raw.map_err(error)?).map_err(error)?;
+            if id.is_none() {
+                d.wake(time)
+            }
+            Ok(d)
+        })
+        .collect()
+}
+async fn list(State(s): State<Arc<AppState>>) -> Result<Json<Vec<Item>>, ApiError> {
+    Ok(Json(s.board.with(|db| read(db, None)).await?))
+}
+async fn history(
+    State(s): State<Arc<AppState>>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Vec<Item>>, ApiError> {
+    Ok(Json(
+        s.board
+            .with(move |db| read(db, Some(id.to_string())))
+            .await?,
+    ))
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn decisions_preserve_answers_and_reject_stale_or_duplicate_work() {
+        let mut db = Connection::open_in_memory().unwrap();
+        init(&db).unwrap();
+        let id = Uuid::new_v4();
+        let write = |revision, action| Write {
+            id,
+            revision,
+            actor: "tester".into(),
+            action,
+        };
+        let create = || {
+            write(
+                0,
+                Action::Create {
+                    topic: "demo".into(),
+                    brief: Brief {
+                        kind: Kind::Review,
+                        question: "Which?".into(),
+                        context: "Two demos".into(),
+                        source: "CC-186".into(),
+                        recommendation: "A".into(),
+                        options: vec![],
+                    },
+                },
+            )
+        };
+        persist(&mut db, create(), 1).unwrap();
+        assert!(
+            persist(
+                &mut db,
+                Write {
+                    id: Uuid::new_v4(),
+                    ..create()
+                },
+                2
+            )
+            .is_err()
+        );
+        let mut d = persist(&mut db, write(1, Action::Snooze { until: 10 }), 2).unwrap();
+        d.wake(9);
+        assert_eq!(d.status, Status::Snoozed);
+        d.wake(10);
+        assert_eq!(d.status, Status::Open);
+        let answer = || Action::Answer { answer: "A".into() };
+        assert!(persist(&mut db, write(1, answer()), 11).is_err());
+        assert!(
+            persist(
+                &mut db,
+                write(
+                    2,
+                    Action::Apply {
+                        evidence: "No".into()
+                    }
+                ),
+                11
+            )
+            .is_err()
+        );
+        persist(&mut db, write(2, answer()), 11).unwrap();
+        assert!(persist(&mut db, write(3, answer()), 11).is_err());
+        persist(
+            &mut db,
+            write(
+                3,
+                Action::Apply {
+                    evidence: "Verified".into(),
+                },
+            ),
+            12,
+        )
+        .unwrap();
+        let rows = read(&db, Some(id.to_string())).unwrap();
+        assert_eq!(rows.len(), 4);
+        assert_eq!(rows[0].answer.as_deref(), Some("A"));
+        assert_eq!(rows[1].status, Status::Answered);
+    }
+}

@@ -196,6 +196,7 @@ impl Board {
         crate::agent_layout::init(&db)?;
         crate::agent_cards::init(&db)?;
         crate::memory::init(&db)?;
+        crate::decisions::init(&db)?;
         crate::schedules::init(&db)?;
         crate::pi_bridge::init(&db)?;
         crate::questions::init(&db)?;

@@ -29,3 +29,5 @@ For container Goose profile discovery, host/container path mapping and explicitl
 Native host Goose is permitted (initial container-only rule retired2026-11-18), including rhlaptop. Use cc-launch and docs/reference/native-goose.md for explicit native launches/resumes; containers remain optional. Shared SQLite storage does not prove session ownership or provider activity. Native provider configuration is separate from container profiles.
 
 For durable infrastructure, decisions, or cross-ticket handoff context, use `cc-memory` first. Search Memory by host/service/alias, follow typed relationships, and cite evidence. Fall back to full ticket detail and notes when records are absent. Keep historical setup separate from last observed state. Record requested or explicitly delegated durable handoffs through Memory with exact revisions and sources, never inferred live state.
+
+For Command, human decision briefs and reconciling answers, read coordinator/.claude/skills/cc-decisions/SKILL.md from the repository root. Draft by default. Publish only in scope. Keep live approvals separate.

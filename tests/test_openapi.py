@@ -49,9 +49,11 @@ class Contract(unittest.TestCase):
         walk(SPEC)
         for path, methods in SPEC['paths'].items():
             for method, op in methods.items():
+                if method == 'parameters':
+                    continue
                 self.assertNotIn(op['operationId'], ids)
                 ids.add(op['operationId'])
-                params = op.get('parameters', [])
+                params = methods.get('parameters', []) + op.get('parameters', [])
                 self.assertEqual(set(re.findall(r'{(.*?)}', path)), {p['name'] for p in params if p['in'] == 'path' and p['required']})
                 if method != 'get':
                     self.assertTrue(any(p['name'] == 'Origin' and p['required'] for p in params))
