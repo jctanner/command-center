@@ -76,6 +76,43 @@ test('Command keeps human choices across coordinator changes without sending age
  expect(cli('history',id)).toHaveLength(5);
  await expect(pane.getByRole('textbox')).toHaveCount(0);
 });
+test('confirmed answers advance in inbox order, wrap to saved drafts and close only at the end',async({page})=>{
+ for(const name of ['alpha','beta','gamma']){
+  save({id:randomUUID(),topic:'advance.'+name,revision:0,action:'create',brief:{kind:'decision',question:'Choose '+name+'?',context:'Ready to review',source:'Example',options:['Yes','No'],recommendation:'Yes'}});
+ }
+ await page.goto(base+'/#/command');
+ const panel=page.locator('dialog.cmd-panel'),cards=panel.locator('.cmd-cards button');
+ const input=panel.getByRole('textbox'),record=panel.getByText('Record answer',{exact:true});
+ await page.getByRole('button',{name:'Toggle decisions'}).click();
+ await expect(cards).toHaveCount(3);
+ const questions=await cards.locator('span').allTextContents();
+ await cards.first().click();
+ await input.fill('Draft for first');
+ await panel.getByText('All decisions',{exact:true}).click();
+ await cards.nth(1).click();
+ await input.fill('Second answer');
+ await page.route('**/api/v1/decisions',r=>r.request().method()==='POST'?r.fulfill({status:400}):r.continue(),{times:1});
+ await record.click();
+ await expect(panel.getByText(/Check your answer/)).toBeVisible();
+ await expect(input).toHaveValue('Second answer');
+ await expect(panel.getByRole('heading')).toHaveText(questions[1]);
+ await panel.evaluate(d=>d.addEventListener('close',()=>d.setAttribute('data-closed','yes')));
+ await record.click();
+ await expect(panel.getByRole('heading')).toHaveText(questions[2]);
+ await expect(panel.getByRole('heading')).toBeFocused();
+ await expect(input).toHaveValue('');
+ await expect(record).toBeDisabled();
+ await page.setViewportSize({width:393,height:852});
+ await input.fill('Third answer');
+ await record.click();
+ await expect(panel.getByRole('heading')).toHaveText(questions[0]);
+ await expect(input).toHaveValue('Draft for first');
+ await expect(panel).not.toHaveAttribute('data-closed','yes');
+ await record.click();
+ await expect(panel).toBeHidden();
+ await expect(page.getByRole('button',{name:'Toggle decisions'})).toContainText('Decisions · 0');
+});
+
 test('a revised proposal cannot silently consume a stale draft',async({page})=>{
  const id=randomUUID();
  const brief={kind:'decision',question:'Which version?',context:'Two versions',source:'Example',options:['A','B'],recommendation:'A'};

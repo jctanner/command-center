@@ -313,9 +313,25 @@ export class CommandWorkspace {
    else if(this.drafts.get(d.id)?.revision===d.revision)this.drafts.get(d.id)!.revision=updated.revision;
    this.status.textContent=updated.status==='answered'?'Answer recorded for coordinator follow-up.':updated.status==='snoozed'?'Decision deferred.':'Decision reopened.';
    this.items=this.items.map(v=>v.id===d.id?updated:v);
-   if(this.selected===d.id&&!this.items.some(v=>group(v)===this.shelf))this.shelf=group(updated);
+   // A slow save must not redirect someone who already left this card.
+   if(this.selected===d.id&&this.panel.open&&this.list.hidden){
+    if(updated.status==='answered'){
+     const index=this.items.findIndex(v=>v.id===d.id);
+     const next=this.items.find((v,i)=>i>index&&v.status==='open')??this.items.find(v=>v.status==='open');
+     if(next){
+      this.showDecisions(next);
+      this.detail.inert=false;
+      const heading=this.detail.querySelector('h2')!;
+      heading.tabIndex=-1;
+      heading.focus({preventScroll:true});
+      return;
+     }
+    }
+    if(updated.status!=='open'){
+     this.panel.close();this.shelf=0;this.selected='';
+    }else this.shelf=group(updated);
+   }
    this.render();
-   if(this.panel.open&&updated.status!=='open'){this.panel.close();this.shelf=0;this.selected='';this.render()}
   }catch{this.error.textContent='Save unconfirmed. Refresh to check before retrying.'}
   finally{this.busy=false;this.detail.inert=false}
  }
