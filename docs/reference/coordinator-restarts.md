@@ -13,7 +13,7 @@ Use `coordinator/.claude/skills/cc-restart/SKILL.md`. Existing backend GET/POST 
 
 ## API
 
-Routes are under `/api/v1`. These existing restart routes predate the coordinator OpenAPI inventory; use this playbook and [API notes](../api.md#explicit-agent-restart) when absent from the served contract.
+Routes are under `/api/v1`. See [API notes](../api.md#explicit-agent-restart) and the OpenAPI contract.
 
 GET `/hosts/{HOST_ID}/agents/restart` with URL-encoded fields:
 
@@ -22,6 +22,7 @@ GET `/hosts/{HOST_ID}/agents/restart` with URL-encoded fields:
 | connection_revision | Fresh configured machine revision |
 | session / window / pane | Exact stable `$SESSION` / `@WINDOW` / `%PANE` |
 | instance | Matching queue `attention.instance`, verified by conversation detail |
+| model | Optional literal name or alias only for a human-requested model change. Omit for routine restarts. Check the final `--model` argument before confirmation. |
 
 The response includes `{id,state,provider,session,project,command,note}`. Here `session` is the native provider conversation UUID, **not** the tmux session ID; keep those identities separate. State prepared is a persisted plan valid for120 seconds. Preparation requires exactly one process-linked native session, validated log/directory and supported installed CLI. It sends no native input. The command is fixed provider resume (`codex resume UUID`, Claude `--resume UUID`, pi `--session FILE`, with backend-supported fixed options). Preserve provider-home/session-directory configuration. Do not fabricate resume IDs or silently start a new conversation.
 

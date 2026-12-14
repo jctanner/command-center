@@ -137,3 +137,26 @@ test('an installation changed after preparation cannot kill the original process
 test('restart preserves a manually activated venv in the actual resumed process',async()=>{
  const venv=join(dir,'.venv');run('/usr/bin/python3',['-m','venv','--without-pip',venv]);await harness('pi',venv);const old=await target();const prepared=await prepare(old);expect(prepared.python_venv).toBe(venv);const before=tmux('display-message','-p','-t',pane,'#{pane_pid}');expect((await post('/api/v1/hosts/local/agents/restart',{id:prepared.id})).status).toBe(200);await complete(prepared.id);const after=tmux('display-message','-p','-t',pane,'#{pane_pid}');expect(after).not.toBe(before);const env=Object.fromEntries(readFileSync('/proc/'+after+'/environ','utf8').split('\0').filter(v=>v.includes('=')).map(v=>{const at=v.indexOf('=');return[v.slice(0,at),v.slice(at+1)];}));expect(env.VIRTUAL_ENV).toBe(venv);expect(env.PATH.startsWith(venv+'/bin:')).toBe(true);expect(tmux('capture-pane','-p','-t',pane)).not.toContain('INPUT:');
 });
+
+for(const provider of ['claude','pi','codex'])test(provider+' change model reviews and runs only the final resume command',async({page})=>{
+ await harness(provider);
+ const pid=()=>tmux('display-message','-p','-t',pane,'#{pane_pid}');
+ const original=pid();
+ await page.goto(base+'/#/queue');
+ await page.locator('.queue-card').click({button:'right'});
+ await page.getByRole('menuitem',{name:'Change model…'}).click();
+ const dialog=page.getByRole('dialog',{name:'Change model'});
+ const input=dialog.getByLabel('New model');
+ const review=dialog.getByRole('button',{name:'Review restart'});
+ const restart=dialog.getByRole('button',{name:'Restart agent',exact:true});
+ await input.fill('--bad');await review.click();
+ await expect(dialog).toContainText('Model must be');await expect(restart).toBeHidden();
+ await input.fill('first');await review.click();await expect(restart).toBeEnabled();
+ await input.fill('vendor/model-v2');await expect(restart).toBeHidden();
+ await review.click();await expect(dialog.locator('pre')).toContainText('"--model" "vendor/model-v2"');
+ expect(pid()).toBe(original);
+ await restart.click();await expect(dialog).toBeHidden({timeout:15000});
+ expect(pid()).not.toBe(original);
+ const args=readFileSync('/proc/'+pid()+'/cmdline','utf8').split('\0').filter(Boolean);
+ expect(args.slice(-4)).toEqual([provider==='codex'?'resume':provider==='pi'?'--session':'--resume',provider==='pi'?join(dir,'pi-session.jsonl'):native,'--model','vendor/model-v2']);
+});

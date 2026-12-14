@@ -2063,6 +2063,8 @@ def restart_plan(request, observation):
             if result.returncode==0 and b'--no-daemon' in result.stdout[:256*1024]: command += ['--no-daemon']
         except (OSError,subprocess.SubprocessError): pass
     command += ['session','--resume','--session-id',session] if kind=='goose' else ['resume',session] if kind=='codex' else ['--session',chosen['path']] if kind=='pi' else ['--resume',session]
+    model=launch_model(request.get('model'))
+    if model is not None:command += ['--model',model]
     info=os.stat(chosen['path'])
     environment={key:value for key,value in observation['env'].items() if key in ('GOOSE_PATH_ROOT','XDG_DATA_HOME','VIRTUAL_ENV','CODEX_HOME','CLAUDE_CONFIG_DIR','PI_CODING_AGENT_DIR','PI_CODING_AGENT_SESSION_DIR')}
     venv,venv_identity=python_venv(project,observation['env'].get('VIRTUAL_ENV'))

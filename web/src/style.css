@@ -949,6 +949,8 @@ button:disabled { opacity: .5; cursor: default; }
 .agent-card-menu button { display:block;width:100%;min-height:44px;text-align:left;border:0;background:transparent; }
 .agent-card-menu button:hover,.agent-card-menu button:focus { background:var(--cc-border); }
 .agent-close-dialog { width:min(520px,calc(100vw - 24px));padding:24px; }
+.agent-restart-dialog label:not([hidden]) {display:grid;gap:6px;margin-block:12px;}
+.agent-restart-dialog input {width:100%;min-width:0;padding:10px;}
 .agent-close-dialog h2 { margin:0 0 12px;font-size:20px; }
 .agent-close-dialog p { line-height:1.6;overflow-wrap:anywhere; }
 .agent-close-dialog button { min-height:44px; }

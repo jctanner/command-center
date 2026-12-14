@@ -263,6 +263,8 @@ Read [AGENTS.md](AGENTS.md) and the [work ledger](docs/work-ledger.md) before st
 
 ## Completed work
 
+- [Task 0215: Change native model](docs/tasks/done/0215-change-agent-model.md) — verified locally.
+
 - [Task 0214: Versioned chat files](docs/tasks/done/0214-versioned-chat-files.md) — verified locally.
 
 - [Task 0213: Chat list file links](docs/tasks/done/0213-chat-list-file-links.md) — verified locally, not deployed.

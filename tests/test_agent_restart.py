@@ -16,6 +16,17 @@ class Restart(unittest.TestCase):
    with patch.object(a,'conversations',return_value=[self.candidate]),patch.object(a,'launch_executable',return_value=('/bin/true','exe','/bin')):
     plan=a.restart_plan(self.request,dict(self.obs,kind=kind))
    self.assertEqual(plan['command'],['/bin/true',*tail]);self.assertEqual(plan['project'],str(self.root))
+ def test_reviewed_model_is_literal_and_bound_to_resume(self):
+  with patch.object(a,'conversations',return_value=[self.candidate]),patch.object(a,'launch_executable',return_value=('/bin/true','exe','/bin')),patch.object(a,'tmux') as tmux:
+   for kind in ('claude','codex','pi','goose'):
+    obs=dict(self.obs,kind=kind)
+    original=a.restart_plan(self.request,obs)
+    plan=a.restart_plan(dict(self.request,model='vendor/model-v2:fast'),obs)
+    self.assertEqual(plan['command'],original['command']+['--model','vendor/model-v2:fast'])
+    with self.assertRaises(a.Failure):a.restart_agent(dict(self.request,model='other',plan=plan),obs)
+   for invalid in ('--evil','a b','model;bad','a'*201):
+    with self.assertRaises(a.Failure):a.restart_plan(dict(self.request,model=invalid),self.obs)
+   tmux.assert_not_called()
  def test_missing_ambiguous_or_replaced_process_is_never_stopped(self):
   for linked in [[],[dict(self.candidate,linked=False)],[self.candidate,self.candidate]]:
    with patch.object(a,'conversations',return_value=linked),patch.object(a,'tmux') as tmux:

@@ -21,10 +21,11 @@ pub(crate) struct Target {
     window: String,
     pane: String,
     instance: String,
+    model: Option<String>,
 }
 impl Target {
     fn request(&self, action: &str) -> Value {
-        json!({"action":action,"session":self.session,"window":self.window,"pane":self.pane,"identity":self.instance})
+        json!({"action":action,"session":self.session,"window":self.window,"pane":self.pane,"identity":self.instance,"model":self.model})
     }
 }
 #[derive(Clone, Deserialize, Serialize)]
@@ -238,4 +239,24 @@ pub(crate) async fn status(
             .into();
     }
     Ok(Json(public(&r)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn model_survives_prepared_target_storage_but_start_accepts_only_id() {
+        let mut target = json!({"connection_revision":"rev","session":"$0","window":"@1","pane":"%2","instance":"old"});
+        let legacy: Target = serde_json::from_value(target.clone()).unwrap();
+        assert!(legacy.request("restart_agent")["model"].is_null());
+        target["model"] = json!("vendor/model-v2");
+        let reviewed: Target = serde_json::from_value(target).unwrap();
+        let stored: Target =
+            serde_json::from_slice(&serde_json::to_vec(&reviewed).unwrap()).unwrap();
+        assert_eq!(stored.request("restart_agent")["model"], "vendor/model-v2");
+        assert!(
+            serde_json::from_value::<Operation>(json!({"id":"receipt","model":"other"})).is_err()
+        );
+    }
 }

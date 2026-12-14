@@ -427,6 +427,183 @@
         ]
       }
     },
+    "/hosts/{host}/agents/restart": {
+      "get": {
+        "operationId": "prepareNativeAgentRestart",
+        "description": "Prepare a one-use resume of the exact linked conversation, valid for 120 seconds. No pane changes.",
+        "parameters": [
+          {
+            "name": "host",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "connection_revision",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "session",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "window",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "pane",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "instance",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "model",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "description": "Optional literal native model name or alias, bound to the prepared resume command. Availability is checked by the harness."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Restart receipt",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NativeRestartReceipt"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Stale or conflicting restart"
+          }
+        }
+      },
+      "post": {
+        "operationId": "startNativeAgentRestart",
+        "description": "Replace the reviewed pane process once. Never replay uncertain attempts.",
+        "parameters": [
+          {
+            "name": "host",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Restart receipt",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NativeRestartReceipt"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Stale or conflicting restart"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "id"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/hosts/{host}/agents/restart-status": {
+      "get": {
+        "operationId": "getNativeAgentRestartStatus",
+        "description": "Verify the replacement and resumed conversation without retrying.",
+        "parameters": [
+          {
+            "name": "host",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Restart receipt",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NativeRestartReceipt"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Stale or conflicting restart"
+          }
+        }
+      }
+    },
     "/hosts/{host}/agents/conversation": {
       "get": {
         "operationId": "getAgentConversation",
@@ -8971,6 +9148,50 @@
               {
                 "type": "null"
               }
+            ]
+          }
+        }
+      },
+      "NativeRestartReceipt": {
+        "type": "object",
+        "required": [
+          "id",
+          "state",
+          "provider",
+          "session",
+          "project",
+          "command",
+          "note"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "session": {
+            "type": "string"
+          },
+          "project": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          },
+          "command": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "python_venv": {
+            "type": [
+              "string",
+              "null"
             ]
           }
         }
