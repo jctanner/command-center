@@ -1,18 +1,19 @@
 import {test,expect} from '@playwright/test';
 import {resolve} from 'node:path';
-test('Parallax renders standalone states, accepts sample replies and honors reduced motion',async({page})=>{
+test('Gordon renders standalone states, accepts sample replies and honors reduced motion',async({page})=>{
  const failures:string[]=[];
  page.on('pageerror',e=>failures.push(e.message));
  await page.route('**/*',route=>{
   const url=new URL(route.request().url());
-  if(url.origin!=='http://preview.test'||!/^\/(parallax\.html|assets\/[\w.-]+\.js)$/.test(url.pathname)){
+  if(url.origin!=='http://preview.test'||!/^\/(gordon\.html|assets\/[\w.-]+\.js)$/.test(url.pathname)){
    failures.push(url.pathname);return route.abort();
   }
   return route.fulfill({path:resolve(process.env.CC_WEB_DIR||'dist-next','.'+url.pathname)});
  });
  await page.emulateMedia({reducedMotion:'reduce'});
  await page.setViewportSize({width:1240,height:880});
- await page.goto('http://preview.test/parallax.html');
+ await page.goto('http://preview.test/gordon.html');
+ await expect(page.getByRole('heading',{name:'Gordon'})).toBeVisible();
  await expect(page.locator('#pause')).toHaveText('Play');
  const sample=()=>page.locator('canvas').evaluate(c=>{
   const ctx=(c as HTMLCanvasElement).getContext('2d')!;
@@ -25,7 +26,7 @@ test('Parallax renders standalone states, accepts sample replies and honors redu
  const idle=await sample();
  await page.waitForTimeout(150);
  expect(await sample()).toBe(idle);
- await page.screenshot({path:'/tmp/parallax-full.png'});
+ await page.screenshot({path:'/tmp/gordon-full.png'});
  await page.getByRole('button',{name:'Simulate reply from Nova'}).click();
  await expect(page.locator('#caption')).toContainText('Nova');
  const outputs=new Set<number>();
@@ -38,7 +39,7 @@ test('Parallax renders standalone states, accepts sample replies and honors redu
  await page.keyboard.press('4');
  await page.locator('#scale').click();
  await expect(page.locator('canvas')).toHaveCSS('width','300px');
- await page.screenshot({path:'/tmp/parallax-small.png'});
+ await page.screenshot({path:'/tmp/gordon-small.png'});
  await page.locator('#pause').click();
  const before=await sample();
  await expect.poll(sample).not.toBe(before);
@@ -46,7 +47,7 @@ test('Parallax renders standalone states, accepts sample replies and honors redu
  await page.setViewportSize({width:375,height:812});
  await page.locator('#scale').click();
  await page.keyboard.press('5');
- await page.screenshot({path:'/tmp/parallax-mobile.png'});
+ await page.screenshot({path:'/tmp/gordon-mobile.png'});
  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
  expect(failures).toEqual([]);
 });
@@ -54,7 +55,7 @@ test('Parallax renders standalone states, accepts sample replies and honors redu
 test('both mesh currents orbit faster and brighter in Thinking at sidebar size',async({page})=>{
  await page.route('http://preview.test/**',route=>route.fulfill({path:resolve(process.env.CC_WEB_DIR||'dist-next','.'+new URL(route.request().url()).pathname)}));
  await page.clock.install();
- await page.goto('http://preview.test/parallax.html');
+ await page.goto('http://preview.test/gordon.html');
  await page.clock.pauseAt(new Date(await page.evaluate(()=>Date.now()+1000)));
  await page.locator('#scale').click();
  const canvas=page.locator('canvas');
@@ -75,14 +76,17 @@ test('both mesh currents orbit faster and brighter in Thinking at sidebar size',
  const first=await measure();
  await page.clock.runFor(1000);
  const idle=await measure();
- await canvas.screenshot({path:'/tmp/parallax-quiet.png'});
+ await canvas.screenshot({path:'/tmp/gordon-quiet.png'});
  await page.keyboard.press('2');
  await page.clock.runFor(700);
  const start=await measure();
  await page.clock.runFor(1000);
  const busy=await measure();
- await canvas.screenshot({path:'/tmp/parallax-working.png'});
- expect(advance(first.angle,idle.angle)).toBeGreaterThan(.04);
- expect(advance(start.angle,busy.angle)).toBeGreaterThan(1.4);
+ await canvas.screenshot({path:'/tmp/gordon-working.png'});
+ // Allow for the moving highlights shifting the measured color centroid.
+ const idleRate=advance(first.angle,idle.angle),thinkingRate=advance(start.angle,busy.angle);
+ expect(Math.abs(idleRate-2*Math.PI/32)).toBeLessThan(.15);
+ expect(Math.abs(thinkingRate-2*Math.PI/6)).toBeLessThan(.2);
+ expect(thinkingRate).toBeGreaterThan(idleRate);
  expect(busy.lum).toBeGreaterThan(idle.lum*1.2);
 });

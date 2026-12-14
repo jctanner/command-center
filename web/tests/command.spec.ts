@@ -150,7 +150,7 @@ test('Command hosts native and ACP chats, keeps worker drafts and refuses replac
  await composer.fill('');
  await pane.getByRole('button',{name:'History',exact:true}).click();
  await expect(pane.locator('canvas')).toBeHidden();
- await pane.getByRole('button',{name:'Parallax',exact:true}).click();
+ await pane.getByRole('button',{name:'Gordon',exact:true}).click();
  await pane.getByRole('button',{name:'Toggle decisions'}).click();
  await pane.locator('.cmd-cards button').filter({hasText:brief.question}).click();
  await expect(pane.getByText(brief.recommendation)).toBeVisible();

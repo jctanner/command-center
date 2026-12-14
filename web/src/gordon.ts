@@ -7,7 +7,7 @@ const colors=['#74d9ff','#fa91ca','#b6a1ff','#6cebcf','#89bfff'];
 type Point=[number,number];
 type Paint=string|CanvasGradient;
 
-export class Parallax{
+export class Gordon{
  private phase=0;
  private orbit=0;
  private spin=0;
@@ -149,7 +149,7 @@ export class Parallax{
   this.openness+=((off?0:1)-this.openness)*ease;
   this.phase+=dt*this.speed;
   // Integrate angular velocity to avoid snapping back when work finishes.
-  this.spin=(this.spin+dt*tau*(1/32+this.energy*(1/3-1/32))*this.openness)%tau;
+  this.spin=(this.spin+dt*tau*(1/32+this.energy*(1/6-1/32))*this.openness)%tau;
   if(!waiting)this.orbit+=dt*this.openness*.078;
   const t=this.phase;
   const lights=(agents??colors).map((_,i)=>{

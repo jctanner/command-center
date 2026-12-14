@@ -1,4 +1,4 @@
-import {Parallax} from './parallax';
+import {Gordon} from './gordon';
 import type {QueueTarget} from './queue';
 
 type Agent={name:string;machine:string;waiting:boolean;color?:string;target:QueueTarget};
@@ -7,7 +7,7 @@ export class CommandOrbit {
  private canvas=document.createElement('canvas');
  private label=document.createElement('span');
  private field=document.createElement('div');
- private scene=new Parallax(this.canvas.getContext('2d')!);
+ private scene=new Gordon(this.canvas.getContext('2d')!);
  private reduce=matchMedia('(prefers-reduced-motion: reduce)');
  private agents:Agent[]=[];
  private signature='';

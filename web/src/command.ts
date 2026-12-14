@@ -81,7 +81,7 @@ export class CommandWorkspace {
   };
   bar.append(this.chats,this.toggle,this.history,live,this.motion,button('Refresh',()=>{this.refresh();this.refreshQueue()}));
   this.toggle.setAttribute('aria-label','Toggle decisions');
-  this.motion.title='Pause or resume Parallax';
+  this.motion.title='Pause or resume Gordon';
   this.detail.className='cmd-brief';
   const heading=el('div','','cmd-panel-heading');
   heading.append(this.back,this.ask,this.close);
@@ -100,7 +100,7 @@ export class CommandWorkspace {
   const bottom=history&&history.scrollHeight-history.clientHeight-history.scrollTop<60;
   this.full=value;
   this.main.classList.toggle('full-history',value);
-  this.history.textContent=value?'Parallax':'History';
+  this.history.textContent=value?'Gordon':'History';
   this.history.setAttribute('aria-pressed',String(value));
   this.syncOrbit();
   if(history&&bottom)history.scrollTop=history.scrollHeight;

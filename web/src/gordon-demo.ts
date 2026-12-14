@@ -1,8 +1,8 @@
-import {Parallax,type Mode} from './parallax';
+import {Gordon,type Mode} from './gordon';
 
 const states:[Mode,string,string,string][]=[
  ['idle','Idle','Watching the active agents.','M2 10Q10 0 18 10Q10 20 2 10ZM13 10A3 3 0 1 1 7 10A3 3 0 1 1 13 10'],
- ['thinking','Thinking','The pupil tightens and the currents race around the eye.','M2 11H6L9 3L12 17L15 9H18'],
+ ['thinking','Thinking','The pupil tightens and the currents accelerate around the eye.','M2 11H6L9 3L12 17L15 9H18'],
  ['reply','Reply','A reply from @ draws the coordinator’s gaze.','M8 4L2 9L8 14M2 9H11Q17 9 18 16'],
  ['waiting','Needs you','@ is waiting for your decision.','M10 3L19 18H1ZM10 8V12M10 15V15.1'],
  ['send','Send','A signal travels out to @.','M2 9L18 2L12 18L9 11ZM9 11L18 2'],
@@ -10,7 +10,7 @@ const states:[Mode,string,string,string][]=[
 ];
 const agents=['Atlas','Lyra','Beacon','Nova','Vega'];
 const canvas=document.querySelector('canvas')!,stage=document.querySelector<HTMLElement>('#stage')!;
-const scene=new Parallax(canvas.getContext('2d')!);
+const scene=new Gordon(canvas.getContext('2d')!);
 const tip=document.getElementById('tip')!,pause=document.getElementById('pause')!,scale=document.getElementById('scale')!;
 const reduce=matchMedia('(prefers-reduced-motion: reduce)');
 let size=0;
