@@ -1,6 +1,6 @@
 # Command
 
-Open `#/command` to chat with a coordinator and review shared decisions. Command previews the first connected card named CC-coordinator (including suffixes like .claude or .pi) on first use. Choose another from the selector. The browser remembers the exact process. If it disappears or restarts, explicitly choose again. Your Agents selection is independent. Without a coordinator the decision inbox remains available.
+Open `#/command` to chat with a coordinator and review shared decisions. Command previews the first connected card named CC-coordinator (including suffixes like .claude or .pi) on first use. Choose another from the selector. The browser remembers the exact process. If that process disappears or restarts, Command automatically previews the sole live coordinator as soon as it is discovered. If several are available and the saved choice is gone, choose one explicitly. Drafts stay with their original process. Your Agents selection is independent. Without a coordinator the decision inbox remains available.
 
 Parallax fills the space above recent messages. The eye responds to the selected coordinator. Up to eight named stars show other working agents and agents awaiting input, with waiting agents first in amber. Select a star to open the corresponding process in Agents. Pause stops motion and the browser's reduced motion preference is respected. History switches to the full conversation. Live prompts opens Needs You. The chat shares native and ACP transports, drafts and guarded controls with Agents.
 

@@ -137,8 +137,8 @@ export class CommandWorkspace {
   void this.load();
  }
  choose(choices:{id:string;key:string;label:string}[],loaded:boolean){
-  // First visit only. Never switch a disconnected or replaced coordinator to another process.
-  if(!this.preferred&&choices.length){
+  // A stale preference only needs human resolution when there are multiple candidates.
+  if(choices.length&&(!this.preferred||(choices.length===1&&choices[0].key!==this.preferred))){
    this.preferred=choices[0].key;
    try{localStorage.setItem('cc.command.coordinator',this.preferred)}catch{}
   }
@@ -156,7 +156,7 @@ export class CommandWorkspace {
    this.chats.disabled=!choices.length;
    this.main.dataset.prompt=msgForChat(this.preferred,choices.length,loaded);
   }
-  return current?.id||'';
+  return current;
  }
  mount(form:HTMLFormElement|null){
   const active=!!form;

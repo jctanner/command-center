@@ -274,6 +274,7 @@ export class AttentionQueue {
     }, 2000);
   }
   private command?:CommandWorkspace;
+  private coordinatorKey?:string;
   private agentsSelection?:{selected:string;opened:string;detail?:string};
   setCommand(command?:CommandWorkspace){
     if(command===this.command)return;
@@ -445,13 +446,22 @@ export class AttentionQueue {
       const labels=choices.map(c=>c.label);
       for(const c of choices)if(labels.indexOf(c.label)!==labels.lastIndexOf(c.label))c.label+=' · '+c.pane;
       const picked=this.command.choose(choices,!!this.snapshot);
-      if(this.selected!==picked)this.openedForRead='';
-      this.selected=picked;
+      if(this.selected!==picked?.id||this.coordinatorKey!==picked?.key){
+        this.openedForRead='';
+        this.detail.querySelector<HTMLTextAreaElement>('.agent-composer textarea:focus')?.blur();
+        // A restarted CLI can reuse the same pane and queue ID.
+        if(picked&&this.selected===picked.id){
+          this.detailKey='';
+          this.conversations.delete(picked.id);
+        }
+      }
+      this.coordinatorKey=picked?.key;
+      this.selected=picked?.id||'';
       const selected=this.chosen();
       const workers=hosts.flatMap(h=>h.items.flatMap(item=>{
         const instance=item.attention?.instance,state=stateOf(item);
         const waiting=state==='approval'||state==='awaiting_trust';
-        if(h.error||!instance||item.id===picked||(!waiting&&state!=='working'))return [];
+        if(h.error||!instance||item.id===this.selected||(!waiting&&state!=='working'))return [];
         return [{name:agentTitle(item),machine:h.name,waiting,color:item.card?.color||undefined,
           target:{host:h.id,connection:h.connection_revision,session:item.session,window:item.window,pane:item.pane,instance}}];
       }));

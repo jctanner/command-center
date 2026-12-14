@@ -111,7 +111,7 @@ test('Command hosts native and ACP chats, keeps worker drafts and refuses replac
  await page.route('**/api/v1/queue',r=>r.fulfill({json:{checked_at:at,hosts:[{id:'fixture',name:'Machine',connection_revision:'rev',items}]}}));
  await page.route('**/agents/conversation?*',r=>{
   const n=new URL(r.request().url()).searchParams.get('pane')?.slice(1);
-  return r.fulfill({json:{instance:'process-'+n,provider:'pi',project:'/fixture',context:'',conversations:[],messages:[{id:'message'+n,role:'assistant',text:n==='2'?'I reviewed the release checklist.':'Worker conversation',timestamp:'2026-12-14T12:00:00Z'}],association:'none',send_available:true,message_token:'token-'+n,attention:false}});
+  return r.fulfill({json:{instance:items.find(item=>item.pane==='%'+n)?.attention.instance,provider:'pi',project:'/fixture',context:'',conversations:[],messages:[{id:'message'+n,role:'assistant',text:n==='2'?'I reviewed the release checklist.':'Worker conversation',timestamp:'2026-12-14T12:00:00Z'}],association:'none',send_available:true,message_token:'token-'+n,attention:false}});
  });
  await page.route('**/acp/broker?*',r=>r.fulfill({json:{state:'ready',instance:'broker-instance',messages:Array.from({length:45},(_,i)=>({id:'a'+i,role:'assistant',text:'Claude report '+i})),tools:[],receipts:[],permissions:[],activity:claude.activity,read_state:claude.attention}}));
  // Keep the stream pending. EOF correctly disconnects the selected coordinator.
@@ -202,5 +202,25 @@ test('Command hosts native and ACP chats, keeps worker drafts and refuses replac
  await page.reload();
  await expect(select).toContainText('Coordinator unavailable');
  await expect(composer).toBeHidden();
+ // A sole coordinator discovered after a stale preference needs no picker interaction.
+ await page.setViewportSize({width:1440,height:900});
+ items=[worker,{...pi,attention:{instance:'discovered'}}];
+ await refresh.click();
+ await expect(select).toHaveValue(/discovered/);
+ await expect(composer).toBeEnabled();
+ await composer.fill('Keep on original process');
+ items=[worker,{...pi,attention:{instance:'replacement'}}];
+ await refresh.click();
+ await expect(select).toHaveValue(/replacement/);
+ await expect(composer).toHaveValue('');
+ await expect(composer).toBeEnabled();
+ items=[worker,claude];
+ await refresh.click();
+ await expect(pane.locator('.agent-history')).toContainText('Claude report');
+ await expect(composer).toHaveValue('');
+ items=[worker,pi,claude];
+ await page.reload();
+ await expect(select).toHaveValue(/broker-instance/);
+ expect(sends).toHaveLength(1);
  expect(errors).toEqual([]);
 });

@@ -8,7 +8,8 @@ Read [AGENTS.md](AGENTS.md) and the [work ledger](docs/work-ledger.md) before st
 - [Milestone 0001: maintainable project records](docs/milestones/0001-maintainable-project-records.md) — complete.
 
 ## Active work
-- [Task 0223: Command scrollback](docs/tasks/done/0223-command-scrollback.md) — verified locally, not deployed.
+- [Task 0224: Sole coordinator selection](docs/tasks/done/0224-sole-coordinator.md) — verified locally, not deployed.
+- [Task 0223: Command scrollback](docs/tasks/done/0223-command-scrollback.md) — deployed in 114566a.
 - [Task 0222: Command focus view](docs/tasks/done/0222-command-focus.md) — deployed in aea7380.
 - [Task 0221: Parallax rotation](docs/tasks/done/0221-parallax-rotation.md) — preview updated.
 - [Task 0220: Parallax motion study](docs/tasks/done/0220-parallax.md) — standalone preview available.
