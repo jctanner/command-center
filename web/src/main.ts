@@ -435,10 +435,10 @@ function showQueue(visible: boolean) {
   el('board-pane').hidden=!boardVisible;el('show-board').setAttribute('aria-pressed',String(boardVisible));
   el('jira-pane').hidden=!jiraVisible;el('show-jira').setAttribute('aria-pressed',String(jiraVisible));
   el('email-pane').hidden=!emailVisible;el('show-email').setAttribute('aria-pressed',String(emailVisible));
-  el('slack-pane').hidden=!slackVisible;el('show-slack').setAttribute('aria-pressed',String(slackVisible));el('queue-pane').hidden=!visible;
+  el('slack-pane').hidden=!slackVisible;el('show-slack').setAttribute('aria-pressed',String(slackVisible));el('queue-pane').hidden=!visible&&!commandVisible;
   el('terminal-pane').hidden=overlay||compactClient();el('machines').hidden=overlay||compactClient();document.querySelector<HTMLElement>('.workspace-bar')!.hidden=overlay||compactClient();document.querySelector<HTMLElement>('footer')!.hidden=overlay||compactClient();
   el('show-queue').setAttribute('aria-pressed',String(visible));el('toggle-files').setAttribute('aria-pressed',String(fileWorkspaceVisible));el('show-terminal').setAttribute('aria-pressed',String(!compactClient()&&!overlay));el('terminal-files').setAttribute('aria-pressed',String(!overlay&&drawerVisible));
-  const showFiles=!settingsVisible&&!visible&&!slackVisible&&!emailVisible&&!jiraVisible&&!boardVisible&&!whiteboardVisible&&!commandVisible&&!memoryVisible&&!schedulesVisible&&(fileWorkspaceVisible||drawerVisible);el('files-pane').hidden=!showFiles;el('workspace').classList.toggle('with-files',!overlay&&drawerVisible);el('workspace').classList.toggle('files-workspace',fileWorkspaceVisible&&!settingsVisible&&!visible&&!slackVisible&&!emailVisible&&!jiraVisible&&!boardVisible&&!whiteboardVisible&&!commandVisible&&!memoryVisible&&!schedulesVisible);files?.setVisible(showFiles);attention.setVisible(visible);menu.hidden=true;renderConnection();
+  const showFiles=!settingsVisible&&!visible&&!slackVisible&&!emailVisible&&!jiraVisible&&!boardVisible&&!whiteboardVisible&&!commandVisible&&!memoryVisible&&!schedulesVisible&&(fileWorkspaceVisible||drawerVisible);el('files-pane').hidden=!showFiles;el('workspace').classList.toggle('with-files',!overlay&&drawerVisible);el('workspace').classList.toggle('files-workspace',fileWorkspaceVisible&&!settingsVisible&&!visible&&!slackVisible&&!emailVisible&&!jiraVisible&&!boardVisible&&!whiteboardVisible&&!commandVisible&&!memoryVisible&&!schedulesVisible);files?.setVisible(showFiles);attention.setCommand(commandVisible?command:undefined);attention.setVisible(visible||commandVisible);menu.hidden=true;renderConnection();
 }
 async function ensureFiles(mode:'workspace'|'context'){
   if(!hostsReady)return;
@@ -471,10 +471,7 @@ function navigateWorkspace(requested:Workspace,replace=false){
   if(next==='files'){closeTerminal();void ensureFiles('workspace');}
   else if(next==='terminal'){if(drawerVisible)void ensureFiles('context');terminal?.fit();terminal?.focus();void refresh();}
 }
-const command=new CommandWorkspace(button=>needsYou.open(button),async target=>{
-  await attention.openTarget(target);
-  if(currentWorkspace()==='command')navigateWorkspace('queue');
-});
+const command=new CommandWorkspace(button=>needsYou.open(button),()=>attention.selectCoordinator(),()=>attention.refreshCoordinators());
 const memory=new MemoryWorkspace();
 const schedules=new SchedulesWorkspace(async target=>{
   await attention.openTarget(target);

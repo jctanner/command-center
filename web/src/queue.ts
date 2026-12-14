@@ -1,3 +1,4 @@
+import type {CommandWorkspace} from './command';
 import {historyAtBottom,resizeChatComposer} from './chat-scroll';
 import {agentLayout,receiveAgentLayout,loadAgentLayout,saveAgentLayout,type AgentLayout} from './agent-layout';
 import {AgentDetails} from './agent-details';
@@ -257,6 +258,12 @@ export class AttentionQueue {
     this.nativeNodes=[chatHeader,this.chatNotice,this.metadata,this.backgroundTasks.element,this.history,this.liveActivity,this.approvalCard,form];
     this.acpChat=new AcpChat({restart:()=>{const c=this.chosen();if(c)this.openAgentRestart(c.h,c.item);},mode:()=>{const c=this.chosen();if(c)this.openModeSwitch(c.h,c.item);},back:()=>{delete this.body.dataset.detail;this.syncPresentation();},edit:()=>{const c=this.chosen();if(c)this.openCardEditor(c.h,c.item);},mute:()=>this.mute.click(),ticket:()=>createTicket.click(),open:()=>openButton.click(),file:async path=>{const c=this.chosen();if(c)await this.openFile({host:c.h.id,connection:c.h.connection_revision,path});},observe:snapshot=>this.observeAcp(snapshot),unavailable:()=>{const c=this.chosen();if(c?.item.acp){c.item.activity={state:'disconnected',source:'acp_stream',reason:'ACP connection unavailable',observed_at:Date.now()/1000};this.render();}},closed:()=>{void this.refresh();}});
     this.detail.append(...this.nativeNodes);
+    this.detail.addEventListener('click',event=>{
+      if(!this.command||!this.selected||this.openedForRead===this.selected||
+         !(event.target instanceof Element&&event.target.closest('.agent-history,.agent-composer')))return;
+      this.openedForRead=this.selected;
+      if(this.chosen()?.item.acp)this.render();else void this.acknowledge();
+    });
     this.detailsPanel=new AgentDetails(this.detailsButton,this.metadata);
     this.render(); void this.refresh();
     window.setInterval(() => { if (!document.hidden || this.notifications.enabled()) void this.refresh(); if(!document.hidden&&this.visible)void this.outbox.refresh(); }, 6000);
@@ -265,6 +272,30 @@ export class AttentionQueue {
       const active = this.currentActivity()?.state === 'working' || this.pendingReplies.has(this.draftKey());
       if (Date.now() - this.lastDetailPoll >= (active ? 1800 : 5800)) void this.loadDetail();
     }, 2000);
+  }
+  private command?:CommandWorkspace;
+  private agentsSelection?:{selected:string;opened:string;detail?:string};
+  setCommand(command?:CommandWorkspace){
+    if(command===this.command)return;
+    if(this.visible)this.setVisible(false);
+    if(command){
+      this.agentsSelection={selected:this.selected,opened:this.openedForRead,detail:this.body.dataset.detail};
+      this.selected=this.openedForRead='';
+      this.body.dataset.detail='true';
+    }else if(this.agentsSelection){
+      const {selected,opened,detail}=this.agentsSelection;
+      this.selected=selected;this.openedForRead=opened;
+      if(detail)this.body.dataset.detail=detail;else delete this.body.dataset.detail;
+      this.agentsSelection=undefined;
+    }
+    this.command=command;
+  }
+  refreshCoordinators(){if(this.command)void this.refresh();}
+  selectCoordinator(){
+    if(!this.command)return;
+    this.render();
+    this.openedForRead=this.selected;
+    if(this.chosen()?.item.acp)this.render();
   }
   setVisible(value: boolean) { if(!value){this.closeFilters(false);this.dockHeader();this.hostIssueSummary.hidden=true;if(this.hostIssues.open)this.hostIssues.close();}if(!value)this.clearPinnedDrag();this.visible = value;if(!value)this.detailsPanel.reset(); if(value)void this.outbox.refresh(); this.syncPresentation(); if (value) { this.render(); void this.refresh(); if (this.selected) void this.loadDetail(); } }
   async openTarget(target:QueueTarget){
@@ -339,7 +370,7 @@ export class AttentionQueue {
   }
   private syncPresentation(dock=true) {
     this.acpChat?.setVisible(this.visible&&(!compactClient()||this.body.dataset.detail==='true'));
-    const conversation = this.visible && compactClient() && this.body.dataset.detail === 'true';
+    const conversation = !this.command && this.visible && compactClient() && this.body.dataset.detail === 'true';
     document.documentElement.classList.toggle('queue-chat-active', conversation);
     if(dock)this.dockHeader(this.chosen()?.item.acp?this.acpChat.headerElement:this.chosen()?this.nativeNodes[0]:undefined);this.fitComposer();
   }
@@ -376,7 +407,7 @@ export class AttentionQueue {
     return true;
   }
   cycleVisibleAgent(direction:-1|1):boolean {
-    if(!this.visible||this.dragging||!this.cardMenu.hidden)return false;
+    if(this.command||!this.visible||this.dragging||!this.cardMenu.hidden)return false;
     const cards=[...this.list.querySelectorAll<HTMLButtonElement>('.queue-card')];
     if(!cards.length)return false;
     const index=cards.findIndex(card=>card.dataset.agentId===this.selected);
@@ -405,7 +436,18 @@ export class AttentionQueue {
     this.options(this.projectSelect, 'All projects', [...projects], this.project);
     const layout=agentLayout(),positions=new Map((layout?.order||[]).map((key,index)=>[key,index]));
     const entries = this.entries().sort((a,b)=>{const pinned=Number(!!b.item.card?.pinned)-Number(!!a.item.card?.pinned);if(pinned)return pinned;if(a.item.card?.pinned&&b.item.card?.pinned&&layout?.pinned_sort!=='activity')return (positions.get(a.item.card.order_key||'')??Number.MAX_SAFE_INTEGER)-(positions.get(b.item.card.order_key||'')??Number.MAX_SAFE_INTEGER)||a.h.name.localeCompare(b.h.name)||a.item.id.localeCompare(b.item.id);return Number(needsAttention(b.item))-Number(needsAttention(a.item))||rank[stateOf(a.item)]-rank[stateOf(b.item)]||a.h.name.localeCompare(b.h.name)||a.item.id.localeCompare(b.item.id);});
-    if (!entries.some(e => e.item.id === this.selected) && !(this.openedForRead === this.selected && this.chosen())&&!(this.search.value.trim()&&this.chosen())) this.selected = entries[0]?.item.id || '';
+    if(this.command){
+      const choices=hosts.flatMap(h=>h.items.flatMap(item=>{
+        const name=item.card?.name||item.window_name,instance=item.attention?.instance;
+        if(!instance||h.error||stateOf(item)==='disconnected'||!/^cc-coordinator(?:[. -]|$)/i.test(name))return [];
+        return [{key:JSON.stringify([h.id,h.connection_revision,item.id,instance,item.acp?.instance]),id:item.id,label:name+' · '+h.name,pane:item.pane}];
+      }));
+      const labels=choices.map(c=>c.label);
+      for(const c of choices)if(labels.indexOf(c.label)!==labels.lastIndexOf(c.label))c.label+=' · '+c.pane;
+      const picked=this.command.choose(choices,!!this.snapshot);
+      if(this.selected!==picked)this.openedForRead='';
+      this.selected=picked;
+    }else if (!entries.some(e => e.item.id === this.selected) && !(this.openedForRead === this.selected && this.chosen())&&!(this.search.value.trim()&&this.chosen())) this.selected = entries[0]?.item.id || '';
     const focusedCard=this.list.contains(document.activeElement)?(document.activeElement as HTMLElement).closest<HTMLElement>('.queue-card')?.dataset.agentId:undefined;
     this.searchStatus.textContent=this.search.value.trim()?`${entries.length} matching agent${entries.length===1?'':'s'}`:'';
     const scroll = this.list.scrollTop;
@@ -501,6 +543,7 @@ export class AttentionQueue {
     this.markRead.hidden = !unread(this.detailData?.read_state || chosen?.item.attention);
     }
     this.dockHeader(nextHeader);
+    this.command?.mount(chosen?this.detail.querySelector<HTMLFormElement>('form.agent-composer'):null);
     const issues = hosts.filter(h => h.error);
     this.feedback.dataset.error = this.orderError?'true':'false';
     this.feedback.textContent = this.orderError || (this.snapshot ? `Checked ${new Date(this.snapshot.checked_at * 1000).toLocaleTimeString()}` : 'Checking machines…');
@@ -648,6 +691,7 @@ export class AttentionQueue {
       const data: Detail & {error?: string} = await response.json();
       if (!response.ok) throw new Error(data.error || 'Conversation unavailable');
       if (request !== this.detailRequest || key !== this.selected) return;
+      if(this.command&&data.instance!==item.attention?.instance)throw Error('Coordinator process changed. Select the current coordinator again.');
       const previous = this.detailData;
       const live=data.conversations.find(c=>c.linked);
       if(query.has('conversation')&&((data.pending_codex_session&&data.pending_codex_session!==previous?.pending_codex_session)||(previous?.pending_codex_session&&live?.session===previous.pending_codex_session))){
@@ -834,6 +878,7 @@ export class AttentionQueue {
     const target = fresh?.items.find(i => i.id === item.id && i.attention?.instance === item.attention?.instance);
     if (!target || stateOf(target) === 'disconnected') { this.feedback.textContent = 'The notified agent is no longer available. Refresh the queue.'; return; }
     this.host = ''; this.project = ''; this.statusSelect.value = '';
+    if(this.command)document.getElementById('show-queue')!.click();
     if (item.attention?.history_id) this.conversations.set(target.id, item.attention.history_id);
     this.selected = target.id; this.openedForRead = target.id; this.body.dataset.detail = 'true';
     document.getElementById('show-queue')!.click(); this.render(); void this.loadDetail(true);

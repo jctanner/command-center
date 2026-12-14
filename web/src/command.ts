@@ -1,4 +1,4 @@
-import type {QueueTarget} from './queue';
+
 import './command.css';
 
 type Decision = {
@@ -7,9 +7,6 @@ type Decision = {
  brief:{kind:'decision'|'review';question:string;context:string;source:string;options:string[];recommendation:string};
  answer?:string; evidence?:string; until?:number;
 };
-type Inventory = {hosts:{id:string;name:string;connection_revision:string;error?:string;items:{
- session:string;window:string;pane:string;window_name:string;card?:{name?:string};attention?:{instance?:string};status?:string
-}[]}[]};
 function el<K extends keyof HTMLElementTagNameMap>(tag:K,text='',cls=''){
  const node=document.createElement(tag);node.textContent=text;node.className=cls;return node;
 }
@@ -22,6 +19,11 @@ async function read<T>(path:string):Promise<T>{
  return response.json();
 }
 const time=(t:number)=>new Date(t*1000).toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
+function msgForChat(preferred:string,count:number,loaded:boolean){
+ if(!loaded)return 'Checking coordinators…';
+ if(preferred)return 'Selected coordinator unavailable. Choose a live coordinator to resume chatting.';
+ return count?'Choose a coordinator above to open its conversation.':'No live CC-coordinator found. Your saved decisions are still available.';
+}
 const groups=['Your decisions','In progress','Later','Completed'];
 const group=(d:Decision)=>d.status==='open'?0:d.status==='answered'?1:d.status==='snoozed'?2:3;
 
@@ -30,7 +32,20 @@ export class CommandWorkspace {
  private list=el('aside');
  private detail=el('article');
  private status=el('div','','cmd-status');
- private chats=el('div','','cmd-actions');
+ private chats=el('select');
+ private queue=document.getElementById('queue-pane')!;
+ private anchor=document.createComment('Agents');
+ private main=el('div','','cmd-main');
+ private panel=el('div','','cmd-panel');
+ private sidebar=el('div','','cmd-sidebar');
+ private toggle=button('Decisions',()=>this.sidebar.classList.toggle('expanded'));
+ private collapse=button('Decision',()=>this.expand(this.detail.hidden));
+ private preferred='';
+ private active=false;
+ private visible=false;
+ private choices='';
+ private ask=button('Discuss',()=>this.discuss());
+ private selectedBrief?:Decision;
  private items:Decision[]=[];
  private selected='';
  private drafts=new Map<string,{revision:number;text:string}>();
@@ -40,41 +55,98 @@ export class CommandWorkspace {
  private shelf=0;
  private signature='';
  private listSignature='';
- constructor(prompts:(button:HTMLButtonElement)=>void,private open:(target:QueueTarget)=>Promise<void>){
+ constructor(prompts:(button:HTMLButtonElement)=>void,select:()=>void,private refreshQueue:()=>void){
   const bar=el('div','','cmd-bar'),body=el('div','','cmd-body');
   const live=button('Live prompts',()=>prompts(live));
+  this.queue.before(this.anchor);
   this.status.setAttribute('role','status');
-  bar.append(el('strong','Command'),this.chats,live,button('Refresh',()=>this.refresh()));
-  body.append(this.list,this.detail);this.root.append(bar,this.status,body);
+  this.chats.setAttribute('aria-label','Coordinator');
+  try{this.preferred=localStorage.getItem('cc.command.coordinator')||''}catch{}
+  this.chats.onchange=()=>{
+   this.preferred=this.chats.value;
+   try{localStorage.setItem('cc.command.coordinator',this.preferred)}catch{}
+   select();
+  };
+  bar.append(this.toggle,this.chats,live,button('Refresh',()=>{this.refresh();this.refreshQueue()}));
+  this.sidebar.append(this.list);
+  this.toggle.setAttribute('aria-label','Toggle decisions');
+  this.detail.className='cmd-brief';
+  this.collapse.className='cmd-collapse';
+  const heading=el('div','','cmd-panel-heading');
+  heading.append(this.collapse,this.ask);
+  this.panel.append(heading,this.detail);
+  this.main.append(this.panel);
+  body.append(bar,this.sidebar,this.main);this.root.append(this.status,body);
  }
  setVisible(value:boolean){
+  if(this.visible===value)return;
+  this.visible=value;
   clearInterval(this.timer);this.generation++;
-  if(!value)return;
+  if(!value){
+   this.main.append(this.panel);
+   this.anchor.after(this.queue);
+   this.sidebar.classList.remove('expanded');
+   return;
+  }
+  this.main.prepend(this.queue);
   this.refresh();
   this.timer=window.setInterval(()=>{if(!document.hidden&&!this.busy)void this.load()},12000);
  }
  private refresh(){
   this.status.textContent='';
-  void this.load();void this.coordinators();
+  void this.load();
  }
- private async coordinators(){
-  const trigger=this.generation;
-  this.chats.replaceChildren();
-  try{
-   const {hosts}=await read<Inventory>('queue');
-   if(trigger!==this.generation)return;
-   for(const h of hosts)for(const item of h.items){
-    const name=item.card?.name||item.window_name, instance=item.attention?.instance;
-    if(h.error||!instance||item.status==='disconnected'||!/^cc-coordinator(?:[. -]|$)/i.test(name))continue;
-    const b=button(name+' · '+h.name,async()=>{
-     b.disabled=true;
-     try{await this.open({host:h.id,connection:h.connection_revision,session:item.session,window:item.window,pane:item.pane,instance})}
-     catch(e){this.status.textContent=String(e)}finally{b.disabled=false}
-    });
-    this.chats.append(b);
+ choose(choices:{id:string;key:string;label:string}[],loaded:boolean){
+  // First visit only. Never switch a disconnected or replaced coordinator to another process.
+  if(!this.preferred&&choices.length){
+   this.preferred=choices[0].key;
+   try{localStorage.setItem('cc.command.coordinator',this.preferred)}catch{}
+  }
+  const current=choices.find(c=>c.key===this.preferred);
+  const signature=JSON.stringify([choices,this.preferred,loaded]);
+  if(signature!==this.choices){
+   this.choices=signature;
+   this.chats.replaceChildren();
+   if(!current){
+    const msg=!loaded?'Checking coordinators…':this.preferred?'Coordinator unavailable':'No coordinator found';
+    const option=new Option(msg,'');option.disabled=true;this.chats.append(option);
    }
-   if(!this.chats.childElementCount)this.chats.append(el('small','No coordinator found'));
-  }catch{if(trigger===this.generation)this.chats.append(el('small','Coordinator inventory unavailable'))}
+   for(const c of choices)this.chats.append(new Option(c.label,c.key));
+   this.chats.value=current?.key||'';
+   this.chats.disabled=!choices.length;
+   this.main.dataset.prompt=msgForChat(this.preferred,choices.length,loaded);
+  }
+  return current?.id||'';
+ }
+ mount(form:HTMLFormElement|null){
+  const active=!!form;
+  this.queue.hidden=!active;
+  this.main.classList.toggle('has-chat',active);
+  if(form){
+   if(form.previousElementSibling!==this.panel)form.before(this.panel);
+  }else if(this.panel.parentElement!==this.main)this.main.append(this.panel);
+  if(active!==this.active){
+   this.active=active;
+   this.expand(!active);
+  }
+  this.panel.hidden=active&&!this.selectedBrief;
+ }
+ private expand(open:boolean){
+  this.detail.hidden=!open;
+  this.collapse.setAttribute('aria-expanded',String(open));
+ }
+ private discuss(){
+  const d=this.selectedBrief,input=this.queue.querySelector<HTMLTextAreaElement>('.agent-composer textarea');
+  if(!d||!input||input.disabled||input.readOnly){this.status.textContent='Wait for the coordinator chat to be ready.';return}
+  if(input.value.trim()){
+   this.status.textContent='Finish or save the current chat draft before starting a discussion.';
+   input.focus();return;
+  }
+  this.status.textContent='';
+  input.value=['Let’s discuss this Command decision before taking action.',d.brief.question,
+   'Source: '+d.brief.source,'Decision '+d.id+' · revision '+d.revision,''].join('\n');
+  input.dispatchEvent(new Event('input',{bubbles:true}));
+  this.expand(false);input.focus();
  }
  private request=0;
  private async load(){
@@ -95,6 +167,7 @@ export class CommandWorkspace {
   const listSignature=[this.shelf,this.selected,...this.items.map(d=>d.id+d.revision+d.status)].join('/');
   if(this.listSignature===listSignature)return;
   this.listSignature=listSignature;
+  this.toggle.textContent='Decisions · '+this.items.filter(d=>group(d)===0).length;
   this.list.replaceChildren();
   groups.forEach((label,index)=>{
    const b=button(label+'  '+this.items.filter(d=>group(d)===index).length,()=>{
@@ -104,13 +177,19 @@ export class CommandWorkspace {
   });
   const cards=el('div','','cmd-cards');
   for(const d of rows){
-   const b=button('',()=>{this.selected=d.id;this.render()});
+   const b=button('',()=>{this.selected=d.id;this.render();this.expand(true);this.sidebar.classList.remove('expanded')});
    b.append(el('small',d.brief.kind+' · '+time(d.updated_at)),el('span',d.brief.question));
    b.setAttribute('aria-current',String(d===current));cards.append(b);
   }
   this.list.append(cards);
+  if(!rows.length)this.list.append(el('p',['No open decisions','No pending follow-up','Nothing deferred','No completed decisions'][this.shelf]));
+  this.selectedBrief=current;
+  this.panel.hidden=this.active&&!current;
+  this.collapse.textContent=current?.brief.question||'';
+  if(!current)this.expand(true);
   const signature=[this.shelf,current?.id,current?.revision,current?.status].join('/');
   if(this.signature===signature)return;
+  if(this.active)this.expand(!!current&&this.drafts.has(current.id));
   this.signature=signature;this.detail.replaceChildren();this.detail.scrollTop=0;
   if(!current){
    this.detail.append(el('h2',['No open decisions','No answers awaiting follow-up','Nothing deferred','No completed decisions'][this.shelf]));
