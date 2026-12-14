@@ -15,7 +15,7 @@
 #command-pane .agent-history {min-height:0}
 .cmd-orbit {align-items:stretch;justify-content:center;position:relative;isolation:isolate}
 .cmd-field {flex:1;min-height:0;position:relative;overflow:hidden}
-.cmd-field canvas {position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);display:block;pointer-events:none}
+.cmd-field canvas {position:absolute;z-index:1001;top:50%;left:50%;transform:translate(-50%,-50%);display:block;pointer-events:none}
 .cmd-field::before {content:"";position:absolute;inset:0;background:radial-gradient(closest-side, color-mix(in srgb,var(--cc-blue) 8%,transparent),transparent)}
 .cmd-counts {text-align:center;color:var(--cc-muted);font:12px/1.5 ui-monospace,monospace;padding:3px;letter-spacing:.03em}
 .cmd-butterfly {position:absolute;top:50%;left:50%;margin:-21px 0 0 -21px;width:42px;height:42px;border:0;background:none;padding:0;color:transparent;border-radius:50%;font-size:0}
@@ -24,11 +24,11 @@
 .compact-swarms .cmd-butterfly {--label-gap:24px}
 .compact-swarms .cmd-butterfly[data-state=working] {--label-gap:32px}
 .cmd-butterfly:disabled {opacity:.48;filter:grayscale(.8)}
-.cmd-butterfly:hover,.cmd-butterfly:focus-visible {background:#809abe22;outline:1px solid var(--cc-border-strong);z-index:1}
-.cmd-butterfly::after {content:attr(data-name);position:absolute;top:calc(50% + var(--label-gap));left:calc(50% + var(--offset));transform:translateX(-50%);display:block;font:12px/18px system-ui;color:var(--cc-text);max-width:110px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-shadow:0 0 4px var(--cc-bg),0 0 6px var(--cc-bg)}
-.cmd-butterfly[data-top=true]::after {top:auto;bottom:calc(50% + var(--label-gap))}
+.cmd-butterfly:hover,.cmd-butterfly:focus-visible {background:#809abe22;outline:1px solid var(--cc-border-strong)}
+.cmd-butterfly::after {opacity:var(--label-opacity,1);content:attr(data-name);position:absolute;top:calc(50% + var(--label-gap));left:calc(50% + var(--offset));transform:translateX(-50%);display:block;font:12px/18px system-ui;color:var(--cc-text);max-width:110px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-shadow:0 0 4px var(--cc-bg),0 0 6px var(--cc-bg)}
+.cmd-butterfly:focus-visible {z-index:2100!important}
 .cmd-butterfly[data-waiting=true]::after {color:var(--cc-yellow)}
-.cmd-butterfly:is(:hover,:focus-visible)::after {background:var(--cc-raised);border-radius:4px;padding:2px 4px}
+.cmd-butterfly:is(:hover,:focus-visible)::after {opacity:1;background:var(--cc-raised);border-radius:4px;padding:2px 4px}
 .full-history .cmd-orbit {display:none}
 #command-pane .cmd-main:not(.full-history) .queue-chat-tabbar,
 #command-pane .cmd-main:not(.full-history) .queue-chat-header {display:none}

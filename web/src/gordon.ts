@@ -1,20 +1,36 @@
 // Coordinates are in a 600-unit square. The caller owns the clock and interaction.
 export type Mode='idle'|'thinking'|'reply'|'waiting'|'send'|'offline';
-export type Light={x:number;y:number;color:string};
+export type Light={x:number;y:number;z:number;color:string};
 const tau=Math.PI*2,{sin,cos,pow,abs}=Math;
 const smooth=(x:number)=>{x=Math.max(0,Math.min(1,x));return x*x*(3-2*x)};
 const colors=['#49bcff','#ff9d43','#49bcff','#ff9d43','#49bcff'];
 type Point=[number,number];
 type Paint=string|CanvasGradient;
 
-export type Orbit={width:number;height:number;tilt:number;velocity:number};
+export type Orbit={width:number;height:number;yaw:number;pitch:number;depth:number;velocity:number};
 // Sample once per process. Give the second arrival the opposite direction.
 export function newOrbit(pair?:Orbit):Orbit{
  const direction=pair?-Math.sign(pair.velocity):Math.random()<.5?-1:1;
  return {
   width:Math.random(),height:Math.random(),
-  tilt:(Math.random()-.5)*.88,
+  yaw:(Math.random()-.5)*1.08,
+  pitch:(Math.random()<.5?-1:1)*(.48+Math.random()*.37),
+  depth:(Math.random()-.5)*.36,
   velocity:direction*(.03+Math.random()*.055)
+ };
+}
+
+// Rotate the orbital plane around Y and X, then fit its orthographic
+// projection to the viewport. Positive Z faces the viewer. The slow bank
+// belongs to the plane, so every member of a shared track turns together.
+export function projectOrbit(path:Orbit,phase:number,time:number,rx:number,ry:number){
+ const yaw=path.yaw+.085*sin(time*.096+path.height*tau);
+ const pitch=path.pitch+.075*cos(time*.079+path.width*tau);
+ const u=cos(phase),v=sin(phase),back=-u*sin(yaw);
+ return {
+  x:rx*u*cos(yaw),
+  y:ry*(v*cos(pitch)-back*sin(pitch)),
+  z:path.depth+v*sin(pitch)+back*cos(pitch)
  };
 }
 
@@ -169,7 +185,7 @@ export class Gordon{
    const path=this.paths[i]??=newOrbit(i===1?this.paths[0]:undefined);
    const a=-.75+i*tau/colors.length+this.orbit*path.velocity;
    const rx=219+path.width*44,ry=216+path.height*42;
-   return {x:rx*cos(a),y:ry*sin(a+path.tilt),color,a,rx,ry,path};
+   return {...projectOrbit(path,a,this.orbit,rx,ry),color,a,rx,ry,path};
   }):[];
   const target=lights[this.target],tracking=preview&&(mode==='reply'||mode==='send');
   const glance=Math.floor(this.clock/3.2);
@@ -209,10 +225,12 @@ export class Gordon{
   this.eye(open,this.energy);
   lights.forEach(({x,y,color,a,rx,ry,path},i)=>{
    const selected=i===this.target&&mode!=='idle'&&mode!=='thinking';
+   let prev={x,y};
    for(let k=0;k<20;k++){
-    const step=Math.sign(path.velocity)*.018,q=a-k*step;
-    g.beginPath();g.moveTo(rx*cos(q),ry*sin(q+path.tilt));
-    g.lineTo(rx*cos(q-step),ry*sin(q-step+path.tilt));
+    const step=Math.sign(path.velocity)*.018;
+    const point=projectOrbit(path,a-(k+1)*step,this.orbit,rx,ry);
+    g.beginPath();g.moveTo(prev.x,prev.y);g.lineTo(point.x,point.y);
+    prev=point;
     g.globalAlpha=.44*(1-k/20);g.strokeStyle=color;g.lineWidth=1.5;g.stroke();
    }
 

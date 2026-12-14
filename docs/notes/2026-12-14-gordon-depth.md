@@ -1,0 +1,5 @@
+# Gordon depth
+
+Command and preview project tilted, slowly banking orbits into the viewport. Depth drives swarm scale, brightness and stacking with the Gordon canvas at the middle layer. Fixed-size buttons retain agent targeting. Independent Command swarms anticipate close passes 1.8 seconds ahead, easing speed changes over a 1.35 second time constant only for nearby depths. Shared ticket swarms keep one clock. Overlap during crossings is intentional. Keyboard focus brings the focused target forward.
+
+Passed git diff --check, npm --prefix web run build -- --outDir dist-next, and CC_WEB_DIR=dist-next npm --prefix web test -- tests/command.spec.ts tests/gordon.spec.ts tests/keyboard-shortcuts.spec.ts (12). The initial geometry fixture missed the intended crossing because of banking. Corrected the starting phase and verified equal screen coordinates with opposite depths. Checked Chromium phone and 4K fixtures, stacking across the eye, scale, brightness, reduced motion and process-specific navigation.

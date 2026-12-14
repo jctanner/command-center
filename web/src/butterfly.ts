@@ -31,13 +31,18 @@ type SwarmState='idle'|'working'|'waiting'|'offline';
 export class Swarm {
  private members:ReturnType<typeof butterfly>[]=[];
  private core=document.createElement('span');
+ private cluster=document.createElement('span');
  private state:SwarmState='idle';
  private time=0;
  constructor(private button:HTMLButtonElement,private orange:boolean,private seed:number){
   button.dataset.hue=orange?'orange':'blue';
   this.core.className='swarm-core';
   this.core.style.cssText='position:absolute;left:50%;top:50%;translate:-50% -50%;width:9px;height:9px;border-radius:50%;background:#fff4af;box-shadow:0 0 6px 3px #ffbf38,0 0 20px 7px #ff990078';
-  button.append(this.core);
+  // Keep the name and hit target at a readable size even on the far side.
+  this.cluster.className='swarm-cluster';
+  this.cluster.style.cssText='position:absolute;inset:0;pointer-events:none';
+  this.cluster.append(this.core);
+  button.append(this.cluster);
  }
  update(state:SwarmState,fill?:number){
   this.state=state;
@@ -49,10 +54,16 @@ export class Swarm {
    const i=this.members.length;
    const wing=butterfly(i%3===1?!this.orange:this.orange,(this.seed+i*.618)%1);
    this.members.push(wing);
-   this.button.append(wing.member);
+   wing.member.style.pointerEvents='auto';
+   this.cluster.append(wing.member);
   }
  }
- draw(dt:number,compact:boolean){
+ draw(dt:number,compact:boolean,z:number){
+  const depth=Math.max(-1,Math.min(1,z));
+  this.button.style.zIndex=String(1001+Math.round(depth*1000));
+  this.button.style.setProperty('--label-opacity',String(1+Math.min(0,depth)*.38));
+  this.cluster.style.transform='scale('+(1+.34*depth)+')';
+  this.cluster.style.filter='brightness('+(1+.38*depth)+')';
   const working=this.state==='working',waiting=this.state==='waiting';
   if(this.state!=='offline')this.time+=Math.min(.065,dt);
   const t=this.time,n=this.members.length,scale=compact?.72:1;

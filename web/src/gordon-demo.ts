@@ -66,7 +66,7 @@ function draw(dt:number,still=false){
  const points=scene.draw(dt,still,true);
 
  butterflies.forEach(({b,swarm},i)=>{
-  swarm.draw(dt,size<540);
+  swarm.draw(dt,size<540,points[i].z);
   const pos=positions[i];
   if(active!==5||dt===0){pos.x=points[i].x*size/600;pos.y=points[i].y*size/600;}
   b.style.transform='translate('+pos.x+'px,'+pos.y+'px)';

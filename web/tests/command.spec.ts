@@ -308,6 +308,8 @@ test('Gordon keeps butterflies through idle and partial scans, sizes by context 
 });
 
 test('only a shared CC ticket synchronizes paths while each swarm keeps its own target',async({page})=>{
+ // Repeatable tilt so the shared pair starts on opposite sides of the eye.
+ await page.addInitScript(()=>{Math.random=()=>.5});
  const items=[41,41,42].map((ticket_number,i)=>({
   ticket_number,id:'agent'+i,session:'$0',session_name:'work',window:'@'+i,window_name:'CC-41 helper '+i,pane:'%'+i,
   project:'/same',agent:'pi',prompt:'Live agent',context:'',status:'live',attention:{instance:'agent'+i},
@@ -321,6 +323,17 @@ test('only a shared CC ticket synchronizes paths while each swarm keeps its own 
   const m=new DOMMatrix(getComputedStyle(b).transform);
   return [m.e,m.f];
  }));
+ const depths=await pair.evaluateAll(bs=>bs.map(b=>{
+  const cluster=getComputedStyle(b.querySelector('.swarm-cluster')!);
+  return {order:Number(getComputedStyle(b).zIndex),scale:new DOMMatrix(cluster.transform).a,
+   brightness:parseFloat(cluster.filter.slice('brightness('.length))};
+ }));
+ const [far,near]=depths.sort((a,b)=>a.order-b.order);
+ const eyeOrder=await page.locator('.cmd-field canvas').evaluate(c=>Number(getComputedStyle(c).zIndex));
+ expect(near.order).toBeGreaterThan(eyeOrder);
+ expect(far.order).toBeLessThan(eyeOrder);
+ expect(near.scale).toBeGreaterThan(far.scale);
+ expect(near.brightness).toBeGreaterThan(far.brightness);
  const first=await positions();
  await expect.poll(positions).not.toEqual(first);
  for(const [a,b] of [first,await positions()]){

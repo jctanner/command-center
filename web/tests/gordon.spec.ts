@@ -1,5 +1,18 @@
 import {test,expect} from '@playwright/test';
 import {resolve} from 'node:path';
+import {projectOrbit} from '../src/gordon';
+
+test('oppositely inclined tracks can cross on screen while separated in depth',()=>{
+ const orbit={width:.25,height:0,yaw:0,pitch:Math.PI/4,depth:0,velocity:.05};
+ const near=projectOrbit(orbit,Math.PI/2,0,400,300);
+ const far=projectOrbit({...orbit,pitch:-orbit.pitch},Math.PI/2,0,400,300);
+ expect(near.x).toBeCloseTo(far.x);
+ expect(near.y).toBeCloseTo(far.y);
+ expect(near.z-far.z).toBeGreaterThan(1.4);
+ const back=projectOrbit(orbit,Math.PI*1.5,0,400,300);
+ expect(back.z).toBeCloseTo(-near.z);
+});
+
 test('Gordon renders standalone states, accepts sample replies and honors reduced motion',async({page})=>{
  const failures:string[]=[];
  page.on('pageerror',e=>failures.push(e.message));
