@@ -268,9 +268,26 @@ test('Gordon keeps butterflies through idle and partial scans, sizes by context 
  await refresh.click();
  await expect(atlas.locator('svg')).toHaveCount(7);
  expect(await offset()).toBeCloseTo(center);
- await page.screenshot({path:'/tmp/cc227-wide.png'});
+ await page.screenshot({path:'/tmp/cc228-wide.png'});
+ const centers=()=>all.evaluateAll(bs=>bs.map(b=>{
+  const m=new DOMMatrix(getComputedStyle(b).transform);
+  return {x:m.e,y:m.f};
+ }));
+ const start=await centers();
  await page.emulateMedia({reducedMotion:'no-preference'});
  await expect.poll(styles).not.toBe(still);
+ // Signed swept areas distinguish clockwise and counterclockwise motion.
+ await expect.poll(async()=>{
+  const areas=(await centers()).map(({x,y},i)=>start[i].x*y-start[i].y*x);
+  return Math.min(...areas)<-1&&Math.max(...areas)>1;
+ }).toBe(true);
+ await pane.locator('.cmd-bar').getByText('Pause',{exact:true}).click();
+ const paused=await centers();
+ workers[3].activity.state='working';
+ await refresh.click();
+ await expect(all.nth(3)).toHaveAttribute('data-state','working');
+ expect(await centers()).toEqual(paused);
+ await pane.locator('.cmd-bar').getByText('Play',{exact:true}).click();
  host.limited=true;host.items=workers.slice(1);
  await refresh.click();
  await expect(atlas).toBeDisabled();
@@ -287,5 +304,31 @@ test('Gordon keeps butterflies through idle and partial scans, sizes by context 
  await expect(all).toHaveCount(10);
  await page.setViewportSize({width:393,height:852});
  await expect(vega).toBeInViewport();
- await page.screenshot({path:'/tmp/cc227-phone.png'});
+ await page.screenshot({path:'/tmp/cc228-phone.png'});
+});
+
+test('only a shared CC ticket synchronizes paths while each swarm keeps its own target',async({page})=>{
+ const items=[41,41,42].map((ticket_number,i)=>({
+  ticket_number,id:'agent'+i,session:'$0',session_name:'work',window:'@'+i,window_name:'CC-41 helper '+i,pane:'%'+i,
+  project:'/same',agent:'pi',prompt:'Live agent',context:'',status:'live',attention:{instance:'agent'+i},
+  runtime_seconds:i*86400,activity:{state:'ready',source:'pi_bridge',observed_at:Date.now()/1000}
+ }));
+ await page.route('**/api/v1/queue',r=>r.fulfill({json:{checked_at:Date.now()/1000,hosts:[{id:'fixture',name:'Machine',connection_revision:'rev',items}]}}));
+ await page.goto(base+'/#/command');
+ const pair=page.locator('.cmd-butterfly[title*="Shared orbit CC-41"]');
+ await expect(pair).toHaveCount(2);
+ const positions=()=>pair.evaluateAll(bs=>bs.map(b=>{
+  const m=new DOMMatrix(getComputedStyle(b).transform);
+  return [m.e,m.f];
+ }));
+ const first=await positions();
+ await expect.poll(positions).not.toEqual(first);
+ for(const [a,b] of [first,await positions()]){
+  expect(a[0]+b[0]).toBeCloseTo(0,1);
+  expect(a[1]+b[1]).toBeCloseTo(0,1);
+ }
+ items[1].ticket_number=43;
+ await page.locator('.cmd-bar').getByText('Refresh',{exact:true}).click();
+ await expect(pair).toHaveCount(0);
+ await expect(page.locator('.cmd-butterfly')).toHaveCount(3);
 });

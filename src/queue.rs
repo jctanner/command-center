@@ -1,4 +1,5 @@
 //! Observed agent state. Provider evidence and inferred terminal prompts stay distinct.
+mod tickets;
 use crate::{AppState, tmux};
 use axum::{Json, extract::State};
 use futures_util::{StreamExt, stream};
@@ -18,6 +19,7 @@ use tokio::sync::Mutex;
 pub(crate) struct Queue {
     cache: Mutex<Option<(Instant, u64, Snapshot)>>,
     epoch: AtomicU64,
+    tickets: Mutex<Arc<tickets::Index>>,
 }
 impl Queue {
     pub(crate) fn invalidate(&self) {
@@ -102,6 +104,8 @@ impl Activity {
 }
 #[derive(Clone, Serialize)]
 struct Item {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ticket_number: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     acp: Option<Value>,
     id: String,
@@ -244,8 +248,27 @@ pub(crate) async fn snapshot(State(state): State<Arc<AppState>>) -> Json<Snapsho
         .unwrap_or_default();
     let epoch = state.queue.epoch.load(Ordering::Relaxed);
     let hosts = state.registry.list().await.hosts;
+    let tickets = {
+        let mut cached = state.queue.tickets.lock().await;
+        let previous = cached.clone();
+        let index = state
+            .board
+            .with(move |db| {
+                tickets::Index::read(db, previous).map_err(|_| {
+                    crate::ApiError(
+                        axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                        "Ticket index unavailable".into(),
+                    )
+                })
+            })
+            .await
+            .unwrap_or_default();
+        *cached = index.clone();
+        index
+    };
     let results = stream::iter(hosts.into_iter().map(|host| {
         let state = state.clone();
+        let tickets=tickets.clone();
         let before = previous.iter().find(|h| h.id == host.id && h.connection_revision == host.connection_revision).map(|h| h.items.clone()).unwrap_or_default();
         async move {
             let mut result = HostResult { id:host.id.clone(), name:host.name, connection_revision:host.connection_revision.clone(), error:None, limited:false, items:vec![] };
@@ -267,7 +290,8 @@ pub(crate) async fn snapshot(State(state): State<Arc<AppState>>) -> Json<Snapsho
                         acp_panes.insert(pane.id.clone());
                         let activity=Activity::from_value(&observed["activity"],"");
                         let attention=serde_json::from_value(observed["read_state"].clone()).unwrap_or_default();
-                        result.items.push(Item{acp:Some(json!({"command_running":agent["command_running"]==true,"broker":agent["broker"],"instance":agent["instance"],"conversation":agent["session_id"],"endpoint":crate::attention::scope(&machine.config,"","","").0})),id:format!("{}/{}/{}/{}/{}",host.id,host.connection_revision,session.id,window.id,pane.id),session:session.id.clone(),session_name:session.name.clone(),window:window.id.clone(),window_name:window.name.clone(),pane:pane.id.clone(),project:agent["path"].as_str().unwrap_or("").into(),agent:agent["provider"].as_str().unwrap_or("claude").into(),prompt:agent["permission_title"].as_str().unwrap_or("ACP agent").into(),context:String::new(),status:if activity.state==AgentState::Approval{"attention"}else if activity.state==AgentState::Disconnected{"disconnected"}else{"live"}.into(),activity,last_seen:now(),runtime_seconds:agent["runtime_seconds"].as_u64(),attention,card:Default::default(),background_tasks:Value::Null,folder_trust:Value::Null,token_metrics:observed["token_metrics"].clone()});
+                        let ticket_number=tickets.lookup(&crate::attention::scope(&machine.config,"","","").0,agent["provider"].as_str().unwrap_or(""),agent["session_id"].as_str(),"",None);
+                        result.items.push(Item{ticket_number,acp:Some(json!({"command_running":agent["command_running"]==true,"broker":agent["broker"],"instance":agent["instance"],"conversation":agent["session_id"],"endpoint":crate::attention::scope(&machine.config,"","","").0})),id:format!("{}/{}/{}/{}/{}",host.id,host.connection_revision,session.id,window.id,pane.id),session:session.id.clone(),session_name:session.name.clone(),window:window.id.clone(),window_name:window.name.clone(),pane:pane.id.clone(),project:agent["path"].as_str().unwrap_or("").into(),agent:agent["provider"].as_str().unwrap_or("claude").into(),prompt:agent["permission_title"].as_str().unwrap_or("ACP agent").into(),context:String::new(),status:if activity.state==AgentState::Approval{"attention"}else if activity.state==AgentState::Disconnected{"disconnected"}else{"live"}.into(),activity,last_seen:now(),runtime_seconds:agent["runtime_seconds"].as_u64(),attention,card:Default::default(),background_tasks:Value::Null,folder_trust:Value::Null,token_metrics:observed["token_metrics"].clone()});
                     }} else { result.limited=true; }
                 } else { result.limited=true; }
                 let discovery=machine.transport.agent_request(json!({"action":"discover_agents"})).await;
@@ -295,6 +319,7 @@ pub(crate) async fn snapshot(State(state): State<Arc<AppState>>) -> Json<Snapsho
                             let (endpoint,attention_key)=crate::attention::scope(&machine.config,&session.id,&window.id,&pane.id);
                             let (watch,version)=state.attention.observation_args(&attention_key).await;
                             let observation = state.token_metrics.observe(&machine.connection_revision,&machine.transport,json!({"action":"status", "session":session.id,"window":window.id,"pane":pane.id,"conversation":watch,"known_reply_version":version})).await;
+                            let mut ticket_number=None;
                             let (context, activity, instance, reply, background_tasks, folder_trust, token_metrics, runtime_seconds) = match observation {
                                 // A dead/replaced foreground process is retained below
                                 // with its original last-seen time, never refreshed as live.
@@ -304,7 +329,10 @@ pub(crate) async fn snapshot(State(state): State<Arc<AppState>>) -> Json<Snapsho
                                     let text = value["context"].as_str().unwrap_or("").to_owned();
                                     let activity = Activity::from_value(&value["activity"], &text);
                                     let instance=value["instance"].as_str().map(str::to_owned);
-                                    if let Some(link)=crate::agent_cards::verified_link(&endpoint,&provider,&attention_key,value) {
+                                    let link=crate::agent_cards::verified_link(&endpoint,&provider,&attention_key,value);
+                                    let conversation=link.as_ref().and_then(|_|value["card_link"]["session"].as_str());
+                                    ticket_number=tickets.lookup(&endpoint,&provider,conversation,&attention_key,instance.as_deref());
+                                    if let Some(link)=link {
                                         card_links.push(link);
                                     }
                                     let reply=serde_json::from_value::<crate::attention::Reply>(value["reply"].clone()).ok();
@@ -318,6 +346,7 @@ pub(crate) async fn snapshot(State(state): State<Arc<AppState>>) -> Json<Snapsho
                             };
                             let detected = if activity.source=="terminal_question" {Some(activity.reason.chars().take(240).collect())} else {prompt(&context)};
                             result.items.push(Item {
+                                ticket_number,
                                 id:format!("{}/{}/{}/{}/{}",host.id,host.connection_revision,session.id,window.id,pane.id),
                                 session:session.id.clone(), session_name:session.name.clone(), window:window.id.clone(), window_name:window.name.clone(),
                                 pane:pane.id, project:pane.cwd, agent:provider,
@@ -366,6 +395,7 @@ mod tests {
     #[test]
     fn disconnection_keeps_last_seen_and_expires_without_refreshing_it() {
         let item = Item {
+            ticket_number: None,
             id: "target".into(),
             session: "$0".into(),
             session_name: "s".into(),
@@ -408,6 +438,7 @@ mod tests {
     #[test]
     fn confirmed_deleted_targets_are_not_retained_but_probe_failures_are() {
         let old = Item {
+            ticket_number: None,
             id: "old".into(),
             session: "$1".into(),
             session_name: "work".into(),

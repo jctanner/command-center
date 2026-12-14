@@ -7,9 +7,21 @@ const colors=['#49bcff','#ff9d43','#49bcff','#ff9d43','#49bcff'];
 type Point=[number,number];
 type Paint=string|CanvasGradient;
 
+export type Orbit={width:number;height:number;tilt:number;velocity:number};
+// Sample once per process. Give the second arrival the opposite direction.
+export function newOrbit(pair?:Orbit):Orbit{
+ const direction=pair?-Math.sign(pair.velocity):Math.random()<.5?-1:1;
+ return {
+  width:Math.random(),height:Math.random(),
+  tilt:(Math.random()-.5)*.88,
+  velocity:direction*(.03+Math.random()*.055)
+ };
+}
+
 export class Gordon{
  private phase=0;
  private orbit=0;
+ private paths:Orbit[]=[];
  private spin=0;
  private clock=0;
  private start=0;
@@ -150,13 +162,14 @@ export class Gordon{
   this.phase+=dt*this.speed;
   // Integrate angular velocity to avoid snapping back when work finishes.
   this.spin=(this.spin+dt*tau*(1/32+this.energy*(1/6-1/32))*this.openness)%tau;
-  if(!waiting)this.orbit+=dt*this.openness*.078;
+  if(preview&&!waiting&&!off)this.orbit+=dt;
   const t=this.phase;
   // The standalone demo has sample targets. Command positions its own live agents.
   const lights=preview?colors.map((color,i)=>{
-   const a=-.75+i*tau/colors.length+this.orbit;
-   const r=240+10*sin(t*.4+i*5);
-   return {x:r*cos(a),y:r*sin(a)*.94,color};
+   const path=this.paths[i]??=newOrbit(i===1?this.paths[0]:undefined);
+   const a=-.75+i*tau/colors.length+this.orbit*path.velocity;
+   const rx=219+path.width*44,ry=216+path.height*42;
+   return {x:rx*cos(a),y:ry*sin(a+path.tilt),color,a,rx,ry,path};
   }):[];
   const target=lights[this.target],tracking=preview&&(mode==='reply'||mode==='send');
   const glance=Math.floor(this.clock/3.2);
@@ -194,10 +207,12 @@ export class Gordon{
    }
   }
   this.eye(open,this.energy);
-  lights.forEach(({x,y,color},i)=>{
-   const selected=i===this.target&&mode!=='idle'&&mode!=='thinking',r=Math.hypot(x,y/.94),a=Math.atan2(y/.94,x);
+  lights.forEach(({x,y,color,a,rx,ry,path},i)=>{
+   const selected=i===this.target&&mode!=='idle'&&mode!=='thinking';
    for(let k=0;k<20;k++){
-    g.beginPath();g.ellipse(0,0,r,r*.94,0,a-(k+1)*.018,a-k*.018);
+    const step=Math.sign(path.velocity)*.018,q=a-k*step;
+    g.beginPath();g.moveTo(rx*cos(q),ry*sin(q+path.tilt));
+    g.lineTo(rx*cos(q-step),ry*sin(q-step+path.tilt));
     g.globalAlpha=.44*(1-k/20);g.strokeStyle=color;g.lineWidth=1.5;g.stroke();
    }
 

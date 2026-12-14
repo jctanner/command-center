@@ -8,7 +8,9 @@ Read [AGENTS.md](AGENTS.md) and the [work ledger](docs/work-ledger.md) before st
 - [Milestone 0001: maintainable project records](docs/milestones/0001-maintainable-project-records.md) — complete.
 
 ## Active work
-- [Task 0227: Gordon butterfly swarms](docs/tasks/done/0227-gordon-swarms.md) — verified locally.
+- [Task 0229: Same-ticket orbits](docs/tasks/done/0229-ticket-orbits.md) — verified locally.
+- [Task 0228: Individual Gordon orbits](docs/tasks/done/0228-gordon-orbits.md) — individual paths verified locally, grouping in 0229.
+- [Task 0227: Gordon butterfly swarms](docs/tasks/done/0227-gordon-swarms.md) — deployed in a37d47a.
 - [Task 0226: Gordon butterflies](docs/tasks/done/0226-gordon-butterflies.md) — deployed in 0e72133.
 - [Task 0225: Gordon rotation](docs/tasks/done/0225-gordon.md) — deployed in 60a4ff4.
 - [Task 0224: Sole coordinator selection](docs/tasks/done/0224-sole-coordinator.md) — deployed in 2ae0adb.

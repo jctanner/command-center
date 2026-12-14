@@ -6554,6 +6554,11 @@
       "QueueItem": {
         "type": "object",
         "properties": {
+          "ticket_number": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Optional display-only CC ticket number from a unique endpoint and provider conversation or exact launch process match. Omitted for missing or conflicting evidence. Never use for action targeting."
+          },
           "id": {
             "type": "string"
           },
