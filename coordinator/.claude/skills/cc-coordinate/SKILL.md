@@ -24,3 +24,5 @@ When a scoped coordination task involves tickets, include their known `upstream`
 For durable infrastructure facts and cross-ticket handoff context, use `cc-memory`. Search the shared catalog, follow sourced relationships and include relevant record references plus verification limits in the handoff. Ticket status or historical setup does not establish live state or authorize changes.
 
 For Command, human decision briefs and reconciling answers, read coordinator/.claude/skills/cc-decisions/SKILL.md from the repository root. Draft by default. Publish only in scope. Keep live approvals separate.
+
+Use cc-wakes for a verified Command wake. If the human has selected a worker in Wakes, a scoped handoff may include the completion-report instructions in docs/reference/command-wakes.md. Never impersonate a worker, add subscriptions, or infer new coordination authority from an event.

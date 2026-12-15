@@ -15,6 +15,7 @@ use std::{
 use uuid::Uuid;
 
 pub(crate) fn init(db: &Connection) -> rusqlite::Result<()> {
+    crate::wakes::init(db)?;
     db.execute_batch("CREATE TABLE IF NOT EXISTS command_decisions(
  id TEXT PRIMARY KEY, topic TEXT UNIQUE NOT NULL, data TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS command_history(id TEXT NOT NULL, revision INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY(id,revision));")
@@ -270,6 +271,9 @@ fn persist(db: &mut Connection, w: Write, time: u64) -> Result<Item, ApiError> {
         params![id, item.revision, data],
     )
     .map_err(error)?;
+    if item.status == Status::Answered && item.actor == "human" {
+        crate::wakes::answer(&tx, &id, item.revision, time)?;
+    }
     tx.commit().map_err(error)?;
     Ok(item)
 }

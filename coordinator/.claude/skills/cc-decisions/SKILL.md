@@ -18,3 +18,5 @@ From coordinator/ run `python3 tools/cc_decisions.py list`. Check the deployed c
 6. Answered means the human has chosen. Check for newer instructions and separate action authority. Use cc-message or other existing skills only within their delegated scope. Mark applied only with evidence of the requested outcome. Delivery alone does not establish completion. Report pending follow-up, skipped sources and uncertainties. A choice cannot approve a tool, launch, publish, or grant new permissions by itself.
 
 Command can open your existing chat. The Discuss shortcut prepares a draft referencing a decision UUID and revision. When asked about one, read its current brief, compare revisions and identify changed evidence before advising. Discussing a choice never records an answer or authorizes execution. Record answer updates the inbox separately and does not send you a message.
+
+A human answer may produce an opt-in coordinator wake. Follow cc-wakes for the exact batch. Acknowledging its review is separate from applying a decision with evidence.

@@ -177,7 +177,7 @@ fn tail(c: &Connection) -> Result<u64, ApiError> {
     .map_err(error)
 }
 fn batch(c: &Connection, after: u64) -> Result<Vec<(u64, String)>, ApiError> {
-    let mut q=c.prepare("SELECT seq,json_object('seq',seq,'at',at,'sender',json(sender),'host',host,'instance',instance,'message',message,'transport',transport,'phase',phase) FROM command_events WHERE seq>? ORDER BY seq LIMIT 64").map_err(error)?;
+    let mut q=c.prepare("SELECT seq,json_object('seq',seq,'at',at,'sender',json(sender),'host',host,'instance',instance,'message',message,'transport',transport,'phase',phase) FROM command_events WHERE seq>? AND transport!='wake' ORDER BY seq LIMIT 64").map_err(error)?;
     q.query_map([after], |r| Ok((r.get(0)?, r.get(1)?)))
         .map_err(error)?
         .collect::<rusqlite::Result<_>>()

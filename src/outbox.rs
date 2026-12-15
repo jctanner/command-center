@@ -418,22 +418,197 @@ pub(crate) async fn enqueue(
         attachment,
     };
     let view = public(&record);
-    s.board.with(move|c|{
-        let tx=c.transaction().map_err(storage)?;let c=&tx;
-        let (count,active,bytes):(u64,u64,u64)=c.query_row("SELECT count(*),coalesce(sum(phase IN ('queued','submitting','submitted','uncertain','blocked')),0),coalesce(sum(length(json_extract(data,'$.text'))),0) FROM agent_outbox",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).map_err(storage)?;
-        if count>=4096||active>=256||bytes+record.text.len() as u64>4*1024*1024 {return Err(conflict("Outbox capacity reached. Review and archive settled messages; your draft was not sent."));}
-        if let Some(refs)=attachments {
-            let g=crate::attachments::claim(c,&token,&record.host,&record.id,&record.text,&refs)?;
-            if g.endpoint!=record.endpoint || g.identity!=record.instance {return Err(conflict("Attachment target changed"));}
-        }
-        c.execute("INSERT INTO agent_outbox(id,scope,phase,revision,data) VALUES (?1,?2,?3,?4,?5)",params![record.id,record.scope,record.status,record.revision,serde_json::to_string(&record).map_err(storage)?]).map_err(storage)?;
-        if let Some(sender)=&record.sender{crate::signals::native(c,&record.host,&record.instance,&record.id,sender,"queued",None)?;}
-        tx.commit().map_err(storage)?;
-        Ok(())
-    }).await?;
+    s.board
+        .with(move |c| {
+            let tx = c.transaction().map_err(storage)?;
+            let c = &tx;
+            capacity(c, &record)?;
+            if let Some(refs) = attachments {
+                let g = crate::attachments::claim(
+                    c,
+                    &token,
+                    &record.host,
+                    &record.id,
+                    &record.text,
+                    &refs,
+                )?;
+                if g.endpoint != record.endpoint || g.identity != record.instance {
+                    return Err(conflict("Attachment target changed"));
+                }
+            }
+            c.execute(
+                "INSERT INTO agent_outbox(id,scope,phase,revision,data) VALUES (?1,?2,?3,?4,?5)",
+                params![
+                    record.id,
+                    record.scope,
+                    record.status,
+                    record.revision,
+                    serde_json::to_string(&record).map_err(storage)?
+                ],
+            )
+            .map_err(storage)?;
+            if let Some(sender) = &record.sender {
+                crate::signals::native(
+                    c,
+                    &record.host,
+                    &record.instance,
+                    &record.id,
+                    sender,
+                    "queued",
+                    None,
+                )?;
+            }
+            tx.commit().map_err(storage)?;
+            Ok(())
+        })
+        .await?;
     s.outbox.wake.notify_one();
     Ok(Json(json!({"outbox":view})))
 }
+fn capacity(c: &Connection, record: &Record) -> Result<(), ApiError> {
+    let (count,active,bytes):(u64,u64,u64)=c.query_row("SELECT count(*),coalesce(sum(phase IN ('queued','submitting','submitted','uncertain','blocked')),0),coalesce(sum(length(json_extract(data,'$.text'))),0) FROM agent_outbox",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).map_err(storage)?;
+    if count >= 4096 || active >= 256 || bytes + record.text.len() as u64 > 4 * 1024 * 1024 {
+        return Err(conflict(
+            "Outbox capacity reached. Review and archive settled messages; your draft was not sent.",
+        ));
+    }
+    Ok(())
+}
+// Never put a wake into the normal busy-time input queue. Claim the verified
+// idle target once, using the same locks, capacity, durable receipt and guards.
+pub async fn wake(
+    s: &AppState,
+    host: &str,
+    id: &str,
+    token: &str,
+    text: String,
+) -> Result<&'static str, ApiError> {
+    let grant = agents::claim_message(s, host, token).await?;
+    let target = grant.target;
+    let machine = s.registry.get(host).await?;
+    let (endpoint, key) = crate::attention::scope(
+        &machine.config,
+        &target.session,
+        &target.window,
+        &target.pane,
+    );
+    let mut record = Record {
+        sender: None,
+        id: id.into(),
+        host: host.into(),
+        endpoint,
+        scope: format!("{key}/{}", grant.identity),
+        conversation: target.conversation.clone(),
+        target,
+        instance: grant.identity,
+        digest: digest(&text),
+        payload_digest: format!("{:x}", Sha256::digest(text.as_bytes())),
+        text,
+        status: "submitting".into(),
+        note: "Submitting idle-only coordinator wake once.".into(),
+        revision: 1,
+        created_at: now(),
+        updated_at: now(),
+        baseline: None,
+        pending_pi_session: None,
+        pending_codex_session: None,
+        pending_codex_screen: None,
+        seen_message: None,
+        command_message: None,
+        native_status_command: false,
+        attachment: None,
+    };
+    let _lock = target_lock(s, &record).await;
+    let _endpoint = machine.file_writes.lock().await;
+    if record.target.connection_revision != machine.connection_revision
+        || s.registry.get(host).await?.connection_revision != machine.connection_revision
+    {
+        return Ok("not_sent");
+    }
+    let mut request = record.target.request();
+    request["wake"] = json!(true);
+    request["action"] = json!("outbox_status");
+    request["identity"] = json!(record.instance);
+    let Ok(observation) = machine
+        .transport
+        .agent_request(request)
+        .await
+        .map_err(ApiError::from)
+        .and_then(agents::result)
+    else {
+        return Ok("not_sent");
+    };
+    let Ok(log) = serde_json::from_value::<Log>(observation["log"].clone()) else {
+        return Ok("not_sent");
+    };
+    if Some(&log.conversation) != record.conversation.as_ref()
+        || observation["instance"] != record.instance
+        || observation["activity"]["state"] != "ready"
+        || observation["send_available"] != true
+        || observation["wake_editor_empty"] != true
+        || observation["input_guard"] != grant.screen
+    {
+        return Ok("not_sent");
+    }
+    record.baseline = Some(log);
+    let r = record.clone();
+    let saved = s
+        .board
+        .with(move |c| {
+            let tx = c.transaction().map_err(storage)?;
+            if records(&tx, Some(&r.scope))?.iter().any(unresolved) {
+                return Ok(false);
+            }
+            capacity(&tx, &r)?;
+            tx.execute(
+                "INSERT INTO agent_outbox(id,scope,phase,revision,data) VALUES(?,?,?,?,?)",
+                params![
+                    r.id,
+                    r.scope,
+                    r.status,
+                    r.revision,
+                    serde_json::to_string(&r).map_err(storage)?
+                ],
+            )
+            .map_err(storage)?;
+            tx.commit().map_err(storage)?;
+            Ok(true)
+        })
+        .await?;
+    if !saved {
+        return Ok("not_sent");
+    }
+    let mut request = record.target.request();
+    request["action"] = json!("send");
+    request["identity"] = json!(record.instance);
+    request["text"] = json!(record.text);
+    request["require_active"] = json!(true);
+    request["require_ready"] = json!(true);
+    request["wake"] = json!(true);
+    request["input_guard"] = json!(grant.screen);
+    let result = machine.transport.agent_request(request).await;
+    let (phase, outcome, note) = match result {
+        Ok(v) if v["ok"]["sent"] == true => (
+            "submitted",
+            "submitted",
+            "Coordinator wake submitted once. Awaiting native history.",
+        ),
+        Ok(v) if v["ok"]["not_sent"] == true || v["status"] == 409 => (
+            "cancelled",
+            "not_sent",
+            "Idle boundary changed before wake input.",
+        ),
+        _ => (
+            "uncertain",
+            "uncertain",
+            "Coordinator wake uncertain. No automatic retry.",
+        ),
+    };
+    change(s, record, phase, note).await?;
+    s.outbox.wake.notify_one();
+    Ok(outcome)
+}
+
 async fn target_lock(s: &AppState, r: &Record) -> tokio::sync::OwnedMutexGuard<()> {
     let key = format!("{}/{}", r.host, r.target.pane);
     let mutex = {

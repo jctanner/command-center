@@ -17,3 +17,5 @@ For human-requested restart or explicitly delegated update-and-restart maintenan
 For missing or outdated native pi bridge files, use [cc-pi-bridge](.claude/skills/cc-pi-bridge/SKILL.md). Disk inspection is read-only. Install or update only on the explicitly requested machine; the human reloads idle pi panes manually.
 
 For Command, human decision briefs and reconciling answers, read coordinator/.claude/skills/cc-decisions/SKILL.md from the repository root. Draft by default. Publish only in scope. Keep live approvals separate.
+
+Use [cc-wakes](.claude/skills/cc-wakes/SKILL.md) for a Command Center wake batch. Review only the verified batch and acknowledge it after review.

@@ -22,6 +22,12 @@ class BusyInput(unittest.TestCase):
   with patch.object(a,'observe',side_effect=observations),patch.object(a,'provider_activity',side_effect=self.state),patch.object(a,'conversations',return_value=linked if linked is not None else [dict(id='conversation',linked=True)]),patch.object(a,'tmux',side_effect=tmux):
    result=a.execute(request or self.request(observations[0]))
   return result,calls
+ def test_wakes_require_ready_and_empty_editor_even_at_last_check(self):
+  o=dict(self.observation('pi'),_state='ready')
+  req=dict(self.request(o),wake=True,require_ready=True)
+  self.assertTrue(self.run_send([o,o],req)[0]['sent'])
+  for fresh in [dict(o,_state='working'),dict(self.observation('pi',draft='draft'),_state='ready'),dict(o,_state='approval')]:
+   with self.assertRaises(a.Failure):self.run_send([o,fresh],req)
  def test_verified_busy_providers_use_normal_enter_once_without_interrupt(self):
   for kind in ('codex','claude','pi'):
    o=self.observation(kind);result,calls=self.run_send([o,o])

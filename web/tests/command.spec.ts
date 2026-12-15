@@ -421,3 +421,63 @@ with sqlite3.connect(sys.argv[1]) as c:
  await page.waitForTimeout(900);
  await expect(layer.locator('g')).toHaveCount(0);
 });
+
+test('Command wake controls require selection, show pending review and keep pause independent of motion',async({page})=>{
+ const coord={key:'a'.repeat(64),host:'fixture',name:'CC-coordinator.claude',pane:'%1',instance:'aa11',conversation:'chat',coordinator:true,transport:'acp',supported:true};
+ const worker={...coord,key:'b'.repeat(64),name:'Demo worker',pane:'%2',instance:'bb22',coordinator:false};
+ const policy={owner:null as typeof coord|null,paused:false,reason:'',revision:0,workers:[] as {worker:typeof worker}[]};
+ const sent:unknown[]=[];
+ await page.route('**/api/v1/command/wakes/targets',r=>r.fulfill({json:[coord,worker]}));
+ await page.route('**/api/v1/command/wakes',r=>{
+  if(r.request().method()==='POST'){
+   const body=r.request().postDataJSON();sent.push(body);
+   if(body.action==='configure'){policy.owner=coord;policy.workers=[{worker}]}
+   policy.paused=body.action==='pause';policy.revision++;
+  }
+  const pending=policy.owner?[{seq:1,kind:'worker.completed',at:1234567890,details:{worker,summary:'<script>cut ready</script>'}}]:[];
+  return r.fulfill({json:{policy,pending,count:pending.length,last_wake:policy.owner?1234567890:null,history:[]}});
+ });
+ await page.goto(base+'/#/command');
+ await page.getByText('Wakes · Off').click();
+ const modal=page.getByRole('dialog',{name:'Coordinator wakes'});
+ await expect(modal.getByText('Enable wakes')).toBeDisabled();
+ await modal.getByLabel('Designated coordinator').selectOption(coord.key);
+ await modal.getByRole('checkbox',{name:/Demo worker/}).check();
+ await modal.getByText('Enable wakes').click();
+ await expect(modal.getByText('<script>cut ready</script>')).toBeVisible();
+ await expect(modal.getByText('Update and enable')).toBeDisabled();
+ await page.setViewportSize({width:360,height:800});
+ await modal.getByText('Pause wakes').click();
+ await expect(modal.getByText('Resume wakes')).toBeVisible();
+ expect(await modal.evaluate(d=>d.scrollWidth<=d.clientWidth)).toBe(true);
+ await page.screenshot({path:'/tmp/cc233-wakes-phone.png'});
+ await modal.getByText('Close',{exact:true}).click();
+ await expect(page.locator('.cmd-wake-toggle')).toContainText('Paused · 1 pending');
+ await expect(page.locator('.cmd-wake-toggle small')).toContainText('Last');
+ expect(sent).toEqual([{action:'configure',owner:coord.key,workers:[worker.key],revision:0},{action:'pause',revision:1}]);
+});
+
+test('a human answer enters only the opted-in wake inbox and stays pending while paused',async({request})=>{
+ const url=base+'/api/v1/command/wakes';
+ const get=async()=>await (await request.get(url)).json();
+ const post=(data:object)=>request.post(url,{headers:{Origin:base},data});
+ expect((await get()).policy.owner).toBeNull();
+ expect((await post({action:'configure',revision:0,owner:'stale',workers:[]})).status()).toBe(409);
+ const policy={revision:1,owner:{key:'fixture',host:'local',instance:'fixture',pane:'%1',name:'CC-coordinator',conversation:'fixture'},paused:true,reason:'',workers:[]};
+ execFileSync('python3',['-c',`import sqlite3,sys
+with sqlite3.connect(sys.argv[1]) as db: db.execute('insert into wake_policy values(1,?)',[sys.argv[2]])`,join(dir,'config.board.sqlite3'),JSON.stringify(policy)]);
+ const id=randomUUID();
+ save({id,topic:'wake.test',revision:0,action:'create',brief:{kind:'review',question:'Ready?',context:'Fixture',source:'Demo',options:['Yes','No'],recommendation:'Yes'}});
+ const answer={actor:'human',action:'answer',id,revision:1,answer:'Yes'};
+ const send=()=>request.post(base+'/api/v1/decisions',{headers:{Origin:base},data:answer});
+ expect((await send()).status()).toBe(200);
+ expect((await send()).status()).toBe(409);
+ const s=await get();
+ expect(s.pending).toHaveLength(1);
+ expect(s.pending[0]).toMatchObject({kind:'decision.answered',details:{decision:id,revision:2},batch:null});
+ expect(s.last_wake).toBeNull();
+ expect((await post({revision:1,action:'resume'})).status()).toBe(409);
+ expect((await post({revision:1,action:'dismiss',events:[s.pending[0].seq]})).ok()).toBeTruthy();
+ expect((await get()).count).toBe(0);
+ expect((await post({revision:2,action:'disable'})).ok()).toBeTruthy();
+});

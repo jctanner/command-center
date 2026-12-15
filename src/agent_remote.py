@@ -453,8 +453,26 @@ def message_input_guard(observation, state=None):
             or not 1<=len(footer)<=3 or not footer[0].startswith(('~/','/'))): return None
     return 'pi-editor:'+hashlib.sha256(json.dumps([observation['cwd'],lines[bottom],footer[0]]).encode()).hexdigest()
 
+def wake_editor_empty(observation):
+    # Never append an unattended wake to a human draft.
+    kind=observation['kind']
+    lines=observation.get('visible','').rstrip().splitlines()[-14:]
+    if any(re.search(r"(?i)(?:you.ve hit your .*limit|rate limit reached|usage limit reached|out of usage)",line) for line in lines):
+        return False
+    if kind=='pi':
+        return bool(message_input_guard(observation,dict(state='working')))
+    if kind=='claude':
+        rules=[i for i,line in enumerate(lines) if re.fullmatch(r'[─━]{10,}',line.strip())]
+        return len(rules)>=2 and [line.strip() for line in lines[rules[-2]+1:rules[-1]] if line.strip()]==['❯']
+    if kind=='codex':
+        tail=[line.strip() for line in lines if line.strip()]
+        return len(tail)>=2 and tail[-2]=='›' and 'context' in tail[-1].lower()
+    return False
+
 def verify_active_message(request, observation):
     state=active_message_state(observation)
+    if request.get('wake') and (not state or state['state']!='ready' or not wake_editor_empty(observation)):
+        fail(409,'Coordinator is not verified Ready with an empty editor')
     if observation['kind']=='goose' and goose_input_available(observation):
         linked=[c for c in conversations(observation)if c.get('linked')]
         if len(linked)!=1 or request.get('conversation')!=linked[0]['id']:fail(409,'Goose conversation changed; no input was sent')
@@ -2194,6 +2212,7 @@ def execute(request):
                     send_available=bool(observation['identity']) and not observation['in_mode'] and not folder_trust(observation) and not approval_menu(observation)
                         and not native_input_dialog(observation))
         state=active_message_state(observation)
+        if request.get("wake"):result["wake_editor_empty"]=wake_editor_empty(observation)
         result['goose_input_available']=observation['kind']=='goose' and goose_input_available(observation,candidates)
         result['input_guard']=observation['screen'] if result['pending_codex_input_available'] or result['goose_input_available'] else message_input_guard(observation,state) if state else None
         if chosen:

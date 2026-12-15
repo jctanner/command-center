@@ -65,7 +65,7 @@
       },
       "post": {
         "operationId": "recordCommandDecision",
-        "description": "Create at revision zero or update at the observed revision. Length limits in UTF-8 bytes. Actor is self-reported. Writes never authorize actions or send input. See docs/reference/command.md.",
+        "description": "Create at revision zero or update at the observed revision. Length limits in UTF-8 bytes. Actor is self-reported. A human answer can enqueue an opt-in coordinator review. No new authority. See docs/reference/command.md.",
         "tags": [
           "Command"
         ],
@@ -226,6 +226,172 @@
           },
           "default": {
             "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/command/wakes": {
+      "get": {
+        "operationId": "getCommandWakes",
+        "summary": "Read policy, pending count, first 64 events and recent wake audit. Unix seconds. No acknowledgement.",
+        "tags": [
+          "Command"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WakeStatus"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "manageCommandWakes",
+        "summary": "Human opt-in and review controls. Only the designated coordinator may acknowledge its exact reviewed batch by policy.",
+        "tags": [
+          "Command"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WakeStatus"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Stale identity or revision, unsupported state or invalid report. Reconcile before acting."
+          }
+        },
+        "parameters": [
+          {
+            "name": "Origin",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "in": "header"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WakeControl"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/command/wakes/targets": {
+      "get": {
+        "operationId": "listWakeTargets",
+        "summary": "Process-linked targets. Use exact key. A restart requires fresh designation.",
+        "tags": [
+          "Command"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/WakeTarget"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/command/completions": {
+      "post": {
+        "operationId": "reportWorkerCompletion",
+        "summary": "Watched worker reports one milestone with a stable UUID, its current target key and a single line up to 1024 UTF-8 bytes.",
+        "tags": [
+          "Command"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "id",
+                    "recorded"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "recorded": {
+                      "type": "boolean"
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Stale identity or revision, unsupported state or invalid report. Reconcile before acting."
+          }
+        },
+        "parameters": [
+          {
+            "name": "Origin",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "in": "header"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "id",
+                  "worker",
+                  "summary"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "worker": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{64}$"
+                  },
+                  "summary": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
           }
         }
       }
@@ -9167,6 +9333,446 @@
           "text",
           "attachment"
         ]
+      },
+      "WakeBinding": {
+        "type": "object",
+        "required": [
+          "key",
+          "name",
+          "host",
+          "pane",
+          "instance",
+          "conversation"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "name": {
+            "type": "string"
+          },
+          "host": {
+            "type": "string"
+          },
+          "pane": {
+            "type": "string"
+          },
+          "instance": {
+            "type": "string"
+          },
+          "conversation": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "WakeTarget": {
+        "type": "object",
+        "required": [
+          "key",
+          "name",
+          "host",
+          "pane",
+          "instance",
+          "conversation",
+          "coordinator",
+          "supported",
+          "ready",
+          "transport"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "name": {
+            "type": "string"
+          },
+          "host": {
+            "type": "string"
+          },
+          "pane": {
+            "type": "string"
+          },
+          "instance": {
+            "type": "string"
+          },
+          "conversation": {
+            "type": "string"
+          },
+          "coordinator": {
+            "type": "boolean"
+          },
+          "supported": {
+            "type": "boolean"
+          },
+          "ready": {
+            "type": "boolean"
+          },
+          "transport": {
+            "enum": [
+              "native",
+              "acp"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "WakeControl": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "action",
+              "revision",
+              "owner",
+              "workers"
+            ],
+            "properties": {
+              "action": {
+                "const": "configure"
+              },
+              "revision": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "owner": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              "workers": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{64}$"
+                },
+                "maxItems": 32,
+                "uniqueItems": true
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "action",
+              "revision"
+            ],
+            "properties": {
+              "action": {
+                "const": "pause"
+              },
+              "revision": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "action",
+              "revision"
+            ],
+            "properties": {
+              "action": {
+                "const": "resume"
+              },
+              "revision": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "action",
+              "revision"
+            ],
+            "properties": {
+              "action": {
+                "const": "disable"
+              },
+              "revision": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "action",
+              "revision",
+              "events"
+            ],
+            "properties": {
+              "action": {
+                "const": "dismiss"
+              },
+              "revision": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "events": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "minItems": 1,
+                "maxItems": 64,
+                "uniqueItems": true
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "action",
+              "owner",
+              "batch"
+            ],
+            "properties": {
+              "action": {
+                "const": "ack"
+              },
+              "owner": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              "batch": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "additionalProperties": false
+          }
+        ]
+      },
+      "WakeStatus": {
+        "type": "object",
+        "required": [
+          "policy",
+          "count",
+          "last_wake",
+          "hourly_cap",
+          "batch_seconds",
+          "pending",
+          "history"
+        ],
+        "properties": {
+          "policy": {
+            "type": "object",
+            "required": [
+              "owner",
+              "workers",
+              "revision",
+              "paused",
+              "reason"
+            ],
+            "properties": {
+              "owner": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/WakeBinding"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "workers": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "worker",
+                    "cursor"
+                  ],
+                  "properties": {
+                    "worker": {
+                      "$ref": "#/components/schemas/WakeBinding"
+                    },
+                    "cursor": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "revision": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "paused": {
+                "type": "boolean"
+              },
+              "reason": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "last_wake": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "hourly_cap": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "batch_seconds": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "pending": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "seq",
+                "kind",
+                "at",
+                "batch",
+                "details"
+              ],
+              "properties": {
+                "seq": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "kind": {
+                  "enum": [
+                    "worker.completed",
+                    "worker.reply",
+                    "decision.answered"
+                  ]
+                },
+                "at": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "batch": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "details": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "required": [
+                        "worker",
+                        "id",
+                        "summary"
+                      ],
+                      "properties": {
+                        "worker": {
+                          "$ref": "#/components/schemas/WakeBinding"
+                        },
+                        "id": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "required": [
+                        "worker",
+                        "reply_cursor"
+                      ],
+                      "properties": {
+                        "worker": {
+                          "$ref": "#/components/schemas/WakeBinding"
+                        },
+                        "reply_cursor": {
+                          "type": "string"
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "required": [
+                        "decision",
+                        "revision"
+                      ],
+                      "properties": {
+                        "decision": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "revision": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "history": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "target",
+                "status",
+                "count",
+                "at"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "target": {
+                  "$ref": "#/components/schemas/WakeBinding"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "count": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "at": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "additionalProperties": false
       },
       "CommandSender": {
         "type": "object",

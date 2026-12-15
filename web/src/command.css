@@ -108,3 +108,18 @@
 @media(prefers-reduced-motion:reduce){.cmd-field,.cmd-panel[open]{transition:none;animation:none}}
 .cmd-signals {position:absolute;left:50%;top:50%;width:1px;height:1px;overflow:visible;fill:none;pointer-events:none;z-index:2050}
 .cmd-signals circle {filter:drop-shadow(0 0 4px currentColor) drop-shadow(0 0 9px currentColor)}
+.cmd-wake-toggle small {display:block;font-size:10px;line-height:1.1;opacity:.8}
+.cmd-wakes {box-sizing:border-box;width:min(640px,94vw);max-height:88dvh;overflow:auto;padding:0 20px 20px;border-radius:14px;border:1px solid var(--cc-border);color:var(--cc-text);background:var(--cc-surface);overflow-wrap:anywhere}
+.cmd-wakes::backdrop {background:#0009}
+.cmd-wakes header,.cmd-wakes section>div {display:flex;align-items:center;gap:8px}
+.cmd-wakes header {position:sticky;top:0;padding:16px 0;background:var(--cc-surface);z-index:1}
+.cmd-wakes header strong {margin-right:auto}
+.cmd-wakes section {display:grid;gap:10px;min-width:0}
+.cmd-wakes p,.cmd-wakes h3 {margin:4px 0;line-height:1.4}
+.cmd-wakes fieldset,.cmd-wakes select,.cmd-wakes article {padding:10px;min-width:0;max-width:100%;border-radius:8px;border:1px solid var(--cc-border);background:var(--cc-bg);color:inherit}
+.cmd-wakes select {width:100%}
+.cmd-wakes label {display:flex;gap:8px;align-items:center;min-height:36px;cursor:pointer}
+.cmd-wakes small {display:block;opacity:.8}
+.cmd-wakes button {min-height:36px}
+.cmd-wakes button:disabled {opacity:.5}
+@media(max-width:980px){.cmd-bar{flex-wrap:wrap}}

@@ -33,6 +33,7 @@ pub mod tmux;
 mod tmux_management;
 mod token_metrics;
 pub mod transport;
+mod wakes;
 mod whiteboard;
 mod whiteboard_events;
 mod whiteboard_exports;
@@ -68,6 +69,7 @@ pub struct AppState {
     connection_tests: Semaphore,
     file_slots: Arc<Semaphore>,
     schedule_dispatch: tokio::sync::Mutex<()>,
+    wake_dispatch: tokio::sync::Mutex<()>,
     download_slots: Arc<Semaphore>,
     queue: queue::Queue,
     token_metrics: token_metrics::Metrics,
@@ -133,6 +135,7 @@ impl AppState {
             connection_tests: Semaphore::new(4),
             file_slots: Arc::new(Semaphore::new(8)),
             schedule_dispatch: tokio::sync::Mutex::new(()),
+            wake_dispatch: tokio::sync::Mutex::new(()),
             download_slots: Arc::new(Semaphore::new(2)),
             runtime,
         }))
@@ -153,13 +156,18 @@ impl From<anyhow::Error> for ApiError {
 }
 
 pub fn start_scheduler(state: Arc<AppState>) -> tokio::task::JoinHandle<()> {
-    schedules::worker(state)
+    let wakes = wakes::worker(state.clone());
+    let schedules = schedules::worker(state);
+    tokio::spawn(async move {
+        let _ = tokio::join!(wakes, schedules);
+    })
 }
 pub fn router(state: Arc<AppState>, web_dir: std::path::PathBuf) -> Router {
     outbox::start(state.clone());
     Router::new()
         .merge(outbox::routes())
         .merge(signals::routes())
+        .merge(wakes::routes())
         .route(
             "/api/v1/hosts/{host}/agents/question",
             post(questions::answer),

@@ -237,12 +237,19 @@ class Broker:
             self.events.append(self.sequence)
             self.changed.notify_all()
 
+    def wake_ready(self):
+        return (self.state=='ready' and self.prompt_session_ready and not self.closed
+                and not self.permissions and not self.active_command and not self.native_command
+                and not self.db.execute('select 1 from prompt_queue limit 1').fetchone()
+                and not any(t.get('status') in ('pending','in_progress') for t in self.tools.values())
+                and not self.unresolved_sends())
+
     def snapshot(self):
         with self.lock:
             self.expire_queue()
             queued=self.db.execute('select count(*) from prompt_queue').fetchone()[0]
             blocked=bool(queued and(self.state in ('failed','exited','rate_limited')or self.unresolved_sends()))
-            return dict(harness_commands=self.harness_shell,harness_command_scope=NATIVE_SHELL_EXECUTION if self.harness_shell else None,harness_command_running=bool(self.native_command),local_commands=self.host_commands and self.prompt_session_ready,command_running=bool(self.active_command),command_id=self.active_command['id']if self.active_command else None,command_timeout=COMMAND_TIMEOUT,command_output_limit=COMMAND_OUTPUT_BYTES,usage=self.usage,queue_blocked=blocked,prompt_queue=self.prompt_session_ready,queued_prompts=queued,queue_limit=MAX_QUEUED,instance=self.instance, sequence=self.sequence, protocol='acp', provider=self.provider, handoff_supported=self.provider in ('codex','claude','goose'),failed_restart_supported=self.provider in ('codex','claude'),container=self.container, path=self.cwd, state=self.state, failure=self.failure, rate_limit=self.rate_limit if self.state=='rate_limited' else None, session_id=self.session,
+            return dict(wake_ready=self.wake_ready(),harness_commands=self.harness_shell,harness_command_scope=NATIVE_SHELL_EXECUTION if self.harness_shell else None,harness_command_running=bool(self.native_command),local_commands=self.host_commands and self.prompt_session_ready,command_running=bool(self.active_command),command_id=self.active_command['id']if self.active_command else None,command_timeout=COMMAND_TIMEOUT,command_output_limit=COMMAND_OUTPUT_BYTES,usage=self.usage,queue_blocked=blocked,prompt_queue=self.prompt_session_ready,queued_prompts=queued,queue_limit=MAX_QUEUED,instance=self.instance, sequence=self.sequence, protocol='acp', provider=self.provider, handoff_supported=self.provider in ('codex','claude','goose'),failed_restart_supported=self.provider in ('codex','claude'),container=self.container, path=self.cwd, state=self.state, failure=self.failure, rate_limit=self.rate_limit if self.state=='rate_limited' else None, session_id=self.session,
                         messages=list(self.messages), tools=list(self.tools.values()), permissions=list(self.permissions.values()), receipts=self.receipt_snapshot())
 
     def receipt_snapshot(self):
@@ -627,6 +634,13 @@ class Broker:
             if request.get('instance') != self.instance:
                 raise ValueError('Stale broker process instance')
             ident = request.get('id', '')
+            # Only internal CC dispatch can request this stricter prompt path.
+            # Keep the session check and prompt claim inside the same broker lock.
+            if action == 'wake':
+                if not self.wake_ready() or not self.session or request.get('session')!=self.session:
+                    return dict(id=ident,state='not_sent')
+                action='prompt'
+                request=dict(request,action=action)
             if action == 'handoff':
                 if self.db.execute('select id from receipts where id=?',(ident,)).fetchone():return self.receipt(ident,request)[0]
                 failed_restart = (request.get('mode') == 'acp_restart' and self.state == 'failed'

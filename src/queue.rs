@@ -104,6 +104,8 @@ impl Activity {
 }
 #[derive(Clone, Serialize)]
 struct Item {
+    #[serde(skip)]
+    linked: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     ticket_number: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -291,7 +293,7 @@ pub(crate) async fn snapshot(State(state): State<Arc<AppState>>) -> Json<Snapsho
                         let activity=Activity::from_value(&observed["activity"],"");
                         let attention=serde_json::from_value(observed["read_state"].clone()).unwrap_or_default();
                         let ticket_number=tickets.lookup(&crate::attention::scope(&machine.config,"","","").0,agent["provider"].as_str().unwrap_or(""),agent["session_id"].as_str(),"",None);
-                        result.items.push(Item{ticket_number,acp:Some(json!({"command_running":agent["command_running"]==true,"broker":agent["broker"],"instance":agent["instance"],"conversation":agent["session_id"],"endpoint":crate::attention::scope(&machine.config,"","","").0})),id:format!("{}/{}/{}/{}/{}",host.id,host.connection_revision,session.id,window.id,pane.id),session:session.id.clone(),session_name:session.name.clone(),window:window.id.clone(),window_name:window.name.clone(),pane:pane.id.clone(),project:agent["path"].as_str().unwrap_or("").into(),agent:agent["provider"].as_str().unwrap_or("claude").into(),prompt:agent["permission_title"].as_str().unwrap_or("ACP agent").into(),context:String::new(),status:if activity.state==AgentState::Approval{"attention"}else if activity.state==AgentState::Disconnected{"disconnected"}else{"live"}.into(),activity,last_seen:now(),runtime_seconds:agent["runtime_seconds"].as_u64(),attention,card:Default::default(),background_tasks:Value::Null,folder_trust:Value::Null,token_metrics:observed["token_metrics"].clone()});
+                        result.items.push(Item{linked:agent["session_id"].is_string(),ticket_number,acp:Some(json!({"wake_ready":agent["wake_ready"],"command_running":agent["command_running"]==true,"broker":agent["broker"],"instance":agent["instance"],"conversation":agent["session_id"],"endpoint":crate::attention::scope(&machine.config,"","","").0})),id:format!("{}/{}/{}/{}/{}",host.id,host.connection_revision,session.id,window.id,pane.id),session:session.id.clone(),session_name:session.name.clone(),window:window.id.clone(),window_name:window.name.clone(),pane:pane.id.clone(),project:agent["path"].as_str().unwrap_or("").into(),agent:agent["provider"].as_str().unwrap_or("claude").into(),prompt:agent["permission_title"].as_str().unwrap_or("ACP agent").into(),context:String::new(),status:if activity.state==AgentState::Approval{"attention"}else if activity.state==AgentState::Disconnected{"disconnected"}else{"live"}.into(),activity,last_seen:now(),runtime_seconds:agent["runtime_seconds"].as_u64(),attention,card:Default::default(),background_tasks:Value::Null,folder_trust:Value::Null,token_metrics:observed["token_metrics"].clone()});
                     }} else { result.limited=true; }
                 } else { result.limited=true; }
                 let discovery=machine.transport.agent_request(json!({"action":"discover_agents"})).await;
@@ -320,6 +322,7 @@ pub(crate) async fn snapshot(State(state): State<Arc<AppState>>) -> Json<Snapsho
                             let (watch,version)=state.attention.observation_args(&attention_key).await;
                             let observation = state.token_metrics.observe(&machine.connection_revision,&machine.transport,json!({"action":"status", "session":session.id,"window":window.id,"pane":pane.id,"conversation":watch,"known_reply_version":version})).await;
                             let mut ticket_number=None;
+                            let mut linked=false;
                             let (context, activity, instance, reply, background_tasks, folder_trust, token_metrics, runtime_seconds) = match observation {
                                 // A dead/replaced foreground process is retained below
                                 // with its original last-seen time, never refreshed as live.
@@ -331,6 +334,7 @@ pub(crate) async fn snapshot(State(state): State<Arc<AppState>>) -> Json<Snapsho
                                     let instance=value["instance"].as_str().map(str::to_owned);
                                     let link=crate::agent_cards::verified_link(&endpoint,&provider,&attention_key,value);
                                     let conversation=link.as_ref().and_then(|_|value["card_link"]["session"].as_str());
+                                    linked=link.is_some() && value["reply"]["conversation"]==value["card_link"]["candidate_id"];
                                     ticket_number=tickets.lookup(&endpoint,&provider,conversation,&attention_key,instance.as_deref());
                                     if let Some(link)=link {
                                         card_links.push(link);
@@ -349,7 +353,7 @@ pub(crate) async fn snapshot(State(state): State<Arc<AppState>>) -> Json<Snapsho
                             };
                             let detected = if activity.source=="terminal_question" {Some(activity.reason.chars().take(240).collect())} else {prompt(&context)};
                             result.items.push(Item {
-                                ticket_number,
+                                linked,ticket_number,
                                 id:format!("{}/{}/{}/{}/{}",host.id,host.connection_revision,session.id,window.id,pane.id),
                                 session:session.id.clone(), session_name:session.name.clone(), window:window.id.clone(), window_name:window.name.clone(),
                                 pane:pane.id, project:pane.cwd, agent:provider,
@@ -392,6 +396,64 @@ pub(crate) async fn snapshot(State(state): State<Arc<AppState>>) -> Json<Snapsho
     *cache = Some((Instant::now(), epoch, snapshot.clone()));
     Json(hydrate(&state, snapshot).await)
 }
+impl Snapshot {
+    pub(crate) fn wake_targets(&self) -> Vec<crate::wakes::Live> {
+        let mut targets = vec![];
+        for h in &self.hosts {
+            if h.error.is_some() {
+                continue;
+            }
+            for item in &h.items {
+                if !item.linked
+                    || item.activity.state == AgentState::Disconnected
+                    || item.attention.instance.is_empty()
+                {
+                    continue;
+                }
+                let Some(conversation) = item.attention.history_id.clone() else {
+                    continue;
+                };
+                let name = if item.card.name.is_empty() {
+                    &item.window_name
+                } else {
+                    &item.card.name
+                };
+                let ready = item.activity.state == AgentState::Ready
+                    && matches!(
+                        item.activity.source.as_str(),
+                        "acp_broker"
+                            | "pi_bridge"
+                            | "claude_registry"
+                            | "claude_events"
+                            | "codex_events"
+                    );
+                let mut live = crate::wakes::Live::new(
+                    &h.id,
+                    name,
+                    &item.attention,
+                    conversation,
+                    ready,
+                    item.acp.clone(),
+                    crate::agents::Target {
+                        session: item.session.clone(),
+                        window: item.window.clone(),
+                        pane: item.pane.clone(),
+                        connection_revision: h.connection_revision.clone(),
+                        conversation: None,
+                        before: None,
+                        known_version: None,
+                        known_branch: None,
+                    },
+                );
+                if item.acp.is_none() && !matches!(item.agent.as_str(), "pi" | "claude" | "codex") {
+                    live.supported = false;
+                }
+                targets.push(live);
+            }
+        }
+        targets
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -418,6 +480,7 @@ mod tests {
             background_tasks: Value::Null,
             folder_trust: Value::Null,
             token_metrics: Value::Null,
+            linked: false,
             acp: None,
         };
         let mut items = vec![];
@@ -461,6 +524,7 @@ mod tests {
             background_tasks: Value::Null,
             folder_trust: Value::Null,
             token_metrics: Value::Null,
+            linked: false,
             acp: None,
         };
         let mut missing = vec![];

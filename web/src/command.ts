@@ -1,3 +1,4 @@
+import {CommandWakes} from "./command-wakes";
 import {CommandOrbit} from './command-orbit';
 import type {QueueTarget} from './queue';
 
@@ -30,6 +31,7 @@ const groups=['Your decisions','In progress','Later','Completed'];
 const group=(d:Decision)=>d.status==='open'?0:d.status==='answered'?1:d.status==='snoozed'?2:3;
 
 export class CommandWorkspace {
+ private wakes=new CommandWakes();
  private root=document.getElementById('command-pane')!;
  private list=el('aside');
  private detail=el('article');
@@ -79,7 +81,7 @@ export class CommandWorkspace {
    try{localStorage.setItem('cc.command.coordinator',this.preferred)}catch{}
    select();
   };
-  bar.append(this.chats,this.toggle,this.history,live,this.motion,button('Refresh',()=>{this.refresh();this.refreshQueue()}));
+  bar.append(this.chats,this.toggle,this.history,live,this.wakes.toggle,this.motion,button('Refresh',()=>{this.refresh();this.refreshQueue()}));
   this.toggle.setAttribute('aria-label','Toggle decisions');
   this.motion.title='Pause or resume Gordon';
   this.detail.className='cmd-brief';
@@ -90,7 +92,7 @@ export class CommandWorkspace {
   this.panel.append(heading,this.error,this.list,this.detail);
   this.panel.onclose=()=>{this.main.classList.remove('reviewing');this.syncOrbit()};
   this.main.append(this.orbit.element);
-  body.append(bar,this.main);this.root.append(this.status,body,this.panel);
+  body.append(bar,this.main);this.root.append(this.status,body,this.panel,this.wakes.dialog);
  }
  private syncOrbit(){
   this.orbit.setVisible(this.visible&&!this.full&&!this.panel.open);
@@ -121,6 +123,7 @@ export class CommandWorkspace {
   this.visible=value;
   clearInterval(this.timer);this.generation++;
   if(!value){
+   this.wakes.dialog.close();
    this.panel.close();
    this.main.append(this.orbit.element);
    this.syncOrbit();
@@ -130,9 +133,10 @@ export class CommandWorkspace {
   }
   this.main.prepend(this.queue);this.syncOrbit();
   this.refresh();
-  this.timer=window.setInterval(()=>{if(!document.hidden&&!this.busy)void this.load()},12000);
+  this.timer=window.setInterval(()=>{if(!document.hidden&&!this.busy){void this.load();void this.wakes.refresh()}},12000);
  }
  private refresh(){
+  void this.wakes.refresh();
   this.status.textContent='';
   void this.load();
  }
@@ -295,7 +299,7 @@ export class CommandWorkspace {
   update();
   actions.append(save,button('Decline',()=>choose('Decline')),button('In 2 hours',()=>this.save(d,{action:'snooze',until:Math.floor(Date.now()/1000)+7200})),
    button('Tomorrow',()=>{const t=new Date();t.setDate(t.getDate()+1);t.setHours(9,0,0,0);void this.save(d,{action:'snooze',until:t.getTime()/1000})}));
-  this.detail.append(choices,input,actions,el('small','Records your choice for the coordinator. Sends no commands or approvals.'));
+  this.detail.append(choices,input,actions,el('small','Records your choice. Enabled wakes may prompt a review. No tool approval.'));
  }
  private async save(d:Decision,change:object){
   if(this.busy)return;
@@ -309,7 +313,7 @@ export class CommandWorkspace {
     return;
    }
    const updated:Decision=await r.json();
-   if(updated.status==='answered')this.drafts.delete(d.id);
+   if(updated.status==="answered"){this.drafts.delete(d.id);void this.wakes.refresh()}
    else if(this.drafts.get(d.id)?.revision===d.revision)this.drafts.get(d.id)!.revision=updated.revision;
    this.status.textContent=updated.status==='answered'?'Answer recorded for coordinator follow-up.':updated.status==='snoozed'?'Decision deferred.':'Decision reopened.';
    this.items=this.items.map(v=>v.id===d.id?updated:v);

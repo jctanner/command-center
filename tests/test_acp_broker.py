@@ -68,6 +68,21 @@ class BrokerTests(unittest.TestCase):
     def action(self, **kwargs):
         return dict(instance=self.broker.instance, id=str(uuid.uuid4()), **({'execution':'cc_broker'} if kwargs.get('action')=='local_command' else {'execution':'codex_native_full_access'} if kwargs.get('action')=='harness_command' else {}), **kwargs)
 
+    def test_wake_never_queues_or_switches_conversations(self):
+        req=self.action(action='wake',session=self.broker.session,text='review batch')
+        with self.broker.lock:
+            self.assertTrue(self.broker.snapshot()['wake_ready'])
+            for state in ('working','approval','failed','rate_limited'):
+                self.broker.state=state
+                self.assertEqual(self.broker.dispatch(req)['state'],'not_sent')
+            self.broker.state='ready'
+            self.assertEqual(self.broker.dispatch(dict(req,session='different'))['state'],'not_sent')
+            self.assertFalse(self.broker.snapshot()['queued_prompts'])
+            self.assertEqual(self.broker.dispatch(req)['state'],'submitted')
+        wait(lambda:self.broker.state=='ready')
+        self.assertEqual(self.broker.dispatch(req)['state'],'completed')
+        self.assertEqual(sum(m.get('id')==req['id'] for m in self.broker.snapshot()['messages']),1)
+
     def test_live_multiline_prompt_and_reply_keep_text_and_observation_times(self):
         text='multiline fixture\n  indented line\n\nlast line'
         req=self.action(action='prompt',text=text)

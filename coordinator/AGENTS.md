@@ -31,3 +31,5 @@ Native host Goose is permitted (initial container-only rule retired2026-11-18), 
 For durable infrastructure, decisions, or cross-ticket handoff context, use `cc-memory` first. Search Memory by host/service/alias, follow typed relationships, and cite evidence. Fall back to full ticket detail and notes when records are absent. Keep historical setup separate from last observed state. Record requested or explicitly delegated durable handoffs through Memory with exact revisions and sources, never inferred live state.
 
 For Command, human decision briefs and reconciling answers, read coordinator/.claude/skills/cc-decisions/SKILL.md from the repository root. Draft by default. Publish only in scope. Keep live approvals separate.
+
+On a Command Center wake, use the cc-wakes skill to verify, review and acknowledge exactly one designated batch. It grants no new action authority. Never use a wake to enable automation, extend a watch list, answer as the human, launch a polling loop or automatically message a worker.

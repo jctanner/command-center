@@ -12,7 +12,7 @@ The optional `ticket_number` on a queue item is a display hint. CC matches a liv
 
 Decisions opens the shared inbox. A newly observed open decision can come forward while Command is idle after the initial load. Existing decisions remain available through the count. Typing a draft, reading full history, or using a dialog keeps new cards in the inbox. Discuss prepares an editable draft with the question, source and revision. It preserves existing drafts. Only explicit chat submission sends it. Choose an option or write an answer, then use Record answer to save it separately from chat. After a confirmed answer, the panel moves to the next open card in inbox order, wrapping to earlier unanswered cards if needed. It closes after the last one. No tool approvals or worker messages follow automatically.
 
-Ask your coordinator to review a bounded set of chats and publish decisions. Ask it to reconcile again after answering. Direct replies require another coordinator review.
+Ask your coordinator to review a bounded set of chats and publish decisions. With [coordinator wakes](command-wakes.md) enabled, an answer schedules a review turn. Otherwise ask it to reconcile after answering. Direct replies require another coordinator review.
 
 For a first trial, ask “Use cc-decisions to publish the single most important unanswered choice from the last two conversations on this project. Cite the source, give a recommendation and leave agents untouched.” No choice is a valid result.
 
