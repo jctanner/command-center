@@ -8,6 +8,7 @@ Read [AGENTS.md](AGENTS.md) and the [work ledger](docs/work-ledger.md) before st
 - [Milestone 0001: maintainable project records](docs/milestones/0001-maintainable-project-records.md) — complete.
 
 ## Active work
+- [Task 0236: CC-88 Shortcut registry and remapping](docs/tasks/done/0236-keyboard-bindings.md) — verified locally.
 - [Task 0235: CC-55 Canvas tools and import](docs/tasks/blocked/0235-canvas-tools.md) — canvas verified, harness tests await consent.
 - [Task 0234: Graph styling](docs/tasks/done/0234-graph-styling.md) — deployed in 58875b0.
 - [Task 0233: Coordinator wakes](docs/tasks/done/0233-command-wakes.md) — deployed in 8bb3eee.

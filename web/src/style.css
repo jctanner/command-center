@@ -1400,3 +1400,7 @@ button:disabled { opacity: .5; cursor: default; }
  #workspace-nav button {padding-inline:5px}
  .header-actions {gap:8px}
 }
+.keyboard-shortcuts-dialog dt small { display:block;color:var(--cc-muted); }
+.keyboard-shortcuts-dialog dt { overflow-wrap:anywhere; }
+.keyboard-shortcuts-dialog dd button { padding:4px 8px;min-height:30px; }
+.keyboard-shortcuts-dialog [role=status]:not(:empty) { position:sticky;top:0;background:var(--cc-surface);padding:8px;color:var(--cc-text); }

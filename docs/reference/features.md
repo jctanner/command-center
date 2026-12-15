@@ -296,7 +296,11 @@ Claude can store pasted human messages inside a matching pasted_content envelope
 
 ### Keyboard shortcuts
 
-Press `?` outside editors and terminals, or open **Keyboard shortcuts** from Settings, to search the guide. In Agents, `Ctrl+Shift+↑` and `Ctrl+Shift+↓` select the previous or next card in the displayed filtered order, stopping at the ends. The cycling chord also works from a chat composer. It preserves each draft and focuses the destination composer only if you started cycling from a composer. Other edit fields, terminal input and open dialogs keep their own keys.
+By default, press `?` outside editors and terminals, or open **Keyboard shortcuts** from Settings, to search the guide. In Agents, `Ctrl+Shift+↑` and `Ctrl+Shift+↓` select the previous or next card in the displayed filtered order, stopping at the ends. The cycling chord also works from a chat composer. It preserves each draft and focuses the destination composer only if you started cycling from a composer. Other edit fields, terminal input and open dialogs keep their own keys.
+
+Select a shortcut button in the guide to record a new binding for help, agent search (default `/`) or either cycling direction. Press Delete to disable the action, Escape to cancel, or **Reset defaults** to restore all four. Changes stay in this browser profile for the current origin. Settings remains available if help is unbound. Plain key labels are references for workspace-owned controls.
+
+Use Ctrl+Shift with an arrow, bracket or supported letter. Help and search can also use ? or /. CC rejects duplicates and common reserved combinations. Browser and OS shortcuts vary, and some key combinations never reach the page. Super, AltGr and IME composition stay outside the registry. Visible approval controls and open dialogs take precedence over agent navigation.
 
 ### Needs You
 

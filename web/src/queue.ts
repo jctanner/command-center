@@ -175,14 +175,13 @@ export class AttentionQueue {
     const launcher = new AgentLauncher(agent => this.openLaunched(agent),host=>this.openProfiles(host));
     const startAgent = node('button', 'Start agent'); startAgent.className = 'queue-start-agent primary'; startAgent.onclick = () => { void launcher.open(this.host || this.chosen()?.h.id); };
     const filters = node('div'); filters.className = 'queue-filters';
-    this.search.type='search';this.search.className='queue-search';this.search.placeholder='Find agents (/)';this.search.setAttribute('aria-label','Search agents');this.search.autocomplete='off';this.search.maxLength=240;
+    this.search.type='search';this.search.className='queue-search';this.search.setAttribute('aria-label','Search agents');this.search.autocomplete='off';this.search.maxLength=240;
     this.searchStatus.className='queue-search-status';this.searchStatus.setAttribute('role','status');
     this.search.oninput=()=>this.render();this.search.onkeydown=event=>{
       if(event.isComposing)return;
       if(event.key==='Escape'){event.preventDefault();this.search.value='';this.render();}
       else if(!event.ctrlKey&&!event.shiftKey&&!event.altKey&&!event.metaKey&&(event.key==='ArrowDown'||event.key==='ArrowUp'||event.key==='Enter')){const cards=[...this.list.querySelectorAll<HTMLButtonElement>('.queue-card')];const card=event.key==='ArrowUp'?cards.at(-1):cards[0];if(card){event.preventDefault();card.focus();if(event.key==='Enter')card.click();}}
     };
-    document.addEventListener('keydown',event=>{const target=event.target as HTMLElement|null;if(this.visible&&!(compactClient()&&this.body.dataset.detail==='true')&&event.key==='/'&&!event.ctrlKey&&!event.metaKey&&!event.altKey&&!event.isComposing&&!target?.closest('input,textarea,select,[contenteditable="true"],dialog')){event.preventDefault();this.search.focus();this.search.select();}});
 
     this.hostSelect.setAttribute('aria-label', 'Queue machine'); this.projectSelect.setAttribute('aria-label', 'Queue project');
     this.statusSelect.setAttribute('aria-label', 'Agent status');
@@ -407,8 +406,18 @@ export class AttentionQueue {
     if(state.index===state.entries.length)this.recall=undefined;
     return true;
   }
+  setSearchShortcut(keys:string){this.search.placeholder=keys?'Find agents ('+keys+')':'Find agents';}
+  shortcutAvailable(action:'search'|'cycle'){
+    if(this.command||!this.visible||this.dragging||!this.cardMenu.hidden||this.submitting)return false;
+    if([...this.body.querySelectorAll('.agent-approval:not([hidden]) button')].some(b=>b.getClientRects().length))return false;
+    return action==='search'?!(compactClient()&&this.body.dataset.detail==='true'):!!this.list.querySelector('.queue-card');
+  }
+  focusAgentSearch(){
+    if(!this.shortcutAvailable('search'))return false;
+    this.search.focus();this.search.select();return true;
+  }
   cycleVisibleAgent(direction:-1|1):boolean {
-    if(this.command||!this.visible||this.dragging||!this.cardMenu.hidden)return false;
+    if(!this.shortcutAvailable('cycle'))return false;
     const cards=[...this.list.querySelectorAll<HTMLButtonElement>('.queue-card')];
     if(!cards.length)return false;
     const index=cards.findIndex(card=>card.dataset.agentId===this.selected);
