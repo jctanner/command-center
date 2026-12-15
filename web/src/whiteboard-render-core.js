@@ -84,12 +84,17 @@ export function drawingGeometry(generator,item,items,palette){
  const options={stroke,strokeWidth:weight,roughness:s.clean?0:1.05,seed:Math.max(1,s.seed),fillStyle:'solid',fill:s.fill==='soft'?drawingSoft(palette,s.color):s.fill==='none'?'none':s.kind==='sticky'?(palette.mode==='light'?'#fff0ad':'#403923'):'none'};
  const container=s.kind==='frame'||s.kind==='group';
  const route=s.kind==='arrow'?drawingRoute(s,items):null;
- let drawings=[];if(container)drawings=[generator.rectangle(s.x,s.y,s.w,s.h,{...options,fill:'none',roughness:0,strokeWidth:s.line_weight?weight:1.2})];
+ let drawings=[];if(container)drawings=[generator.rectangle(s.x,s.y,s.w,s.h,{...options,roughness:0,strokeWidth:s.line_weight?weight:1.2})];
  if((s.kind==='rectangle'&&!(s.corner_radius>0))||s.kind==='sticky')drawings=[generator.rectangle(s.x,s.y,s.w,s.h,options)];
  if(s.kind==='ellipse')drawings=[generator.ellipse(s.x+s.w/2,s.y+s.h/2,s.w,s.h,options)];
  if(s.kind==='diamond')drawings=[generator.polygon([[s.x+s.w/2,s.y],[s.x+s.w,s.y+s.h/2],[s.x+s.w/2,s.y+s.h],[s.x,s.y+s.h/2]],options)];
- if(route){const[a,b]=route;drawings=[s.routing==='elbow'?generator.linearPath(route.map(p=>[p.x,p.y]),options):generator.line(a.x,a.y,b.x,b.y,options)];}
+ if(route){
+  // RoughJS fills an open elbow as a polygon. Keep the route open and
+  // render its optional tint as a wider, rounded underlay instead.
+  options.fill='none';
+  const[a,b]=route;drawings=[s.routing==='elbow'?generator.linearPath(route.map(p=>[p.x,p.y]),options):generator.line(a.x,a.y,b.x,b.y,options)];}
  const paths=drawings.flatMap(d=>generator.toPaths(d));
+ if(route&&s.fill==='soft')paths.unshift({d:route.map(({x,y},i)=>(i?'L':'M')+x+' '+y).join(' '),fill:'none',stroke:drawingSoft(palette,s.color),strokeWidth:weight+9,round:true});
  if(s.kind==='rectangle'&&s.corner_radius>0){
   let state=s.seed||1;
   const jitter=()=>{state=(Math.imul(state,1664525)+1013904223)>>>0;return s.clean?0:(state/4294967296-.5)*1.6;};

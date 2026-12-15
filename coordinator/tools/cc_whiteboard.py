@@ -47,7 +47,7 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--url',default=os.environ.get('CC_URL','http://127.0.0.1:8080'));sub=parser.add_subparsers(dest='command',required=True)
     sub.add_parser('list')
     for command in ['get','description','history','changes','export','create','rename','lock-board','draw','apply','patch','delete-element','check','regions','region']:
-        child=sub.add_parser(command)
+        child=sub.add_parser(command,description='Graph nodes, edges and regions accept named color and fill (soft or none) in the saved JSON.' if command=='draw' else None)
         if command!='create':child.add_argument('--board',required=True,help='Whiteboard UUID')
         if command in ['create','rename','lock-board','draw','apply','patch','delete-element','region']:child.add_argument('--input',required=True,type=Path,help='Saved JSON intent; see Whiteboard API reference')
         if command in ['patch','delete-element']:child.add_argument('--element',required=True)

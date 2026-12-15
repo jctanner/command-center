@@ -211,9 +211,10 @@ pub(crate) fn valid(d: &Drawing) -> bool {
             "purple", "gray",
         ]
         .contains(&d.color.as_str())
-        && d.fill
-            .as_ref()
-            .is_none_or(|fill| bindable(&d.kind) && matches!(fill.as_str(), "none" | "soft"))
+        && d.fill.as_ref().is_none_or(|fill| {
+            (bindable(&d.kind) || matches!(d.kind.as_str(), "arrow" | "frame" | "group"))
+                && matches!(fill.as_str(), "none" | "soft")
+        })
         && d.routing
             .as_deref()
             .is_none_or(|v| d.kind == "arrow" && matches!(v, "straight" | "elbow"))
@@ -1227,6 +1228,10 @@ struct GraphNode {
     label: String,
     #[serde(default = "rectangle")]
     kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    color: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    fill: Option<String>,
 }
 fn rectangle() -> String {
     "rectangle".into()
@@ -1243,6 +1248,10 @@ struct Edge {
     from_port: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     to_port: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    color: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    fill: Option<String>,
 }
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -1251,6 +1260,10 @@ struct GraphRegion {
     label: String,
     kind: String,
     members: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    color: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    fill: Option<String>,
 }
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -1442,14 +1455,16 @@ fn graph_plan(b: Graph, origin: f64, request_digest: String) -> Result<Operation
             max_x - min_x + 52.,
             max_y - min_y + 68.,
         );
+        d.color = region.color.unwrap_or(d.color);
+        d.fill = region.fill;
         d.members = Some(region.members);
         upserts.push(graph_upsert(region.id, d));
     }
     for (node, (x, y)) in b.nodes.into_iter().zip(positions.iter().copied()) {
-        upserts.push(graph_upsert(
-            node.id,
-            graph_drawing(node.kind, node.label, x, y, 200., 100.),
-        ));
+        let mut d = graph_drawing(node.kind, node.label, x, y, 200., 100.);
+        d.color = node.color.unwrap_or(d.color);
+        d.fill = node.fill;
+        upserts.push(graph_upsert(node.id, d));
     }
     for (e, (a, z)) in b.edges.into_iter().zip(edges) {
         let ((x, y), (tx, ty)) = (positions[a], positions[z]);
@@ -1461,6 +1476,8 @@ fn graph_plan(b: Graph, origin: f64, request_digest: String) -> Result<Operation
             tx - x,
             ty - y,
         );
+        d.color = e.color.unwrap_or(d.color);
+        d.fill = e.fill;
         d.from = Some(e.from);
         d.to = Some(e.to);
         d.from_port = e.from_port;
@@ -1608,6 +1625,51 @@ mod tests {
         crate::whiteboard_images::require(&c, &scene.id, &r).unwrap();
     }
     #[test]
+    fn graph_styles_are_atomic_and_idempotent() {
+        let mut c = Connection::open_in_memory().unwrap();
+        let scene = fixture(&c);
+        let id = || uuid::Uuid::new_v4().to_string();
+        let (a, b) = (id(), id());
+        let mut body = json!({"actor":"fixture","operation_id":id(),"nodes":[{"id":a,"label":"A","color":"red","fill":"soft"},{"id":b,"label":"B"}],"edges":[{"id":id(),"from":a,"to":b,"color":"blue","fill":"soft"}],"regions":[{"id":id(),"label":"Group","kind":"frame","members":[a],"color":"green","fill":"none"}]});
+        let plan = |body: &Value| {
+            graph_plan(
+                serde_json::from_value(body.clone()).unwrap(),
+                100.,
+                body.to_string(),
+            )
+            .unwrap()
+        };
+        let mut bad = body.clone();
+        bad["edges"][0]["color"] = json!("#000");
+        assert!(apply(&mut c, &scene.id, plan(&bad)).is_err());
+        bad = body.clone();
+        bad["regions"][0]["fill"] = json!("gradient");
+        assert!(apply(&mut c, &scene.id, plan(&bad)).is_err());
+        assert_eq!(load(&c, &scene.id).unwrap().revision, scene.revision);
+        let result = apply(&mut c, &scene.id, plan(&body)).unwrap();
+        assert_eq!(result.revision, scene.revision + 1);
+        let styles: Vec<_> = result
+            .elements
+            .iter()
+            .map(|e| (e.drawing.color.as_str(), e.drawing.fill.as_deref()))
+            .collect();
+        assert_eq!(
+            styles,
+            [
+                ("green", Some("none")),
+                ("red", Some("soft")),
+                ("magenta", None),
+                ("blue", Some("soft"))
+            ]
+        );
+        assert_eq!(
+            apply(&mut c, &scene.id, plan(&body)).unwrap().revision,
+            result.revision
+        );
+        body["nodes"][0]["color"] = json!("blue");
+        assert!(apply(&mut c, &scene.id, plan(&body)).is_err());
+    }
+    #[test]
     fn named_colors_and_optional_shape_fills_are_validated_and_described() {
         let mut d = drawing("Fixture");
         for color in [
@@ -1628,7 +1690,7 @@ mod tests {
             assert!(!valid(&d));
         }
         d.fill = Some("soft".into());
-        for kind in ["arrow", "freehand", "text"] {
+        for kind in ["freehand", "text"] {
             d.kind = kind.into();
             assert!(!valid(&d));
         }

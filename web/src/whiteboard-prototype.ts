@@ -25,7 +25,8 @@ type HistoryEntry={before:Item[];after:Item[]};const undo:HistoryEntry[]=[],redo
 const inputTarget=(target:EventTarget|null)=>target instanceof HTMLElement&&!!target.closest('input,textarea,select,dialog');
 function uid(){return drawingUUID();}
 const drawingColors=['ink','accent','blue','magenta','yellow','red','orange','green','teal','purple','gray'];
-const fillable=(kind:string)=>['rectangle','ellipse','diamond','sticky','cylinder','cloud','document','person'].includes(kind);
+const fillable=(kind:string)=>bindable(kind)||['frame','group','arrow'].includes(kind);
+const bindable=(kind:string)=>['rectangle','ellipse','diamond','sticky','cylinder','cloud','document','person'].includes(kind);
 const drawingPalette=()=>drawingPalettes[currentTheme().id as keyof typeof drawingPalettes]||drawingPalettes['command-center'];
 const supportsStyle=(key:keyof DrawingStyle,kind:Kind)=>key==='corner_radius'?kind==='rectangle':key==='arrowheads'||key==='parallel'||key==='routing'||key==='from_port'||key==='to_port'?kind==='arrow':kind!=='image';
 function styleFor(kind:Kind){return Object.fromEntries(Object.entries(styleDefaults).filter(([key])=>supportsStyle(key as keyof DrawingStyle,kind)));}
@@ -47,7 +48,7 @@ const lockedByContainer=(id:string)=>items.some(s=>s.locked&&s.members?.includes
 const itemLocked=(s:Item)=>!!s.locked||lockedByContainer(s.id);
 const geometryLocked=(s:Item)=>itemLocked(s)||items.some(a=>itemLocked(a)&&(a.from===s.id||a.to===s.id));
 const isContainer=(item:Item)=>item.kind==='frame'||item.kind==='group';
-function isShape(item:Item){return fillable(item.kind);}
+function isShape(item:Item){return bindable(item.kind);}
 function ends(item:Item){return drawingEnds(item,items);}
 function distance(p:Point,a:Point,b:Point){const dx=b.x-a.x,dy=b.y-a.y,t=Math.max(0,Math.min(1,((p.x-a.x)*dx+(p.y-a.y)*dy)/(dx*dx+dy*dy||1)));return Math.hypot(p.x-a.x-t*dx,p.y-a.y-t*dy);}
 function hit(p:Point,shapes=false):Item|undefined{return drawingOrder(items).reverse().find(s=>{if(shapes&&!isShape(s))return false;if(s.kind==='arrow'){const route=drawingRoute(s,items);return route.some((b,i)=>i>0&&distance(p,route[i-1],b)<9/view.z);}if(isContainer(s)){const margin=9/view.z;return p.x>=s.x-margin&&p.x<=s.x+s.w+margin&&p.y>=s.y-margin&&p.y<=s.y+s.h+margin&&(p.y<=s.y+26||Math.abs(p.x-s.x)<=margin||Math.abs(p.x-s.x-s.w)<=margin||Math.abs(p.y-s.y-s.h)<=margin);}if(s.kind==='freehand')return s.points?.some((v,i,ps)=>i&&distance(p,{x:s.x+ps[i-1].x,y:s.y+ps[i-1].y},{x:s.x+v.x,y:s.y+v.y})<9/view.z);return p.x>=s.x-4&&p.x<=s.x+s.w+4&&p.y>=s.y-4&&p.y<=s.y+s.h+4;});}

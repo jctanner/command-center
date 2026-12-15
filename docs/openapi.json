@@ -7681,7 +7681,7 @@
               "soft",
               null
             ],
-            "description": "Optional on rectangle/ellipse/diamond/sticky only. soft uses the stroke-matched theme tint; none is transparent. Omitted/null preserves original behavior, including default yellow sticky fill."
+            "description": "Optional on shapes, arrows, frames and groups. Arrow soft fill highlights the route. soft uses the stroke-matched theme tint; none is transparent. Omitted/null preserves original behavior, including default yellow sticky fill."
           },
           "line_style": {
             "type": "string",
@@ -7924,7 +7924,7 @@
               "soft",
               null
             ],
-            "description": "Optional on rectangle/ellipse/diamond/sticky only. soft uses the stroke-matched theme tint; none is transparent. Omitted/null preserves original behavior, including default yellow sticky fill."
+            "description": "Optional on shapes, arrows, frames and groups. Arrow soft fill highlights the route. soft uses the stroke-matched theme tint; none is transparent. Omitted/null preserves original behavior, including default yellow sticky fill."
           },
           "line_style": {
             "type": "string",
@@ -8448,7 +8448,7 @@
                   "soft",
                   null
                 ],
-                "description": "Optional on rectangle/ellipse/diamond/sticky only. soft uses the stroke-matched theme tint; none is transparent. Omitted/null preserves original behavior, including default yellow sticky fill."
+                "description": "Optional on shapes, arrows, frames and groups. Arrow soft fill highlights the route. soft uses the stroke-matched theme tint; none is transparent. Omitted/null preserves original behavior, including default yellow sticky fill."
               },
               "line_style": {
                 "anyOf": [
@@ -8681,6 +8681,11 @@
           "revision"
         ]
       },
+      "GraphColor": {
+        "type": "string",
+        "enum": ["ink","accent","blue","magenta","yellow","red","orange","green","teal","purple","gray"],
+        "default": "magenta"
+      },
       "WhiteboardGraph": {
         "type": "object",
         "additionalProperties": false,
@@ -8702,6 +8707,8 @@
               "type": "object",
               "additionalProperties": false,
               "properties": {
+                "color": {"$ref": "#/components/schemas/GraphColor"},
+                "fill": {"enum": ["soft", "none"]},
                 "id": {
                   "$ref": "#/components/schemas/UUID"
                 },
@@ -8736,6 +8743,8 @@
               "type": "object",
               "additionalProperties": false,
               "properties": {
+                "color": {"$ref": "#/components/schemas/GraphColor"},
+                "fill": {"enum": ["soft", "none"]},
                 "id": {
                   "$ref": "#/components/schemas/UUID"
                 },
@@ -8802,6 +8811,8 @@
                 "members"
               ],
               "properties": {
+                "color": {"$ref": "#/components/schemas/GraphColor"},
+                "fill": {"enum": ["soft", "none"]},
                 "id": {
                   "$ref": "#/components/schemas/UUID"
                 },

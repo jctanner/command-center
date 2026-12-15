@@ -35,12 +35,14 @@ For a new graph save this JSON intent with real UUIDs once, then call `draw --bo
   "actor":"CC coordinator",
   "direction":"right",
   "nodes":[
-    {"id":"22222222-2222-4222-8222-222222222222","label":"Browser"},
+    {"id":"22222222-2222-4222-8222-222222222222","label":"Browser","color":"blue","fill":"soft"},
     {"id":"33333333-3333-4333-8333-333333333333","label":"Rust API"}
   ],
   "edges":[{"id":"44444444-4444-4444-8444-444444444444","from":"22222222-2222-4222-8222-222222222222","to":"33333333-3333-4333-8333-333333333333"}]
 }
 ```
+
+Each graph node, edge and region accepts optional named `color` and `fill` (`soft` or `none`) in the same atomic revision. A soft edge highlights the route with a tinted band. A soft frame or group tints the interior. Omit both for the historical magenta stroke and default fill. Invalid styles reject the entire operation.
 
 The default graph layout is linear in provided node order with direction right/down. Use the layered layout below for branching diagrams. Neither mode moves existing elements. All graph references are within the new graph. Text readback includes IDs, labels, shape kinds, coordinates/sizes, connections and revision/author metadata. Current full scene is bounded, not silently truncated.
 
@@ -104,7 +106,7 @@ Browser and server PNG/SVG exports include images at stored geometry; native JSO
 
 Deployed; discover the served contract before recoloring an existing board. Allowed `color` names are **ink, accent, blue, magenta, yellow, red, orange, green, teal, purple, gray**. `purple` is canonical; `violet` and arbitrary hex/CSS/URLs are not accepted. Nine named colors (red/orange/yellow/green/teal/blue/purple/magenta/gray) use deliberate semantic light/dark hue families, adjusted for each theme’s contrast, rather than inheriting arbitrary ANSI slots. Gray is neutral. Soft tints follow those actual drawing hues. `ink` and `accent` remain the theme’s original foreground/accent and are separate, visibly labeled Theme controls; they may coincide with each other or a named hue in some themes. The nine named-color swatches are measured for pairwise OKLab separation (at least0.08) as well as >=4.5:1 contrast on background and their own fill across all24 themes. Names and saved scenes are unchanged, but formerly misleading drawing hues are deliberately corrected; terminal/general UI colors stay unchanged. All drawing values map to dedicated `--cc-wb-NAME` and `--cc-wb-NAME-soft` tokens shared with browser/server palette data. This semantic correction is deployed in both browser and backend (task0066).
 
-Optional `fill` is `"soft"` or `"none"`, accepted only on rectangle, ellipse, diamond and sticky elements. Soft tint follows the stroke’s named theme color (`--cc-wb-NAME-soft`, dedicated drawing tokens independent of terminal ANSI slots); none is transparent. Omit or set null to restore default behavior: ordinary shapes have no fill; stickies retain the original light/dark yellow fill. Changing stroke on a soft-filled object also changes its tint. Images, text, arrows and freehand strokes do not accept a fill field. No arbitrary fill hex/opacity/background fields are accepted.
+Optional `fill` is `"soft"` or `"none"`, accepted on shapes, arrows, frames and groups. Soft tint follows the stroke’s named theme color (`--cc-wb-NAME-soft`, dedicated drawing tokens independent of terminal ANSI slots); none is transparent. Omit or set null to restore default behavior: ordinary shapes have no fill; stickies retain the original light/dark yellow fill. Changing stroke on a soft-filled object also changes its tint. Images, text, arrows and freehand strokes do not accept a fill field. No arbitrary fill hex/opacity/background fields are accepted.
 
 Example semantic drawing: `{"kind":"rectangle","x":100,"y":100,"w":220,"h":100,"text":"Failure","color":"red","fill":"soft"}`. Wrap it in the normal upsert or PATCH, with the exact element revision and dependency guards. PATCH `changes:{color:"red",fill:"soft"}` recolors an existing box; `changes:{fill:null}` restores its default. Native JSON preserves the names; text export lists `color red; fill soft`. Shared browser/server geometry uses the same generated drawing palettes for identical named strokes/tints in both export themes; legacy sticky defaults remain unchanged. Server exports still use canonical light/dark palettes, as before; browser canvas follows the selected named theme.
 

@@ -1,3 +1,4 @@
+import palettes from "../src/whiteboard-palettes.json" with {type:"json"};
 import {test,expect} from '@playwright/test';
 import {mkdtempSync,writeFileSync,rmSync} from 'node:fs';import {tmpdir} from 'node:os';import {join,resolve} from 'node:path';import {spawn,type ChildProcess} from 'node:child_process';import {createServer} from 'node:net';
 let dir:string,base:string,backend:ChildProcess;
@@ -117,4 +118,26 @@ test('a locked frame shields its members and a locked board preserves an in-flig
  expect((await api(path)).locked).toBe(false);
  await page.getByRole('button',{name:'Lock board',exact:true}).click();
  await expect(page.locator('.wb-lock-badge')).toBeVisible();
+});
+
+test('graph styles reach the canvas and server export in a single revision',async({page})=>{
+ const board=await api('whiteboards',{id:randomUUID(),name:'Tint fixture'});
+ const path='whiteboards/'+board.id;
+ const a=randomUUID(),b=randomUUID(),edge=randomUUID(),region=randomUUID();
+ const intent={actor:'Fixture',operation_id:randomUUID(),
+ nodes:[{id:a,label:'Alert',color:'red',fill:'soft'},{id:b,label:'B'}],
+ edges:[{id:edge,from:a,to:b,color:'blue',fill:'soft'}],
+ regions:[{id:region,label:'Group',kind:'frame',members:[a],color:'green',fill:'soft'}]};
+ const scene=await api(path+'/graph',intent);
+ expect(scene.revision).toBe(board.revision+1);
+ await page.goto(base+'/#/whiteboard');
+ const frame=page.frameLocator('#whiteboard-frame');
+ await expect(frame.getByLabel('Whiteboard',{exact:true})).toHaveValue(board.id);
+ const palette=palettes['command-center'];
+ await expect(frame.locator('[data-element-id="'+a+'"] path[fill="'+palette.red_soft+'"]')).toHaveCount(1);
+ await expect(frame.locator('[data-element-id="'+edge+'"] path[stroke="'+palette.blue_soft+'"]')).toHaveCount(1);
+ await expect(frame.locator('[data-element-id="'+region+'"] path[fill="'+palette.green_soft+'"]')).toHaveCount(1);
+ const manifest=await api(path+'/export',{id:randomUUID(),revision:scene.revision,theme:'dark'});
+ const svg=await (await fetch(base+manifest.artifacts.svg.url)).text();
+ for(const tint of [palette.red_soft,palette.blue_soft,palette.green_soft])expect(svg.includes(tint)).toBe(true);
 });
