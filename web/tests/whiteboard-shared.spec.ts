@@ -141,3 +141,33 @@ test('graph styles reach the canvas and server export in a single revision',asyn
  const svg=await (await fetch(base+manifest.artifacts.svg.url)).text();
  for(const tint of [palette.red_soft,palette.blue_soft,palette.green_soft])expect(svg.includes(tint)).toBe(true);
 });
+
+test('editable Excalidraw and Mermaid, attribution, alignment and distribution',async({page})=>{
+ const {board,path}=await setup();
+ await page.goto(base+'/#/whiteboard');
+ const f=page.frameLocator('#whiteboard-frame');
+ await expect(f.getByLabel('Whiteboard',{exact:true})).toHaveValue(board.id);
+ await expect(f.locator('circle[data-author="Coordinator fixture"]')).toHaveCount(4);
+ const open=f.getByRole('button',{name:'Import diagram'}),append=f.getByRole('button',{name:'Append diagram'});
+ await open.click();
+ const fixture={type:'excalidraw',elements:[0,170,600].map((x,i)=>({type:'rectangle',id:String(i),x,y:i*30,width:80,height:40}))};
+ await f.locator('.wb-import input').setInputFiles({name:'fixture.excalidraw',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(fixture))});
+ await expect(f.getByLabel('Diagram source')).toHaveValue(JSON.stringify(fixture));
+ await append.click();
+ const arrange=f.getByLabel('Arrange selection');
+ await arrange.selectOption({label:'Align top'});
+ await arrange.selectOption({label:'Distribute horizontally'});
+ await expect.poll(async()=>{const items=(await api(path)).elements.filter((s:any)=>s.author==='Human');return [items.map((s:any)=>s.x).sort((a:number,b:number)=>a-b),new Set(items.map((s:any)=>s.y)).size];}).toEqual([[40,340,640],1]);
+ await open.click();
+ const source=f.getByLabel('Diagram source');
+ await source.fill('flowchart LR\nA --> B\nclick B "https://example.org"');
+ await append.click();await expect(f.locator('.wb-import [role=alert]')).toContainText('Unsupported');
+ await source.fill('flowchart LR\nA[Browser] -->|send| B{Server} --> C(Store)');
+ await append.click();
+ await expect.poll(async()=> (await api(path)).elements.length).toBe(12);
+ const scene=await api(path);
+ const byText=(text:string)=>scene.elements.find((s:any)=>s.text===text);
+ expect(byText('send')).toMatchObject({from:byText('Browser').id,to:byText('Server').id});
+ await f.locator('#wb-undo').click();
+ await expect.poll(async()=> (await api(path)).elements.length).toBe(7);
+});

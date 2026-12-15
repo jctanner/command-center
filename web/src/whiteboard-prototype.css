@@ -29,3 +29,6 @@
 .wb-container-dialog fieldset label {display:block;overflow-wrap:anywhere;}
 .wb-properties:has(details[open]){max-height:calc(100% - 64px);overflow-y:auto;overscroll-behavior:contain}
 .wb-lock-badge { color:var(--cc-wb-yellow); }
+.wb-container-options select,.wb-import textarea,.wb-import input {width:100%;min-width:0;background:var(--cc-bg);color:var(--cc-text);border:1px solid var(--cc-border);padding:6px;border-radius:5px}
+.wb-import textarea {margin-top:10px;resize:vertical}
+.wb-import button {margin-right:8px}

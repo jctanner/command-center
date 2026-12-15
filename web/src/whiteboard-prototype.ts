@@ -1,3 +1,4 @@
+import {importDrawing} from './whiteboard-import';
 import rough from 'roughjs';
 import drawingPalettes from './whiteboard-palettes.json';
 import {WhiteboardImages} from './whiteboard-images';
@@ -58,11 +59,22 @@ function renderItem(s:Item){const g=el('g',{'data-element-id':s.id,'data-kind':s
  const badge=el('text',{x:p.x+5,y:p.y-5,fill:palette('ink'),'font-size':12,'pointer-events':'none','aria-label':'Locked element'});badge.textContent='🔒';g.append(badge);
  }if(s.kind==='image'&&s.image&&shared?.current){const source=imageCache.source(shared.current.id,s.image);if(source)g.append(el('image',{x:s.x,y:s.y,width:s.w,height:s.h,href:source,preserveAspectRatio:'none','pointer-events':'none'}));else {g.append(el('rect',{x:s.x,y:s.y,width:s.w,height:s.h,fill:palette('accent')||'#888','fill-opacity':.15}));const note=el('text',{x:s.x+8,y:s.y+20,fill:palette('ink')||'#888','font-size':12});note.textContent=imageCache.failed(s.image.id)?'Image unavailable · reload to retry':'Loading image…';g.append(note);}}const rendered=drawingGeometry(rough.generator(),s,items,drawingPalette());if(s.kind==='arrow'){g.dataset.from=s.from||'';g.dataset.to=s.to||'';}for(const path of rendered.paths)g.append(el('path',{d:path.d,fill:path.fill,stroke:path.stroke,'stroke-width':path.strokeWidth,...path.dash?{'stroke-dasharray':path.dash}:{},...path.round?{'stroke-linecap':'round','stroke-linejoin':'round'}:{}}));if(rendered.label){const l=rendered.label,text=el('text',{'font-family':'Liberation Sans','font-size':l.fontSize,...l.bold?{'font-weight':'bold'}:{},fill:l.fill,'text-anchor':l.anchor});l.lines.forEach((line,i)=>{const span=el('tspan',{x:l.x,y:l.y+i*l.gap});span.textContent=line;text.append(span);});g.append(text);}return g;}
 function render(){raf=0;const fragment=document.createDocumentFragment();let failed=0,fallbacks=0;for(const s of drawingOrder(items)){if(!drawingColors.includes(s.color))fallbacks++;try{fragment.append(renderItem(s));}catch{failed++;const g=el('g',{'data-element-id':s.id,'data-render-fallback':'true'});g.append(el('rect',{x:s.x,y:s.y,width:Math.max(1,Math.abs(s.w)),height:Math.max(1,Math.abs(s.h)),fill:'none',stroke:palette('ink')}));const text=el('text',{x:s.x+8,y:s.y+20,fill:palette('ink'),'font-size':12});text.textContent='Object could not be drawn';g.append(text);fragment.append(g);}}world.replaceChildren(fragment);world.setAttribute('transform',`translate(${view.x} ${view.y}) scale(${view.z})`);renderWarning.hidden=!failed&&!fallbacks;renderWarning.textContent=failed?`${failed} object(s) could not be drawn; other objects are still visible. Reload to retry.`:fallbacks?`${fallbacks} object(s) use an unsupported color and are displayed in ink. The saved drawing is unchanged.`:'';
+ if(sharedMode)for(const s of items){
+  const author=s.author||'Unknown',hash=Array.from(author).reduce((h,c)=>(h*31+c.charCodeAt(0))>>>0,0);
+  const p=s.kind==='arrow'?drawingRoute(s,items)[0]:s;
+  const dot=el('circle',{cx:p.x,cy:p.y,r:3.5/view.z,fill:palette(['orange','teal','purple','red','blue','green','magenta'][hash%7]),stroke:currentTheme().colors.background,'stroke-width':1/view.z,'data-author':author});
+  const title=el('title');title.textContent='Last edit by '+author+' · Created by '+(s.created_by||author);
+  dot.append(title);world.append(dot);
+ }
  const accent=palette('accent')||'#70e0b1';for(const s of items.filter(s=>selected.has(s.id))){if(['arrow','freehand'].includes(s.kind))continue;const outline=el('rect',{x:s.x-5,y:s.y-5,width:s.w+10,height:s.h+10,fill:'none',stroke:accent,'stroke-width':1/view.z,'stroke-dasharray':`${4/view.z} ${3/view.z}`,'pointer-events':'none'});world.append(outline);if(selected.size===1&&!geometryLocked(s)&&(!sharedMode||shared?.canEdit()))for(const [name,x,y]of[['nw',s.x,s.y],['ne',s.x+s.w,s.y],['sw',s.x,s.y+s.h],['se',s.x+s.w,s.y+s.h]] as const)world.append(el('rect',{x:x-5/view.z,y:y-5/view.z,width:10/view.z,height:10/view.z,fill:currentTheme().colors.background,stroke:accent,'stroke-width':1.5/view.z,'data-handle':name}));}
  if(gesture?.mode==='marquee'&&gesture.current){const a=gesture.start,b=gesture.current;world.append(el('rect',{x:Math.min(a.x,b.x),y:Math.min(a.y,b.y),width:Math.abs(a.x-b.x),height:Math.abs(a.y-b.y),fill:accent,'fill-opacity':.08,stroke:accent,'stroke-width':1/view.z}));}
  stage.style.backgroundSize=`${24*view.z}px ${24*view.z}px`;stage.style.backgroundPosition=`${view.x}px ${view.y}px`;svg.style.cursor=tool==='pan'||space?'grab':tool==='select'?'default':tool==='text'?'text':'crosshair';
  $('wb-undo').toggleAttribute('disabled',!undo.length);$('wb-redo').toggleAttribute('disabled',!redo.length);$('wb-delete').toggleAttribute('disabled',!items.some(s=>selected.has(s.id)&&!itemLocked(s))||!!(sharedMode&&!shared?.canEdit()));$('wb-duplicate').toggleAttribute('disabled',!selected.size);$('wb-fit').textContent=Math.round(view.z*100)+'%';
  const chosen=items.filter(s=>selected.has(s.id));
+ const count=arrangeTargets().length;
+ alignment.disabled=count<2||!!(sharedMode&&!shared?.canEdit());
+ alignment.options[4].disabled=alignment.options[8].disabled=count<3;
+ importButton.disabled=!!(sharedMode&&!shared?.canEdit());
  newFrame.disabled=newGroup.disabled=!chosen.some(s=>!isContainer(s)&&!itemLocked(s));
  editContainer.disabled=chosen.length!==1||itemLocked(chosen[0])||!isContainer(chosen[0]);
 
@@ -133,6 +145,71 @@ const renderWarning=document.createElement('p');renderWarning.className='wb-rend
 const fillControl=document.createElement('select');fillControl.id='wb-fill';fillControl.setAttribute('aria-label','Shape fill');fillControl.append(new Option('Default','default'),new Option('None','none'),new Option('Soft tint','soft'));const fillLabel=document.createElement('label');fillLabel.className='wb-fill';fillLabel.append('Fill ',fillControl);$('wb-palette').after(fillLabel);fillControl.onchange=()=>{fill=fillControl.value as typeof fill;change(()=>{for(const s of items.filter(s=>selected.has(s.id)&&!itemLocked(s)&&fillable(s.kind))){if(fill==='default')delete s.fill;else s.fill=fill;s.author='Human';}});};
 const containerPanel=document.createElement('div');containerPanel.className='wb-container-options';fillLabel.after(containerPanel);
 function containerButton(label:string,fn:()=>void){const b=document.createElement('button');b.type='button';b.textContent=label;b.onclick=fn;containerPanel.append(b);return b;}
+function arrangeTargets(){
+ const nested=new Set(items.filter(s=>selected.has(s.id)).flatMap(s=>s.members||[]));
+ return items.filter(s=>selected.has(s.id)&&!nested.has(s.id)&&!geometryLocked(s)&&
+  !s.from&&!s.to&&!items.some(m=>s.members?.includes(m.id)&&geometryLocked(m)));
+}
+function arrange(axis:'x'|'y',mode:number){
+ const size=axis==='x'?'w':'h';
+ const boxes=arrangeTargets().map(s=>{
+  const offsets=s.points?.length?s.points.map(p=>p[axis]):[0,s[size]];
+  const min=Math.min(...offsets);
+  return {s,start:s[axis]+min,length:Math.max(...offsets)-min};
+ }).sort((a,b)=>a.start-b.start);
+ if(boxes.length<(mode===2?3:2))return;
+ const low=boxes[0].start,high=Math.max(...boxes.map(b=>b.start+b.length));
+ const gap=(high-low-boxes.reduce((n,b)=>n+b.length,0))/(boxes.length-1);
+ let cursor=low;
+ change(()=>{
+  for(const {s,start,length} of boxes){
+   const delta=(mode===2?cursor:low+(high-low-length)*mode)-start;
+   for(const member of items)if(member===s||s.members?.includes(member.id)){
+    member[axis]+=delta;
+    if(delta)member.author='Human';
+   }
+   cursor+=length+gap;
+  }
+ });
+}
+const alignment=document.createElement('select');
+alignment.setAttribute('aria-label','Arrange selection');
+alignment.append(new Option('Arrange…',''));
+for(const label of ['Align left','Center horizontally','Align right','Distribute horizontally','Align top','Center vertically','Align bottom','Distribute vertically'])alignment.append(new Option(label));
+alignment.onchange=()=>{
+ const n=alignment.selectedIndex-1;alignment.selectedIndex=0;
+ if(n>=0)arrange(n<4?'x':'y',[0,.5,1,2][n%4]);
+};
+containerPanel.append(alignment);
+const importButton=containerButton('Import diagram',()=>{
+ const boardId=shared?.current?.id;
+ const dialog=document.createElement('dialog');dialog.className='wb-container-dialog wb-import';dialog.setAttribute('aria-label','Import diagram');
+ const hint=document.createElement('p');hint.textContent='Append Excalidraw shapes or a Mermaid flowchart below this drawing. Up to 1 MiB. Styles and routes may change.';
+ const file=document.createElement('input');file.type='file';file.accept='.excalidraw,.json,.mmd,.mermaid,.txt';
+ const source=document.createElement('textarea');source.placeholder='flowchart LR\nA[Client] -->|request| B[Server]';source.setAttribute('aria-label','Diagram source');source.rows=9;
+ const error=document.createElement('p');error.setAttribute('role','alert');
+ const submit=document.createElement('button');submit.textContent='Append diagram';
+ const cancel=document.createElement('button');cancel.textContent='Cancel';cancel.onclick=()=>dialog.close();
+ file.onchange=async()=>{
+  const f=file.files?.[0];if(!f)return;
+  error.textContent='';submit.disabled=true;source.value='';
+  try{if(f.size>1048576)throw Error('Maximum input is 1 MiB');source.value=await f.text();}
+  catch(e){error.textContent=String(e);}
+  finally{submit.disabled=false;}
+ };
+ submit.onclick=()=>{
+  try{
+   if(boardId!==shared?.current?.id||sharedMode&&!shared?.canEdit())throw Error('Reopen the intended editable board first.');
+   const b=drawingBounds(items);
+   const added=importDrawing(source.value,items.length?b.y+b.h+40:40);
+   if(!validItems(added)||items.length+added.length>300||new TextEncoder().encode(JSON.stringify([...items,...added])).length+added.length*200>1048576)throw Error('Diagram exceeds board limits or contains invalid elements.');
+   setTool('select');
+   change(()=>{items.push(...added);selected=new Set(added.map(s=>s.id));});
+   fit();dialog.close();
+  }catch(e){error.textContent=String(e);}
+ };
+ dialog.append(hint,file,source,error,submit,cancel);document.body.append(dialog);dialog.onclose=()=>dialog.remove();dialog.showModal();source.focus();
+});
 const newFrame=containerButton('Frame selection',()=>containerDialog('frame'));
 const newGroup=containerButton('Group selection',()=>containerDialog('group'));
 const editContainer=containerButton('Edit container',()=>{const item=items.find(s=>selected.has(s.id)&&!itemLocked(s)&&isContainer(s));if(item)containerDialog(item.kind as 'frame'|'group',item);});

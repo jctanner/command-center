@@ -60,7 +60,7 @@ The editor commits completed gestures/text edits after a short debounce. Visible
 
 Starting bounds: 100 boards, 300 elements/board, 1 MiB serialized scene, 2 MiB write bodies, 1,500 freehand points/element and 4,800 UTF-8 bytes of text. Geometry is finite within ±100,000. Total scenes are capped at 16 MiB, recent snapshots at 32 MiB, and retained operation/element identity counts at 100,000 each. At most 100 recent drawing snapshots are listed, subject to global history pruning. Operation receipts retain hashes/revisions, not a second full transcript/scene history. New metadata revisions retain snapshots so change reads can report board locks and their actors without gaps; older metadata-only gaps are not backfilled. Capacity failures preserve old state.
 
-SVG/PNG/JSON can be downloaded from the browser. Server-rendered scoped exports are described below. Clipboard/drop images are implemented below; imports and richer editing remain later work. Managed PNG attachments are implemented separately; see coordinator messaging, and discover the served API before use.
+SVG/PNG/JSON can be downloaded from the browser. Server-rendered scoped exports are described below. Clipboard/drop images are implemented below; editable diagram imports are described below. Managed PNG attachments are implemented separately; see coordinator messaging, and discover the served API before use.
 
 ## Frozen server exports
 
@@ -165,3 +165,17 @@ Use **Lock board** to switch the canvas to view, pan, zoom and export. **Unlock 
 To change a board lock, PATCH `/whiteboards/{id}` with `{"revision":"METADATA_REV","locked":true,"actor":"Human"}` (use `false` to unlock). Send no rename or ticket change with the lock. The coordinator helper accepts this saved JSON via `lock-board --board UUID --input FILE`. Scene changes report `board_locked` and the actor. Element flag changes use the existing apply/PATCH and element history.
 
 Lock violations return HTTP 423. Element errors identify which element or container to unlock. A locked board rejects graph placement, element writes, image uploads, rename/link changes and board deletion. Retrying a previously committed operation ID is still read-only. Do not bypass a lock. Unlock only when explicitly authorized, refresh revisions, then submit the intended edit separately. A conflicting browser draft is retained for review, never silently replaced.
+
+### Canvas arrangement, attribution and imports
+
+In Sketch settings, **Arrange** aligns two or more selected objects by their edges or centers. Distribute three or more objects horizontally or vertically with equal gaps. Select with Shift-click or Shift-drag. A selected frame or group carries its members once. Locked targets and bound connectors are excluded from direct arrangement. Small colored dots identify the last editor in the shared canvas. Hover for the editor and creator. These hints stay out of exported artwork.
+
+**Import diagram** takes a file or pasted text up to 1 MiB. It appends editable objects below existing work, selects them and fits the view. One Undo removes the import. Existing board limits, locks, actor attribution and revision checks apply. CC assigns fresh UUIDs and saves ordinary elements through the shared editor. There is no external renderer or asset fetch.
+
+- Excalidraw JSON supports unrotated boxes, diamonds, ellipses, text including bound labels, frames, arrows, lines and freehand. Paths between arrow endpoints are simplified, styles are approximate and group metadata is ignored. Flatten rotations and paste images separately. Unsupported element types reject the import.
+- Mermaid supports a flowchart subset with graph or flowchart, LR/RL/TD/TB/BT, simple identifiers, boxes, ovals, diamonds, lines and arrows. For example, paste the following. Use native graph placement for programmatic diagrams, regions and precise styling.
+
+```
+flowchart LR
+Browser[Browser] -->|request| API{Service} --> Store(Database)
+```
