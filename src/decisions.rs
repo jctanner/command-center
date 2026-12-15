@@ -48,7 +48,22 @@ struct Comparison {
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+struct Reference {
+    title: String,
+    url: String,
+}
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Brief {
+    // Absent only on historical decisions. Validation runs on create/revise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    about: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    if_deferred: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    consequences: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    references: Vec<Reference>,
     #[serde(skip_serializing_if = "Option::is_none")]
     request: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -123,6 +138,50 @@ fn check(s: &str, max: usize) -> Result<(), ApiError> {
 }
 impl Brief {
     fn validate(&self) -> Result<(), ApiError> {
+        let about = self.about.as_deref().unwrap_or_default().trim();
+        if check(about, 600).is_err()
+            || about.split_whitespace().count() < 4
+            || about == self.question.trim()
+            || about == self.context.trim()
+        {
+            return Err(bad(
+                "brief.about must explain the project and purpose in plain language (up to 600 bytes)",
+            ));
+        }
+        if check(self.if_deferred.as_deref().unwrap_or_default(), 400).is_err() {
+            return Err(bad(
+                "Explain what happens if you wait in brief.if_deferred (up to 400 bytes)",
+            ));
+        }
+        if !self.consequences.as_ref().is_some_and(|values| {
+            values.len() == self.options.len()
+                && values
+                    .iter()
+                    .zip(&self.options)
+                    .all(|(v, o)| check(v, 400).is_ok() && v.trim() != o.trim())
+        }) {
+            return Err(bad(
+                "Supply brief.consequences with one distinct explanation per option in order (up to 400 bytes each)",
+            ));
+        }
+        if self.references.len() > 5 {
+            return Err(bad("At most five titled references"));
+        }
+        for reference in &self.references {
+            check(&reference.title, 200)?;
+            check(&reference.url, 1024)?;
+            let url = reference
+                .url
+                .parse::<axum::http::Uri>()
+                .map_err(|_| bad("Invalid reference URL"))?;
+            if !matches!(url.scheme_str(), Some("https" | "http"))
+                || url.host().is_none_or(str::is_empty)
+                || url.authority().is_some_and(|a| a.as_str().contains('@'))
+                || reference.url.contains('\\')
+            {
+                return Err(bad("Use an absolute HTTP(S) reference without credentials"));
+            }
+        }
         check(&self.question, 200)?;
         check(&self.context, 1200)?;
         check(&self.source, 512)?;
@@ -320,10 +379,39 @@ async fn history(
 mod tests {
     use super::*;
     #[test]
+    fn old_briefs_are_readable_but_new_writes_need_context() {
+        let mut brief: Brief = serde_json::from_value(serde_json::json!({
+            "kind":"decision","question":"Replace the published branch?","source":"Review",
+            "options":["Replace","Wait"],"context":"Review is paused.","recommendation":"Wait"
+        }))
+        .unwrap();
+        assert!(brief.validate().is_err());
+        assert!(serde_json::to_value(&brief).unwrap().get("about").is_none());
+        brief.about = Some("The installer needs a fix for offline users.".into());
+        assert!(brief.validate().is_err());
+        brief.if_deferred = Some("Review remains paused.".into());
+        brief.consequences = Some(vec!["Update reviewers".into()]);
+        assert!(brief.validate().is_err());
+        brief
+            .consequences
+            .as_mut()
+            .unwrap()
+            .push("Keep the current version".into());
+        assert!(brief.validate().is_ok());
+        brief.references.push(Reference {
+            title: "Installer fix".into(),
+            url: "javascript:alert(1)".into(),
+        });
+        assert!(brief.validate().is_err());
+        brief.references[0].url = "https://example.org/review/34#discussion".into();
+        assert!(brief.validate().is_ok());
+    }
+    #[test]
     fn comparison_columns_must_match_choices() {
         let mut brief: Brief = serde_json::from_value(serde_json::json!({
          "kind":"decision","source":"test","question":"Pick?","options":["A","B"],
-         "context":"Two options","recommendation":"A"
+         "context":"Two options","recommendation":"A","about":"The sample project needs a release date.",
+         "if_deferred":"The release stays on hold.","consequences":["Ship now","Wait a week"]
         }))
         .unwrap();
         assert!(brief.validate().is_ok());
@@ -355,6 +443,10 @@ mod tests {
                 Action::Create {
                     topic: "demo".into(),
                     brief: Brief {
+                        about: Some("A new recording explains setup.".into()),
+                        if_deferred: Some("Publication waits.".into()),
+                        consequences: Some(vec![]),
+                        references: vec![],
                         request: None,
                         comparison: vec![],
                         recommended_index: None,

@@ -123,3 +123,13 @@
 .cmd-wakes button {min-height:36px}
 .cmd-wakes button:disabled {opacity:.5}
 @media(max-width:980px){.cmd-bar{flex-wrap:wrap}}
+.cmd-cards .cmd-preview {display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;margin:5px 0 0;color:var(--cc-muted);font-size:12px}
+.cmd-brief .cmd-label {display:block;color:var(--cc-accent);font-size:13px;margin-top:14px}
+.cmd-brief .cmd-about {font-size:1.1em;line-height:1.5}
+.cmd-brief .cmd-wait strong {margin-right:5px}
+.cmd-brief .cmd-evidence {font-size:14px}
+.cmd-evidence a {display:block;color:var(--cc-accent);padding:4px 0}
+.cmd-choice {min-width:0;flex:1;overflow-wrap:anywhere}
+.cmd-choice span {font-weight:600}
+.cmd-choice strong {display:inline-block;margin-left:8px}
+.cmd-choice p {font-size:13px;line-height:1.45;color:var(--cc-muted);margin:4px 0 0}

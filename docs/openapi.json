@@ -5461,9 +5461,20 @@
   },
   "components": {
     "schemas": {
+      "CommandBriefWrite": {
+        "description": "Create and revise require a self-contained brief. Older stored briefs remain readable. Lengths are enforced in UTF-8 bytes.",
+        "allOf": [
+          {"$ref":"#/components/schemas/CommandBrief"},
+          {"type":"object","required":["about","if_deferred","consequences"]}
+        ]
+      },
       "CommandBrief": {
         "type": "object",
         "properties": {
+          "about": {"type":"string","maxLength":600,"description":"Project, purpose and stakes in one or two sentences. At least four words, distinct from question and context."},
+          "if_deferred": {"type":"string","minLength":1,"maxLength":400,"description":"What happens without an answer."},
+          "consequences": {"type":"array","maxItems":5,"description":"One outcome per option in order, distinct from its label. Empty for free response.","items":{"type":"string","minLength":1,"maxLength":400}},
+          "references": {"type":"array","maxItems":5,"items":{"type":"object","additionalProperties":false,"required":["title","url"],"properties":{"title":{"type":"string","minLength":1,"maxLength":200},"url":{"type":"string","format":"uri","maxLength":1024,"description":"Absolute HTTP(S) link without credentials."}}}},
           "request": {"type":"string","minLength":1,"maxLength":600,"description":"Optional original human request or faithful excerpt."},
           "recommended_index": {"type":"integer","minimum":0,"maximum":4,"description":"Zero-based index of the suggested option. Never preselects an answer."},
           "comparison": {
@@ -5620,7 +5631,7 @@
                 "pattern": "^[a-z0-9_.-]+$"
               },
               "brief": {
-                "$ref": "#/components/schemas/CommandBrief"
+                "$ref": "#/components/schemas/CommandBriefWrite"
               }
             },
             "required": [
@@ -5653,7 +5664,7 @@
                 "const": "revise"
               },
               "brief": {
-                "$ref": "#/components/schemas/CommandBrief"
+                "$ref": "#/components/schemas/CommandBriefWrite"
               }
             },
             "required": [

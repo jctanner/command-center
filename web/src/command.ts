@@ -7,7 +7,7 @@ import './command.css';
 type Decision = {
  id:string; topic:string; revision:number; actor:string; updated_at:number;
  status:'open'|'snoozed'|'answered'|'applied'|'superseded';
- brief:{request?:string;comparison?:{label:string;values:string[]}[];recommended_index?:number;kind:'decision'|'review';question:string;context:string;source:string;options:string[];recommendation:string};
+ brief:{about?:string;if_deferred?:string;consequences?:string[];references?:{title:string;url:string}[];request?:string;comparison?:{label:string;values:string[]}[];recommended_index?:number;kind:'decision'|'review';question:string;context:string;source:string;options:string[];recommendation:string};
  answer?:string; evidence?:string; until?:number;
 };
 function el<K extends keyof HTMLElementTagNameMap>(tag:K,text='',cls=''){
@@ -227,6 +227,7 @@ export class CommandWorkspace {
   for(const d of rows){
    const b=button('',()=>this.showDecisions(d));
    b.append(el('small',d.brief.kind+' · '+time(d.updated_at)),el('span',d.brief.question));
+   if(d.brief.about)b.append(el('p',d.brief.about,'cmd-preview'));
    b.setAttribute('aria-current',String(d===current));cards.append(b);
   }
   this.list.append(cards);
@@ -238,10 +239,32 @@ export class CommandWorkspace {
   this.signature=signature;this.detail.replaceChildren();this.detail.scrollTop=0;
   if(!current)return;
   const d=current,b=d.brief;
-  this.detail.append(el('small',b.kind+'  /  '+d.status,'cmd-kicker'),el('h2',b.question));
-  if(b.request)this.detail.append(el('small','You asked'),el('p',b.request,'cmd-request'));
-  this.detail.append(el('p',b.context),
-   el('small',b.source,'cmd-source'));
+  this.detail.append(el('small',b.kind+'  /  '+d.status,'cmd-kicker'));
+  if(b.about){
+   this.detail.append(el('strong','What this is about','cmd-label'),el('p',b.about,'cmd-about'),
+    el('strong','Where things stand','cmd-label'),el('p',b.context),
+    el('strong','Your decision','cmd-label'),el('h2',b.question));
+   if(b.if_deferred){
+    const wait=el('p','','cmd-wait');wait.append(el('strong','If you wait '),document.createTextNode(b.if_deferred));this.detail.append(wait);
+   }
+   const details=el('details','','cmd-evidence');
+   details.append(el('summary',b.request?'Original request and sources':'Sources'));
+   if(b.request)details.append(el('p',b.request,'cmd-request'));
+   details.append(el('p',b.source,'cmd-source'));
+   for(const ref of b.references||[]){
+    try{
+     const url=new URL(ref.url);
+     if(!['https:','http:'].includes(url.protocol)||url.username||url.password)continue;
+     const link=el('a',ref.title+' · '+url.host);
+     link.href=url.href;link.target='_blank';link.rel='noopener noreferrer';details.append(link);
+    }catch{/* Ignore malformed links without hiding the brief. */}
+   }
+   this.detail.append(details);
+  }else{
+   this.detail.append(el('h2',b.question));
+   if(b.request)this.detail.append(el('small','You asked'),el('p',b.request,'cmd-request'));
+   this.detail.append(el('p',b.context),el('small',b.source,'cmd-source'));
+  }
   const rec=el('blockquote');rec.append(el('strong','Recommendation'),el('p',b.recommendation));this.detail.append(rec);
   if(d.answer)this.detail.append(el('strong','Answer'),el('p',d.answer));
   if(d.evidence)this.detail.append(el('strong','Outcome'),el('p',d.evidence));
@@ -285,8 +308,12 @@ export class CommandWorkspace {
   d.brief.options.forEach((option,i)=>{
    const row=button('',()=>choose(option));row.dataset.answer=option;
    const title=el('span',option);
-   row.append(title);
-   if(i===d.brief.recommended_index)row.append(el('strong','Recommended'));
+   const explanation=el('div','','cmd-choice');
+   explanation.append(title);
+   if(i===d.brief.recommended_index)explanation.append(el('strong','Recommended'));
+   const effect=d.brief.consequences?.[i];
+   if(effect)explanation.append(el('p',effect));
+   row.append(explanation);
    if(d.brief.comparison?.length){
     const values=el('div','','cmd-values');
     for(const c of d.brief.comparison){

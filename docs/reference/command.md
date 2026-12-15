@@ -24,6 +24,25 @@ Use the existing trusted CC boundary and exact Origin on writes. Actor is a supp
 - GET /api/v1/decisions/{id}/history returns up to 100 saved revisions, newest first.
 - POST /api/v1/decisions takes a stable UUID, revision (zero to create), actor and action. Check the returned record. HTTP 409 means reconcile using list and history. Do not retry uncertain writes.
 
+### Write for a reader new to the project
+
+Command presents the purpose first, followed by current status, the decision and what happens if it waits. The original ask and sources expand on demand. Consequences appear alongside the choices before selection. Recording a choice saves the label or custom answer. The consequences explain the choice and grant no authority.
+
+Create and revise both require a full brief. Older records, history and answers stay readable without migration. For each existing open or snoozed card, fetch the latest record, preserve the UUID, and use `{"action":"revise","id":"…","actor":"…","revision":1,"brief":{…}}` with its actual revision. Omit topic on revise. Preserve the question's scope and check for intervening replies first.
+
+| Field | What the reader needs | UTF-8 limit |
+|---|---|---|
+| `about` | Name the project or repository. Describe the feature, who uses it and why it matters in one or two sentences. At least four words, different from context and question. | 600 bytes |
+| `context` | Explain what happened, what remains blocked and any uncertainty. Define unfamiliar terms here. | 1,200 bytes |
+| `question` | Ask for the specific choice in ordinary language. | 200 bytes |
+| `if_deferred` | What stays unchanged, who waits and any verified deadline. | 400 bytes |
+| `options` and `consequences` | Up to five unique, short labels. Match each with an outcome in the same order, including risk and whether it can be undone. Use two empty arrays for a free answer. | 200 bytes per label, 400 per outcome |
+| `recommendation` | Explain which alternative you favor and why. | 500 bytes |
+| `source` | Cite the titled work item, worker and evidence location. | 512 bytes |
+| `references` (optional) | Up to five verified links with descriptive titles. Only absolute HTTP(S) URLs without credentials. | 200 bytes per title, 1,024 per URL |
+
+Use `kind` of `decision` or `review`. The helper checks required explanations and warns about numbered work without links and common Git jargon. Warnings prompt a manual clarity check. Neither the API nor the helper can verify factual accuracy. For example, explain a Git lease as a check that stops replacement if the remote branch differs from the expected version. It does not check whether the proposed changes are correct.
+
 Example coordinator intent for `python3 tools/cc_decisions.py save --input PATH` from coordinator/. Generate your own UUID, use a private file and replace all sample content with sourced facts.
 
 ```json
@@ -35,7 +54,11 @@ Example coordinator intent for `python3 tools/cc_decisions.py save --input PATH`
   "topic": "example.demo-cut",
   "brief": {
     "kind": "review",
-    "question": "Which cut should we use?",
+    "about": "The Command Center demo teaches new users to start an agent. They need to see the final command to repeat the setup.",
+    "question": "Which version should we show new users?",
+    "if_deferred": "The current demo stays online and the replacement waits.",
+    "consequences": ["Viewers save time but must find the missing command in the manual.", "Viewers see the whole setup. We can still trim it before publication."],
+    "references": [{"title":"Demo project · First agent walkthrough", "url":"https://example.org/demo"}],
     "context": "The short version skips the final command.",
     "source": "Example only · demo agent · review message 12:00 UTC",
     "options": ["Short cut", "Full walkthrough"],

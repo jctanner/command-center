@@ -26,7 +26,7 @@ function save(data:object){
 }
 test('Command keeps human choices across coordinator changes without sending agent input',async({page})=>{
  const id=randomUUID();
- const brief={kind:'review',request:'Prepare a narrated demo that is easy to follow.',recommended_index:0,comparison:[{label:'Duration',values:['45 sec','90 sec','TBD']},{label:'Final frame',values:['3 seconds','8 seconds','Custom']}],question:'Which cut should we use for the narrated demo?',context:'The 45-second cut keeps the walkthrough moving. The longer version gives viewers time to read the terminal output.',source:'CC-186 · Demo review · cuts A and B',options:['A · Short cut','B · Full walkthrough','Request edits'],recommendation:'Keep the short cut and hold the final frame for three seconds.'};
+ const brief={kind:'review',about:'The Command Center demo shows new users how to run their first agent.',if_deferred:'The demo stays unpublished.',consequences:['Viewers may miss the final command.','Viewers see every step but spend longer watching.','Recording pauses for your notes.'],references:[{title:'CC-186 · Narrated demo',url:'https://example.org/demo'}],request:'Prepare a narrated demo that is easy to follow.',recommended_index:0,comparison:[{label:'Duration',values:['45 sec','90 sec','TBD']},{label:'Final frame',values:['3 seconds','8 seconds','Custom']}],question:'Which cut should we use for the narrated demo?',context:'The 45-second cut keeps the walkthrough moving. The longer version gives viewers time to read the terminal output.',source:'CC-186 · Demo review · cuts A and B',options:['A · Short cut','B · Full walkthrough','Request edits'],recommendation:'Keep the short cut and hold the final frame for three seconds.'};
  save({id,topic:'demo.cut',revision:0,action:'create',brief});
  const mutations:string[]=[];
  page.on('request',r=>{if(r.method()==='POST')mutations.push(new URL(r.url()).pathname)});
@@ -38,6 +38,14 @@ test('Command keeps human choices across coordinator changes without sending age
  };
  await open();
  await expect(pane.getByText('45 sec')).toBeVisible();
+ const detail=pane.locator('.cmd-brief');
+ await expect(detail.locator('.cmd-about')).toHaveText(brief.about);
+ await expect(detail.locator('.cmd-wait')).toContainText(brief.if_deferred);
+ await expect(detail.getByText(brief.consequences[0])).toBeVisible();
+ await expect(detail.getByText(brief.source)).toBeHidden();
+ await detail.getByText('Original request and sources').click();
+ await expect(detail.getByText(brief.source)).toBeVisible();
+ await expect(detail.getByRole('link')).toHaveAttribute('href',brief.references[0].url);
  await expect(pane.locator('.cmd-options [aria-pressed=true]')).toHaveCount(0);
  await expect(pane.getByRole('heading',{name:brief.question})).toBeVisible();
  await expect(page.locator('#memory-pane')).toBeHidden();
@@ -78,7 +86,7 @@ test('Command keeps human choices across coordinator changes without sending age
 });
 test('confirmed answers advance in inbox order, wrap to saved drafts and close only at the end',async({page})=>{
  for(const name of ['alpha','beta','gamma']){
-  save({id:randomUUID(),topic:'advance.'+name,revision:0,action:'create',brief:{kind:'decision',question:'Choose '+name+'?',context:'Ready to review',source:'Example',options:['Yes','No'],recommendation:'Yes'}});
+  save({id:randomUUID(),topic:'advance.'+name,revision:0,action:'create',brief:{kind:'decision',about:'The example project needs a release for new users.',if_deferred:'The release waits.',consequences:['Prepare the release.','Keep the current version.'],question:'Choose '+name+'?',context:'Ready to review',source:'Example',options:['Yes','No'],recommendation:'Yes'}});
  }
  await page.goto(base+'/#/command');
  const panel=page.locator('dialog.cmd-panel'),cards=panel.locator('.cmd-cards button');
@@ -115,7 +123,7 @@ test('confirmed answers advance in inbox order, wrap to saved drafts and close o
 
 test('a revised proposal cannot silently consume a stale draft',async({page})=>{
  const id=randomUUID();
- const brief={kind:'decision',question:'Which version?',context:'Two versions',source:'Example',options:['A','B'],recommendation:'A'};
+ const brief={kind:'decision',about:'The example project needs a release for new users.',if_deferred:'The release waits.',consequences:['Prepare the release.','Keep the current version.'],question:'Which version?',context:'Two versions',source:'Example',options:['A','B'],recommendation:'A'};
  save({id,topic:'version',revision:0,action:'create',brief});
  await page.goto(base+'/#/command');
  const pane=page.locator('#command-pane');
@@ -136,7 +144,7 @@ test('Command hosts native and ACP chats, keeps worker drafts and refuses replac
  const at=Date.now()/1000,errors:string[]=[];
  page.on('pageerror',e=>errors.push(e.message));
  const id=randomUUID();
- const brief={kind:'decision',question:'Which release should we prepare?',context:'The new release includes performance improvements.',source:'CC-101 · release checklist',options:['Stable','Preview'],recommendation:'Start with a preview to validate the upgrade.'};
+ const brief={kind:'decision',about:'The example project needs a release for new users.',if_deferred:'The release waits.',consequences:['Prepare the release.','Keep the current version.'],question:'Which release should we prepare?',context:'The new release includes performance improvements.',source:'CC-101 · release checklist',options:['Stable','Preview'],recommendation:'Start with a preview to validate the upgrade.'};
  save({id,topic:'release',revision:0,action:'create',brief});
  const item=(name:string,n:number)=>({id:'item'+n,session:'$0',session_name:'work',window:'@'+n,window_name:name,pane:'%'+n,project:'/fixture',agent:'pi',prompt:'Live agent',context:'',status:'live',attention:{instance:'process-'+n},activity:{state:'ready',source:'pi_bridge',observed_at:at}});
  const worker=item('Worker',1),pi=item('CC-coordinator.pi',2);
@@ -467,7 +475,7 @@ test('a human answer enters only the opted-in wake inbox and stays pending while
  execFileSync('python3',['-c',`import sqlite3,sys
 with sqlite3.connect(sys.argv[1]) as db: db.execute('insert into wake_policy values(1,?)',[sys.argv[2]])`,join(dir,'config.board.sqlite3'),JSON.stringify(policy)]);
  const id=randomUUID();
- save({id,topic:'wake.test',revision:0,action:'create',brief:{kind:'review',question:'Ready?',context:'Fixture',source:'Demo',options:['Yes','No'],recommendation:'Yes'}});
+ save({id,topic:'wake.test',revision:0,action:'create',brief:{kind:'review',about:'The example project needs a release for new users.',if_deferred:'The release waits.',consequences:['Prepare the release.','Keep the current version.'],question:'Ready?',context:'Fixture',source:'Demo',options:['Yes','No'],recommendation:'Yes'}});
  const answer={actor:'human',action:'answer',id,revision:1,answer:'Yes'};
  const send=()=>request.post(base+'/api/v1/decisions',{headers:{Origin:base},data:answer});
  expect((await send()).status()).toBe(200);
@@ -480,4 +488,17 @@ with sqlite3.connect(sys.argv[1]) as db: db.execute('insert into wake_policy val
  expect((await post({revision:1,action:'dismiss',events:[s.pending[0].seq]})).ok()).toBeTruthy();
  expect((await get()).count).toBe(0);
  expect((await post({revision:2,action:'disable'})).ok()).toBeTruthy();
+});
+
+test('thin briefs fail before publication and on direct writes, including revise',async({request})=>{
+ const id=randomUUID(),topic='context.validation';
+ const brief={kind:'decision',question:'Update the shared copy?',context:'Two edits conflict.',options:['Update'],source:'Example',recommendation:'Wait for review.'};
+ const create={id,topic,revision:0,action:'create',brief};
+ expect(()=>save(create)).toThrow(/brief.about/);
+ const write=(body:object)=>request.post(base+'/api/v1/decisions',{headers:{Origin:base},data:{actor:'test',...body}});
+ expect((await write(create)).status()).toBe(400);
+ const full={...brief,about:'The installer needs a fix for offline users.',if_deferred:'Offline installations remain blocked.',consequences:['Replace the shared copy after checking for new edits.']};
+ expect((await write({...create,brief:full})).ok()).toBe(true);
+ expect((await write({id,revision:1,action:'revise',brief:{...full,consequences:[]}})).status()).toBe(400);
+ expect(cli('history',id)).toHaveLength(1);
 });

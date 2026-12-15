@@ -3,11 +3,34 @@
 import argparse
 import json
 import os
+import re
 from pathlib import Path
 import sys
 import uuid
 
 from cc_board import BoardClient, ReadError
+
+
+def check_brief(brief):
+    if not isinstance(brief, dict):
+        raise ReadError('Supply a full decision brief.')
+    for key in ('about', 'context', 'question', 'if_deferred', 'source', 'recommendation'):
+        if not isinstance(brief.get(key), str) or not brief[key].strip():
+            raise ReadError(f'Explain brief.{key} before saving.')
+    if len(brief['about'].split()) < 4:
+        raise ReadError('Name the project and explain its purpose in brief.about.')
+    options = brief.get('options')
+    effects = brief.get('consequences')
+    if (not isinstance(options, list) or not isinstance(effects, list)
+            or len(options) != len(effects)
+            or any(not isinstance(e, str) or not e.strip() for e in effects)):
+        raise ReadError('Supply one brief.consequences explanation per option, in order.')
+    prose = ' '.join([brief['about'], brief['question'], brief['context'],
+                      brief['recommendation'], brief['if_deferred'], *effects, *map(str, options)])
+    if re.search(r'\bCC-\d+\b|#\d+', prose, re.I) and not brief.get('references'):
+        print('Brief warning: give numbered work a descriptive title and a verified reference link when available.', file=sys.stderr)
+    if re.search(r'\b(?:rebased?|force[- ]push|with[- ]lease|cherry[- ]pick|squash|PR|SHA)\b', prose, re.I):
+        print('Brief warning: explain version-control terms inline, including what can be overwritten and what stops the update.', file=sys.stderr)
 
 
 def main():
@@ -34,6 +57,8 @@ def main():
                 raise ReadError('Expected a write object with a stable UUID.')
             if body.get('action') not in ('create', 'revise', 'supersede', 'apply'):
                 raise ReadError('Use Command for human answers and snoozing.')
+            if body['action'] in ('create', 'revise'):
+                check_brief(body.get('brief'))
             ident = uuid.UUID(body['id'])
             print(f'Decision ID for recovery: {ident}', file=sys.stderr)
             result = client.mutate('POST', 'decisions', body)
