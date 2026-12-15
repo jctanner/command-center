@@ -112,5 +112,7 @@ class RemoteTests(unittest.TestCase):
     other=str(uuid.uuid4());db.execute('insert into receipts values(?,?,?)',(other,'digest',json.dumps({'id':other,'kind':'permission','state':'submitted'})))
   file.chmod(0o600);request={'broker':ident};value={'sequence':100,'messages':[{'id':message,'role':'assistant','turn':turn,'text':'reply'}],'receipts':[],'permissions':[]}
   first=M.decorate(dict(value),request,str(self.home));second=M.decorate(dict(value,sequence=200),request,str(self.home))
+  signals=M.decorate(dict(value,receipts=[dict(kind='prompt',id=turn,state='completed'),dict(kind='permission',id=other,state='submitted')]),request,str(self.home))['_signals']
+  self.assertEqual(signals,[dict(kind='prompt',id=turn,state='completed',answered=True)])
   self.assertEqual(message,first['reply_cursor']);self.assertEqual(1,first['reply_position']);self.assertEqual(first['reply_position'],second['reply_position'])
 if __name__=='__main__':unittest.main()

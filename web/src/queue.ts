@@ -469,7 +469,8 @@ export class AttentionQueue {
           runtime:item.runtime_seconds,fill,ticket:item.ticket_number,
           target:{host:h.id,connection:h.connection_revision,session:item.session,window:item.window,pane:item.pane,instance}}];
       }));
-      this.command.orbit.update(selected?stateOf(selected.item):'offline',workers,hosts);
+      this.command.orbit.update(selected?stateOf(selected.item):'offline',workers,hosts,
+        selected?.item.attention?.instance?{host:selected.h.id,instance:selected.item.attention.instance}:undefined);
 
     }else if (!entries.some(e => e.item.id === this.selected) && !(this.openedForRead === this.selected && this.chosen())&&!(this.search.value.trim()&&this.chosen())) this.selected = entries[0]?.item.id || '';
     const focusedCard=this.list.contains(document.activeElement)?(document.activeElement as HTMLElement).closest<HTMLElement>('.queue-card')?.dataset.agentId:undefined;

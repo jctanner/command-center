@@ -15,6 +15,15 @@ agent = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(agent)
 
 class AgentHistory(unittest.TestCase):
+    def test_answered_inputs_follow_the_nearest_linked_user(self):
+        chosen=dict(id='thread', linked=True)
+        page=dict(messages=[dict(role='user',id='4',input_hash='a'),dict(role='user',id='8',input_hash='b'),
+                            dict(role='assistant'),dict(role='assistant'),dict(role='user',id='12',input_hash='c')])
+        info=os.stat(self.root)
+        self.assertEqual(agent.answered_inputs(chosen,info,page),[['thread',info.st_dev,info.st_ino,8]])
+        chosen['linked']=False
+        self.assertEqual(agent.answered_inputs(chosen,info,page),[])
+
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory(prefix='cc-history-')
         self.addCleanup(self.directory.cleanup)

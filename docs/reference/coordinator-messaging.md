@@ -154,3 +154,15 @@ ACP `!` syntax requests native harness shell semantics, which current Claude/Cod
 
 
 A Codex ACP agent with the exact CC native-shell capability can accept `harness_command` with `execution:"codex_native_full_access"`. Use it only for an explicit human/scoped native shell request, never as a substitute for sending a message or to bypass approvals. The broker fixes the target native session and extension method; do not supply a shell/cwd/policy/method/session override. Check original UUID receipts after uncertainty and never resend. Stock/Claude adapters without capability remain unsupported. `local_command`/cc_broker is a separate operation whose output the harness does not see. See [native Codex shell](acp-broker.md#optional-native-codex-shell-extension).
+
+## Attributing coordinator messages to Gordon
+
+For an authorized coordinator send, include an optional top-level `sender` in the durable native message POST (including the final attachment enqueue) or ACP `prompt` POST. Example using a synthetic instance:
+
+```json
+{"sender":{"host":"local","instance":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}
+```
+
+Use the **sending** coordinator's configured host ID and fresh queue `attention.instance` (also exposed as `instance` by cc_read.py agents). Match your own machine, pane and process or known ACP conversation. Omit on ambiguity. Keep the same sender in the UUID intent record. The target's message token or ACP connection revision, broker and raw broker instance continue to identify the **recipient**. The raw broker UUID is never the sender instance. An ordinary human send omits this field. Existing clients and already composed intents without attribution remain valid.
+
+This is self-reported display metadata. CC validates its shape, and Command matches the selected coordinator and worker process before animating. Never infer permission or delivery from it. See [Gordon communication signals](command.md#gordon-communication-signals).

@@ -335,6 +335,9 @@ pub(crate) async fn snapshot(State(state): State<Arc<AppState>>) -> Json<Snapsho
                                     if let Some(link)=link {
                                         card_links.push(link);
                                     }
+                                    if let Some(identity)=instance.as_deref(){
+                                        crate::signals::replies(&state.board,&host.id,identity,&value["reply"]["_answered"]).await;
+                                    }
                                     let reply=serde_json::from_value::<crate::attention::Reply>(value["reply"].clone()).ok();
                                     (text, activity, instance, reply, value["background_tasks"].clone(),crate::folder_trust::prompt_view(&value["folder_trust"]),value["token_metrics"].clone(),value["runtime_seconds"].as_u64())
                                 }

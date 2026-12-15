@@ -93,6 +93,7 @@ enum NativeShellExecution {
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 enum Action {
     Prompt {
+        sender: Option<crate::signals::Sender>,
         text: String,
     },
     LocalCommand {
@@ -356,8 +357,19 @@ async fn command(
             ..
         }
     );
+    let sender = if let Action::Prompt {
+        sender: Some(sender),
+        ..
+    } = &request.action
+    {
+        sender.validate()?;
+        action["sender"] = json!(sender);
+        Some(sender.clone())
+    } else {
+        None
+    };
     match request.action {
-        Action::Prompt { text }
+        Action::Prompt { text, .. }
         | Action::LocalCommand { text, .. }
         | Action::HarnessCommand { text, .. } => {
             if text.trim().is_empty()
@@ -423,6 +435,16 @@ async fn command(
             .await?,
     )?;
     machine(&state, &host, &request.connection_revision).await?;
+    if sender.is_some() && value["id"] == request.id {
+        crate::signals::acp(
+            &state.board,
+            &host,
+            instance(&broker, &request.instance),
+            sender,
+            json!([value]),
+        )
+        .await;
+    }
     state.queue.invalidate();
     Ok(Json(value))
 }
@@ -614,6 +636,14 @@ pub(crate) async fn enrich(
     );
     let (endpoint, key) = crate::attention::scope(config, session, window, pane);
     let identity = instance(broker, raw);
+    crate::signals::acp(
+        &state.board,
+        &config.id,
+        identity.clone(),
+        None,
+        value["_signals"].clone(),
+    )
+    .await;
     let conversation = value["session_id"]
         .as_str()
         .map(|id| format!("acp:{broker}:{id}"));
@@ -654,6 +684,9 @@ pub(crate) async fn enrich(
         .next()
         .unwrap_or_default();
     let mut result = value.clone();
+    if let Some(fields) = result.as_object_mut() {
+        fields.remove("_signals");
+    }
     result["activity"] = serde_json::to_value(activity).unwrap();
     result["read_state"] = serde_json::to_value(read).unwrap();
     result["card"] = serde_json::to_value(card).unwrap();

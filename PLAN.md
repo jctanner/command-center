@@ -8,6 +8,7 @@ Read [AGENTS.md](AGENTS.md) and the [work ledger](docs/work-ledger.md) before st
 - [Milestone 0001: maintainable project records](docs/milestones/0001-maintainable-project-records.md) — complete.
 
 ## Active work
+- [Task 0232: Gordon communication journal](docs/tasks/done/0232-gordon-signals.md) — verified locally.
 - [Task 0231: Advance focused Command decisions](docs/tasks/done/0231-command-advance.md) — verified locally.
 - [Task 0230: Gordon depth and steering](docs/tasks/done/0230-gordon-depth.md) — deployed in 9b29cb2.
 - [Task 0229: Same-ticket orbits](docs/tasks/done/0229-ticket-orbits.md) — deployed in 1d78660.

@@ -23,6 +23,7 @@ mod pi_bridge;
 mod questions;
 mod queue;
 mod schedules;
+mod signals;
 mod slack;
 mod slack_inbox;
 mod slack_send;
@@ -158,6 +159,7 @@ pub fn router(state: Arc<AppState>, web_dir: std::path::PathBuf) -> Router {
     outbox::start(state.clone());
     Router::new()
         .merge(outbox::routes())
+        .merge(signals::routes())
         .route(
             "/api/v1/hosts/{host}/agents/question",
             post(questions::answer),

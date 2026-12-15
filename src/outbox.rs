@@ -38,6 +38,8 @@ struct Log {
 }
 #[derive(Clone, Serialize, Deserialize)]
 struct Record {
+    #[serde(default)]
+    sender: Option<crate::signals::Sender>,
     id: String,
     host: String,
     endpoint: String,
@@ -156,16 +158,32 @@ async fn change(
     }
     s.board
         .with(move |c| {
-            Ok(if write(c, &r, expected)? {
-                Some(r)
-            } else {
-                None
-            })
+            let tx = c.transaction().map_err(storage)?;
+            if !write(&tx, &r, expected)? {
+                return Ok(None);
+            }
+            if let Some(sender) = &r.sender {
+                let anchor =
+                    r.baseline.as_ref().zip(r.seen_message).map(|(l, pos)| {
+                        json!([l.conversation, l.device, l.inode, pos]).to_string()
+                    });
+                crate::signals::native(
+                    &tx,
+                    &r.host,
+                    &r.instance,
+                    &r.id,
+                    sender,
+                    &r.status,
+                    anchor,
+                )?;
+            }
+            tx.commit().map_err(storage)?;
+            Ok(Some(r))
         })
         .await
 }
 fn public(r: &Record) -> Value {
-    json!({"id":r.id,"host":r.host,"session":r.target.session,"window":r.target.window,"pane":r.target.pane,
+    json!({"sender":r.sender,"id":r.id,"host":r.host,"session":r.target.session,"window":r.target.window,"pane":r.target.pane,
         "instance":r.instance,"conversation":r.conversation,"text":r.text,"status":r.status,"note":r.note,
         "revision":r.revision,"created_at":r.created_at,"updated_at":r.updated_at,"seen_message":r.seen_message,"command_message":r.command_message,"attachment":r.attachment})
 }
@@ -267,6 +285,9 @@ async fn bulk_apply(
             if body.action=="cancel" {r.status="cancelled".into();r.note="Cancelled in CC before terminal submission by bulk action.".into();}
             else {r.status="archived".into();r.text.clear();r.note="Archived by user in bulk; this does not undo or retry terminal input.".into();}
             if !write(&tx,&r,revision)? {return Err(conflict("Outbox changed; the entire batch was rolled back."));}
+            if let Some(sender)=&r.sender{
+                crate::signals::native(&tx,&r.host,&r.instance,&r.id,sender,&r.status,None)?;
+            }
             changed.push(public(&r));
         }
         tx.commit().map_err(storage)?;
@@ -299,6 +320,7 @@ pub(crate) async fn enqueue(
     token: String,
     text: String,
     attachments: Option<Vec<crate::attachments::Source>>,
+    sender: Option<crate::signals::Sender>,
 ) -> Result<Json<Value>, ApiError> {
     if uuid::Uuid::parse_str(&id).is_err() || id.len() != 36 {
         return Err(ApiError(
@@ -309,6 +331,9 @@ pub(crate) async fn enqueue(
     let _enqueue = s.outbox.enqueue.lock().await;
     if let Some(existing) = lookup(&s, id.clone()).await? {
         duplicate(&existing, &host, &text)?;
+        if existing.sender != sender {
+            return Err(conflict("Message UUID belongs to a different sender"));
+        }
         let stored_sources: Vec<_> = existing
             .attachment
             .iter()
@@ -367,6 +392,7 @@ pub(crate) async fn enqueue(
         &target.pane,
     );
     let record = Record {
+        sender,
         id,
         host,
         endpoint,
@@ -401,6 +427,7 @@ pub(crate) async fn enqueue(
             if g.endpoint!=record.endpoint || g.identity!=record.instance {return Err(conflict("Attachment target changed"));}
         }
         c.execute("INSERT INTO agent_outbox(id,scope,phase,revision,data) VALUES (?1,?2,?3,?4,?5)",params![record.id,record.scope,record.status,record.revision,serde_json::to_string(&record).map_err(storage)?]).map_err(storage)?;
+        if let Some(sender)=&record.sender{crate::signals::native(c,&record.host,&record.instance,&record.id,sender,"queued",None)?;}
         tx.commit().map_err(storage)?;
         Ok(())
     }).await?;
@@ -591,6 +618,15 @@ async fn confirm_observed(
                 *r = updated;
             }
         }
+    }
+    if let Some(first) = entries.first() {
+        crate::signals::replies(
+            &s.board,
+            &first.host,
+            &first.instance,
+            &observation["_answered"],
+        )
+        .await;
     }
     Ok(())
 }
@@ -1358,6 +1394,7 @@ mod tests {
     use super::*;
     fn fixture() -> Record {
         Record {
+            sender: None,
             id: uuid::Uuid::new_v4().to_string(),
             host: "fixture".into(),
             endpoint: "endpoint".into(),

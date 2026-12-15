@@ -230,6 +230,40 @@
         }
       }
     },
+    "/command/events": {
+      "get": {
+        "operationId": "watchCommandEvents",
+        "tags": ["Agents"],
+        "summary": "Live coordinator communication evidence, starting at the current tail on every connection",
+        "description": "SSE data frames carry arrays of up to 64 events. No historical replay, action or read acknowledgement. Sender is caller attribution only.",
+        "responses": {
+          "200": {
+            "description": "Metadata-only stream",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": ["seq","at","sender","host","instance","message","transport","phase"],
+                    "properties": {
+                      "seq": {"type":"integer"},
+                      "at": {"type":"integer","description":"Unix seconds"},
+                      "sender": {"$ref":"#/components/schemas/CommandSender"},
+                      "host": {"type":"string"},
+                      "instance": {"type":"string"},
+                      "message": {"type":"string","format":"uuid"},
+                      "transport": {"enum":["native","acp"]},
+                      "phase": {"enum":["send","received","reply","failed"]}
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/queue": {
       "get": {
         "operationId": "listAgents",
@@ -9134,10 +9168,21 @@
           "attachment"
         ]
       },
+      "CommandSender": {
+        "type": "object",
+        "description": "Optional self-reported sender host ID and queue attention.instance. Never authorizes input.",
+        "additionalProperties": false,
+        "required": ["host","instance"],
+        "properties": {
+          "host": {"type":"string","minLength":1,"maxLength":128},
+          "instance": {"type":"string","pattern":"^[a-f0-9]{64}$"}
+        }
+      },
       "AgentMessage": {
         "type": "object",
         "additionalProperties": false,
         "properties": {
+          "sender": {"$ref":"#/components/schemas/CommandSender"},
           "id": {
             "$ref": "#/components/schemas/UUID"
           },
@@ -9855,6 +9900,7 @@
             "type": "object",
             "additionalProperties": false,
             "properties": {
+              "sender": {"$ref":"#/components/schemas/CommandSender"},
               "connection_revision": {
                 "type": "string"
               },

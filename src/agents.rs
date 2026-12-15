@@ -159,6 +159,18 @@ pub(crate) async fn conversation(
             crate::queue::AgentState::Approval | crate::queue::AgentState::AwaitingTrust
         );
     if target.before.is_none() {
+        if let Some(anchors) = value["reply"]
+            .as_object_mut()
+            .and_then(|v| v.remove("_answered"))
+        {
+            crate::signals::replies(
+                &state.board,
+                &host,
+                value["instance"].as_str().unwrap_or(""),
+                &anchors,
+            )
+            .await;
+        }
         let reply = serde_json::from_value::<crate::attention::Reply>(value["reply"].clone()).ok();
         let view = state
             .attention
@@ -304,6 +316,7 @@ pub(crate) async fn conversation(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Message {
+    sender: Option<crate::signals::Sender>,
     token: String,
     text: String,
     id: Option<String>,
@@ -326,6 +339,15 @@ pub(crate) async fn message(
             "Message must be 1–12000 UTF-8 bytes without control characters".into(),
         ));
     }
+    if let Some(sender) = &message.sender {
+        sender.validate()?;
+        if message.id.is_none() {
+            return Err(ApiError(
+                StatusCode::BAD_REQUEST,
+                "Sender requires a durable message UUID".into(),
+            ));
+        }
+    }
     if let Some(id) = message.id {
         return crate::outbox::enqueue(
             state,
@@ -334,6 +356,7 @@ pub(crate) async fn message(
             message.token,
             message.text,
             message.attachments,
+            message.sender,
         )
         .await;
     }

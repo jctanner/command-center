@@ -1,3 +1,4 @@
+import {CommandSignals} from './command-signals';
 import {Gordon,newOrbit,projectOrbit,type Orbit} from './gordon';
 import type {QueueTarget} from './queue';
 import {Swarm} from './butterfly';
@@ -29,6 +30,9 @@ export class CommandOrbit {
  private scene=new Gordon(this.canvas.getContext('2d')!);
  private reduce=matchMedia('(prefers-reduced-motion: reduce)');
  private flights=new Map<string,Flight>();
+ private coordinator?:{host:string;instance:string};
+ private signals=new CommandSignals(target=>Array.from(this.flights.values()).find(f=>
+  f.agent.target.host===target.host&&f.agent.target.instance===target.instance)?.id);
  private holdUntil=0;
  private height=0;
  private mode='';
@@ -43,7 +47,7 @@ export class CommandOrbit {
   this.field.className='cmd-field';
   this.label.className='cmd-counts';
   this.canvas.setAttribute('aria-hidden','true');
-  this.field.append(this.canvas);this.element.append(this.field,this.label);
+  this.field.append(this.canvas,this.signals.layer);this.element.append(this.field,this.label);
   new ResizeObserver(([entry])=>{
    const {width,height}=entry.contentRect;
    this.width=width;this.height=height;
@@ -56,7 +60,8 @@ export class CommandOrbit {
   this.reduce.onchange=()=>this.sync();
   document.addEventListener('visibilitychange',()=>this.sync());
  }
- update(state:string,all:Agent[],hosts:Host[]){
+ update(state:string,all:Agent[],hosts:Host[],coordinator?:{host:string;instance:string}){
+  this.coordinator=coordinator;
   const mode=state==='working'?'thinking':needsInput(state)?'waiting':state==='offline'?'offline':'idle';
   if(mode!==this.mode){this.mode=mode;this.scene.set(mode,0)}
   const current=new Map(all.map(a=>[key(a.target),a]));
@@ -133,8 +138,10 @@ export class CommandOrbit {
  setPaused(paused:boolean){this.paused=paused;this.sync()}
  private sync(){
   cancelAnimationFrame(this.frame);this.last=0;
-  if(!this.visible||document.hidden||this.size<1)return;
+  const visible=this.visible&&!document.hidden&&this.size>0;
   const still=this.paused||this.reduce.matches;
+  this.signals.sync(visible&&!still?this.coordinator:undefined);
+  if(!visible)return;
   this.paint(0,still);
   if(!still)this.frame=requestAnimationFrame(this.tick);
  }
@@ -146,7 +153,7 @@ export class CommandOrbit {
   this.frame=requestAnimationFrame(this.tick);
  };
  private paint(dt:number,still:boolean){
-  this.scene.draw(dt,still);
+  const positions=new Map<string,{x:number;y:number;z:number}>();
   const step=performance.now()>this.holdUntil&&!this.field.contains(document.activeElement)?Math.min(dt,.065):0;
   const compact=this.width<720||this.height<360;
   const halfWidth=Math.max(0,this.width/2-(compact?44:60)),halfHeight=Math.max(0,this.height/2-(compact?60:78));
@@ -168,12 +175,14 @@ export class CommandOrbit {
    const rx=radius(halfWidth,orbit.width,.29+.30*orbit.width+.41*age);
    const ry=radius(halfHeight,orbit.height,.06+.79*orbit.height+.15*age);
    const {x,y,z}=projectOrbit(orbit,flight.phase,flight.time,rx,ry);
+   positions.set(flight.id,{x,y,z});
    const lead=button.disabled?0:1.8;
    flight.forecast=projectOrbit(orbit,flight.phase+lead*orbit.velocity,flight.time+lead,rx,ry);
    button.style.transform='translate('+x+'px,'+y+'px)';
    button.style.setProperty('--offset',Math.max(-limit,Math.min(limit,x))-x+'px');
    flight.swarm.draw(dt,compact,z);
   }
+  this.scene.draw(dt,still,false,this.signals.draw(dt,positions));
   if(step)this.steer(flights,step,compact?92:140);
  }
  private steer(flights:Flight[],step:number,range:number){

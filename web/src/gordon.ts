@@ -167,7 +167,7 @@ export class Gordon{
   }
   for(const s of [-1,1])this.star(s*113,0,4,s<0?'#67cdff':'#ffae4c');
  }
- draw(delta:number,still=false,preview=false):Light[]{
+ draw(delta:number,still=false,preview=false,signal?:{look?:{x:number;y:number};flash:number}):Light[]{
   const g=this.g,mode=this.mode,off=mode==='offline',waiting=mode==='waiting';
   const dt=Math.min(.065,delta),ease=still?1:1-Math.exp(-dt*6);
   this.clock+=dt;
@@ -189,8 +189,9 @@ export class Gordon{
   }):[];
   const target=lights[this.target],tracking=preview&&(mode==='reply'||mode==='send');
   const glance=Math.floor(this.clock/3.2);
-  const dx=tracking?target.x*.135:mode==='idle'?12*sin(glance*7+1):0;
-  const dy=tracking?target.y*.072:mode==='idle'?5*cos(glance*15+1):0;
+  const look=signal?.look,scale=look?Math.max(1,Math.hypot(look.x,look.y)):1;
+  const dx=look?look.x*30/scale:tracking?target.x*.135:mode==='idle'?12*sin(glance*7+1):0;
+  const dy=look?look.y*16/scale:tracking?target.y*.072:mode==='idle'?5*cos(glance*15+1):0;
   this.gaze[0]+=(dx-this.gaze[0])*ease;this.gaze[1]+=(dy-this.gaze[1])*ease;
   if(this.clock>this.blink+.23)this.blink=this.clock+3+Math.random()*5;
   const blink=still?0:Math.exp(-pow((this.clock-this.blink)/.076,2));
@@ -222,7 +223,9 @@ export class Gordon{
     this.circle(r*cos(a),r*sin(a),1.75,'#ddfaff',this.energy*.88);
    }
   }
-  this.eye(open,this.energy);
+  const flash=signal?.flash??0;
+  this.eye(open,Math.min(1.55,this.energy+flash));
+  if(flash)this.halo(...this.gaze,84,'#ffab54',flash*.89);
   lights.forEach(({x,y,color,a,rx,ry,path},i)=>{
    const selected=i===this.target&&mode!=='idle'&&mode!=='thinking';
    let prev={x,y};

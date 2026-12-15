@@ -382,3 +382,42 @@ test('only a shared CC ticket synchronizes paths while each swarm keeps its own 
  await expect(pair).toHaveCount(0);
  await expect(page.locator('.cmd-butterfly')).toHaveCount(3);
 });
+
+test('Gordon streams only new signals between the selected coordinator and exact worker',async({page})=>{
+ const owner='a'.repeat(64),instance='b'.repeat(64);
+ const agent=(name:string,id:string,n:number)=>({id,session:'$0',window:'@'+n,window_name:name,pane:'%'+n,agent:'pi',status:'live',project:'/fixture',attention:{instance:id},activity:{state:'ready',source:'pi_bridge'}});
+ const host={id:'local',name:'Machine',connection_revision:'rev',items:[agent('CC-coordinator.pi',owner,1),agent('Worker',instance,2)]};
+ await page.route('**/api/v1/queue',r=>r.fulfill({json:{hosts:[host]}}));
+ await page.route('**/agents/conversation?*',r=>r.fulfill({json:{instance:owner,provider:'pi',conversations:[],messages:[],association:'none'}}));
+ const emit=(phases:string[],sender=owner,worker=instance)=>execFileSync('python3',['-c',`
+import sqlite3,sys,json,uuid
+with sqlite3.connect(sys.argv[1]) as c:
+    key=str(uuid.uuid4())
+    for phase in sys.argv[4:]:
+        c.execute("insert into command_events(transport,host,instance,message,phase,sender) values ('native','local',?,?,?,?)",(sys.argv[3],key,phase,json.dumps(dict(host='local',instance=sys.argv[2]))))
+`,join(dir,'config.board.sqlite3'),sender,worker,...phases]);
+ emit(['send']);
+ const connect=async()=>{
+  const opened=page.waitForResponse(r=>r.url().endsWith('/command/events')&&r.status()===200);
+  await page.goto(base+'/#/command');await opened;
+  await expect(page.locator('.cmd-butterfly')).toHaveCount(1);
+ };
+ await connect();
+ const layer=page.locator('.cmd-signals');
+ emit(['send'],'c'.repeat(64));emit(['send'],owner,'old');
+ await page.waitForTimeout(890);
+ await expect(layer.locator('g')).toHaveCount(0);
+ emit(['send','received','reply']);
+ for(const phase of ['send','received','reply']){
+  const g=layer.locator('g[data-phase='+phase+']');
+  await expect(g).toHaveCount(1);
+  await expect(g.locator('circle')).toBeVisible();
+  if(phase==='send')await page.screenshot({path:'/tmp/cc232-send.png'});
+ }
+ emit(['send','failed']);
+ await expect(layer.locator('[data-failed=true]')).toHaveCount(1);
+ await page.reload();
+ await expect(page.locator('.cmd-butterfly')).toHaveCount(1);
+ await page.waitForTimeout(900);
+ await expect(layer.locator('g')).toHaveCount(0);
+});

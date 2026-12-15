@@ -106,3 +106,5 @@
  .cmd-butterfly::after {max-width:74px;font-size:10px}
 }
 @media(prefers-reduced-motion:reduce){.cmd-field,.cmd-panel[open]{transition:none;animation:none}}
+.cmd-signals {position:absolute;left:50%;top:50%;width:1px;height:1px;overflow:visible;fill:none;pointer-events:none;z-index:2050}
+.cmd-signals circle {filter:drop-shadow(0 0 4px currentColor) drop-shadow(0 0 9px currentColor)}

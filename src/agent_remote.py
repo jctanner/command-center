@@ -1703,6 +1703,19 @@ def observed_token_metrics(request, observation, chosen, association):
         return namespace['collect'](chosen['path'],observation['kind'],chosen['id'],observation.get('identity'),association,request.get('_token_cursor'),chosen.get('leaf_id',False),pi_home(observation)/'models.json' if observation['kind']=='pi' and chosen.get('linked') and association=='process' else None)
     except (OSError,ValueError,TypeError,KeyError,RuntimeError):return None
 
+def answered_inputs(chosen, info, page):
+    # Pair by transcript order, never by text, mtime, or a change to Ready.
+    if not chosen.get('linked'): return []
+    anchors=[]
+    pending=None
+    for message in page.get('messages', []):
+        if message['role']=='user':
+            pending=message['id'] if message.get('input_hash') else None
+        elif message['role']=='assistant' and pending is not None:
+            anchors.append([chosen['id'],info.st_dev,info.st_ino,int(pending)])
+            pending=None
+    return anchors[-8:]
+
 def reply_observation(chosen, kind, known_version=None, page=None):
     if not chosen: return None
     info, version = transcript_version(chosen)
@@ -1711,6 +1724,7 @@ def reply_observation(chosen, kind, known_version=None, page=None):
         result['unchanged'] = True
         return result
     page = history(chosen['path'], kind, active_leaf=chosen.get('leaf_id',False), include_activity=False) if page is None else page
+    result['_answered']=answered_inputs(chosen,info,page)
     latest = next((m for m in reversed(page['messages']) if m['role'] == 'assistant'), None)
     if latest:
         result['position'] = int(latest['id'])
@@ -2187,6 +2201,7 @@ def execute(request):
             result['log']=goose_log(chosen) if observation['kind']=='goose' else dict(conversation=chosen['id'],device=info.st_dev,inode=info.st_ino,size=info.st_size)
             page=history(chosen['path'],observation['kind'],active_leaf=chosen.get('leaf_id',False),include_activity=False)
             result['users']=[dict(position=int(message['id']),digest=message.get('input_hash')) for message in page['messages'] if message['role']=='user' and message.get('input_hash')]
+            result['_answered']=answered_inputs(chosen,info,page)
             result['commands']=page.get('commands',[])
             if observation['kind']=='pi': result['pi_session']=chosen['session']
             if observation['kind']=='codex': result['codex_session']=chosen['session']
@@ -2304,6 +2319,7 @@ def execute(request):
             result['history_notice'] = 'Conversation display updated to include verified native human steering.' if observation['kind']=='claude' else 'Conversation display updated to exclude harness-generated context.'
         if request.get('before') is None and chosen.get('linked') and not result.get('history_unchanged'):
             result['_outbox_observation']=dict(log=goose_log(chosen) if observation['kind']=='goose' else dict(conversation=chosen['id'],device=info.st_dev,inode=info.st_ino,size=info.st_size),users=[dict(position=int(message['id']),digest=message.get('input_hash')) for message in result.get('messages',[]) if message['role']=='user' and message.get('input_hash')])
+            result['_outbox_observation']['_answered']=answered_inputs(chosen,info,result)
             if observation['kind']=='pi': result['_outbox_observation']['pi_session']=chosen['session']
             if observation['kind']=='codex': result['_outbox_observation']['codex_session']=chosen['session']
         if request.get('before') is None:
