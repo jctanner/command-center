@@ -103,6 +103,18 @@ class RestartTests(unittest.TestCase):
                 r.main([])
         self.assertEqual(r.running()[0], before)
 
+    def test_transfer_restart_guard(self):
+        db = self.root / 'test.sqlite3'
+        with r.sqlite3.connect(db) as conn, patch.object(r, 'get', return_value=b'{"entries":[]}'):
+            conn.execute("CREATE TABLE file_transfers(phase TEXT)")
+            conn.execute("INSERT INTO file_transfers VALUES('copying')")
+            conn.commit()
+            with self.assertRaisesRegex(RuntimeError, 'file transfer'):
+                r.check_inflight('unused', db)
+            conn.execute("UPDATE file_transfers SET phase='verified'")
+            conn.commit()
+            r.check_inflight('unused', db)
+
     def test_inflight_delivery_refuses_restart(self):
         r.main(['--no-build', '--', *self.args])
         before = r.running()[0]

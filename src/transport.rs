@@ -178,6 +178,28 @@ impl Transport {
     }
     // No daemon is installed. The SSH helper takes bounded JSON on stdin;
     // filenames/content never become remote shell syntax or command arguments.
+    pub(crate) fn transfer_process(&self) -> Result<tokio::process::Child> {
+        let (program, mut args) = self.command_invocation(
+            "python3",
+            vec![
+                "-I".into(),
+                "-c".into(),
+                include_str!("transfer_remote.py").into(),
+            ],
+            false,
+        )?;
+        if self.host.ssh.is_some() {
+            args.insert(0, "-oForwardAgent=no".into());
+            args.insert(0, "-T".into());
+        }
+        Ok(Command::new(program)
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .spawn()?)
+    }
     pub(crate) async fn download_process(
         &self,
         request: serde_json::Value,

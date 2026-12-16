@@ -5103,6 +5103,179 @@
         }
       }
     },
+    "/transfers/prepare": {
+      "post": {
+        "operationId": "prepareTransfer",
+        "tags": [
+          "Files"
+        ],
+        "summary": "Propose a copy for human confirmation. No grant is returned.",
+        "parameters": [
+          {
+            "name": "Origin",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "header"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Transfer metadata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransferReceipt"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown host or receipt"
+          },
+          "500": {
+            "description": "Storage error. Inspect the original ID."
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "403": {
+            "description": "Origin or route denied"
+          },
+          "409": {
+            "description": "Conflict or stale request"
+          },
+          "422": {
+            "description": "Invalid input or preflight failure"
+          },
+          "429": {
+            "description": "Transfer capacity busy"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TransferRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/transfers/{id}/start": {
+      "post": {
+        "operationId": "startTransfer",
+        "tags": [
+          "Files"
+        ],
+        "summary": "Requires separate human authority. Disabled pending confirmation UI.",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path"
+          },
+          {
+            "name": "Origin",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "header"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Transfer metadata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransferReceipt"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown host or receipt"
+          },
+          "500": {
+            "description": "Storage error. Inspect the original ID."
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "403": {
+            "description": "Origin or route denied"
+          },
+          "409": {
+            "description": "Conflict or stale request"
+          },
+          "422": {
+            "description": "Invalid input or preflight failure"
+          },
+          "429": {
+            "description": "Transfer capacity busy"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TransferStart"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/transfers/{id}": {
+      "get": {
+        "operationId": "getTransfer",
+        "tags": [
+          "Files"
+        ],
+        "summary": "Inspect durable state without replay. Times are Unix seconds.",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Transfer metadata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransferReceipt"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown host or receipt"
+          },
+          "500": {
+            "description": "Storage error. Inspect the original ID."
+          }
+        }
+      }
+    },
     "/hosts/{host}/file/download": {
       "get": {
         "operationId": "downloadMachineFile",
@@ -13567,6 +13740,118 @@
           "id",
           "entry"
         ]
+      },
+      "TransferSide": {
+        "type": "object",
+        "properties": {
+          "host": {
+            "type": "string",
+            "minLength": 1
+          },
+          "connection_revision": {
+            "type": "string",
+            "minLength": 1
+          },
+          "path": {
+            "type": "string",
+            "maxLength": 4096,
+            "description": "Literal absolute or ~/ path matching the configured root."
+          }
+        },
+        "required": [
+          "host",
+          "connection_revision",
+          "path"
+        ],
+        "additionalProperties": false
+      },
+      "TransferRequest": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "route": {
+            "type": "string",
+            "minLength": 1
+          },
+          "source": {
+            "$ref": "#/components/schemas/TransferSide"
+          },
+          "destination": {
+            "$ref": "#/components/schemas/TransferSide"
+          },
+          "size": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 268435456
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        },
+        "required": [
+          "id",
+          "route",
+          "source",
+          "destination",
+          "size",
+          "sha256"
+        ],
+        "additionalProperties": false
+      },
+      "TransferReceipt": {
+        "type": "object",
+        "properties": {
+          "create": { "type": "array", "items": { "type": "string" }, "maxItems": 32, "description": "Missing folder components in creation order" },
+          "request": {
+            "$ref": "#/components/schemas/TransferRequest"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "prepared",
+              "expired",
+              "copying",
+              "verified",
+              "not_published",
+              "uncertain"
+            ]
+          },
+          "created": {
+            "type": "integer"
+          },
+          "updated": {
+            "type": "integer"
+          },
+          "expires": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "create",
+          "request",
+          "state",
+          "created",
+          "updated",
+          "expires"
+        ],
+        "additionalProperties": false
+      },
+      "TransferStart": {
+        "type": "object",
+        "properties": {
+          "grant": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "grant"
+        ],
+        "additionalProperties": false
       },
       "ScheduleTiming": {
         "oneOf": [

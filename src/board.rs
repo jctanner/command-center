@@ -200,6 +200,7 @@ impl Board {
         crate::memory::init(&db)?;
         crate::decisions::init(&db)?;
         crate::schedules::init(&db)?;
+        crate::transfers::init(&db)?;
         crate::pi_bridge::init(&db)?;
         crate::questions::init(&db)?;
         crate::folder_trust::init(&db)?;

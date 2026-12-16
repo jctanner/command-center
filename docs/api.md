@@ -8,6 +8,8 @@ This document covers the original terminal, machine and file interfaces. Additio
 
 ## HTTP
 
+For host-to-host copies see [transfer policy, human confirmation boundary and receipts](reference/transfers.md).
+
 - `GET /health`: service status and package version.
 - `GET /hosts`: configured host summaries (`id`, `name`, `remote`, `connection_revision`). No SSH keys or configuration paths are returned.
 - `GET /hosts/{id}/inventory`: `{ "sessions": [...] }`. Session objects include stable `id`, display `name`, `attached`, and `windows`. Windows include stable `id`, `index`, `name`, dimensions, `active`, `zoomed`, and `panes`. Panes include stable `id`, `index`, geometry, `active`, and current `command`. Reserved viewer sessions are omitted. An absent tmux server returns an empty inventory; connection/command errors are failures, not empty success.

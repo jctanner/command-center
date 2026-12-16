@@ -114,6 +114,9 @@ def check_inflight(base, database):
                 if any(row[0] in phases for row in rows):
                     fail(f'{table} has an in-flight operation; inspect it before restarting.')
 
+        if 'file_transfers' in tables and db.execute(
+                "SELECT 1 FROM file_transfers WHERE phase='copying' LIMIT 1").fetchone():
+            fail("A file transfer is in progress. Inspect its receipt before restarting.")
         if 'agent_mode_switches' in tables:
             switches = [json.loads(row[0]) for row in db.execute(
                 "SELECT data FROM agent_mode_switches WHERE json_extract(data,'$.state')='checking'"
@@ -211,6 +214,11 @@ def main(argv=None):
             private_json(STATE, {'args': args})
             print('Saved private launch arguments; backend left running.')
             return 0
+        if 'CC_TRANSFER_POLICY' in os.environ:
+            if os.environ['CC_TRANSFER_POLICY']:
+                env['CC_TRANSFER_POLICY'] = os.environ['CC_TRANSFER_POLICY']
+            else:
+                env.pop('CC_TRANSFER_POLICY', None)
         select_ssh_agent(env, os.environ.get('SSH_AUTH_SOCK'))
         if not config.is_file():
             fail('Configured config file is missing; refusing to start with defaults.')

@@ -33,3 +33,5 @@ For durable infrastructure, decisions, or cross-ticket handoff context, use `cc-
 For Command, human decision briefs and reconciling answers, read coordinator/.claude/skills/cc-decisions/SKILL.md from the repository root. Draft by default. Publish only in scope. Keep live approvals separate.
 
 On a Command Center wake, use the cc-wakes skill to verify, review and acknowledge exactly one designated batch. It grants no new action authority. Never use a wake to enable automation, extend a watch list, answer as the human, launch a polling loop or automatically message a worker.
+
+Use `cc-transfer` for explicitly authorized host-to-host file copies. See [guarded copies](../docs/reference/transfers.md). Never replay an uncertain transfer.

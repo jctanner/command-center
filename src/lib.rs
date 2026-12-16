@@ -24,6 +24,7 @@ mod pi_bridge;
 mod questions;
 mod queue;
 mod schedules;
+mod transfers;
 pub use schedules::{replay_pr_watch, workflow_output};
 mod signals;
 mod slack;
@@ -74,6 +75,7 @@ pub struct AppState {
     shadow: Option<Arc<schedules::shadow::Policy>>,
     schedule_dispatch: tokio::sync::Mutex<()>,
     wake_dispatch: tokio::sync::Mutex<()>,
+    transfers: transfers::Service,
     download_slots: Arc<Semaphore>,
     queue: queue::Queue,
     capacity: capacity::Cache,
@@ -112,6 +114,7 @@ impl AppState {
         let email = email::Email::new(path.as_ref().map(|p| p.with_extension("email.json")))?;
         let jira = jira::Jira::new(path.as_ref().map(|p| p.with_extension("jira.json")))?;
         let features = features::Features::new(path.as_deref())?;
+        let transfers = transfers::Service::load(path.is_some())?;
         let board = board::Board::new(path.as_ref().map(|p| p.with_extension("board.sqlite3")))?;
         let registry = machines::Registry::new(config, path, runtime.path())?;
         let (shutdown, _) = tokio::sync::watch::channel(false);
@@ -122,6 +125,7 @@ impl AppState {
             email,
             jira,
             board,
+            transfers,
             queue: queue::Queue::default(),
             capacity: Default::default(),
             token_metrics: token_metrics::Metrics::default(),
@@ -173,6 +177,7 @@ pub fn start_scheduler(state: Arc<AppState>) -> tokio::task::JoinHandle<()> {
 pub fn router(state: Arc<AppState>, web_dir: std::path::PathBuf) -> Router {
     outbox::start(state.clone());
     Router::new()
+        .merge(transfers::routes())
         .merge(outbox::routes())
         .merge(signals::routes())
         .merge(wakes::routes())
