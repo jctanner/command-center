@@ -49,7 +49,8 @@ for(const provider of ['claude','codex','goose'])for(const width of [1440,393])t
   const closeDetails=page.getByRole('button',{name:'Close details'});if(await closeDetails.isVisible())await closeDetails.click();else if(await chat.getByRole('button',{name:'Edit card',exact:true}).isVisible())await details.click();
  }
 
- const input=chat.getByRole('textbox',{name:'Message to ACP agent'});await input.fill('!pwd');await expect(chat.locator('.acp-command-hint')).toContainText('does not expose native harness shell commands');await expect(chat.getByRole('button',{name:'Harness command unavailable',exact:true})).toBeDisabled();let accidental=0;const watch=(r:any)=>{if(r.method()==='POST'&&/\/acp\/[0-9a-f-]+$/.test(r.url()))accidental++;};page.on('request',watch);await input.press('Enter');await expect(input).toHaveValue('!pwd');expect(accidental).toBe(0);page.off('request',watch);await input.fill('');await expect(chat.locator('.acp-command-hint')).toBeHidden();
+ const input=chat.getByRole('textbox',{name:'Message to ACP agent'});
+ await input.fill('!pwd');await expect(chat.locator('.acp-command-hint')).toContainText('does not expose native harness shell commands');await expect(chat.getByRole('button',{name:'Harness command unavailable',exact:true})).toBeDisabled();let accidental=0;const watch=(r:any)=>{if(r.method()==='POST'&&/\/acp\/[0-9a-f-]+$/.test(r.url()))accidental++;};page.on('request',watch);await input.press('Enter');await expect(input).toHaveValue('!pwd');expect(accidental).toBe(0);page.off('request',watch);await input.fill('');await expect(chat.locator('.acp-command-hint')).toBeHidden();
  if(width===1440){
   await expect(page.locator('.queue-chat-tabbar .queue-chat-header')).toBeVisible();await expect(chat.locator('.queue-chat-header')).toHaveCount(0);
   const details=page.getByRole('button',{name:'Details',exact:true});const modal=page.getByRole('dialog',{name:'Agent details',exact:true});
@@ -63,6 +64,33 @@ for(const provider of ['claude','codex','goose'])for(const width of [1440,393])t
   await expect(chat.getByRole('button',{name:'Cancel turn',exact:true})).toBeHidden();const form=chat.locator('.agent-composer');const bounds=await form.boundingBox();const send=await chat.getByRole('button',{name:'Send message',exact:true}).boundingBox();const field=await input.boundingBox();expect(bounds!.height).toBeLessThan(90);expect(send!.height).toBeGreaterThanOrEqual(44);expect(Math.abs(send!.y-field!.y)).toBeLessThan(8);
   await input.fill('line one\nline two\nline three\nline four');expect((await input.boundingBox())!.height).toBeGreaterThan(field!.height);await input.fill('');expect((await input.boundingBox())!.height).toBe(field!.height);await page.screenshot({path:`../test-results/acp-compact-composer-${provider}.png`});
  }
+ const postRoute=/\/acp\/[0-9a-f-]+$/;
+ let attempts=0;
+ await page.route(postRoute,route=>{
+  if(route.request().method()!=='POST')return route.fallback();
+  attempts++;
+  return route.fulfill({status:409,json:{error:attempts===1?'Receipt capacity reached':'Unknown delivery result'}});
+ });
+ await input.fill('keep this draft');
+ const submit=chat.getByRole('button',{name:'Send message',exact:true});
+ await submit.click();
+ await expect(chat.getByText(/Nothing was sent/)).toBeVisible();
+ await expect(input).toHaveValue('keep this draft');
+ await expect(submit).toBeEnabled();
+ await expect(chat.getByText('Clear uncertain action after checking')).toBeHidden();
+ expect(attempts).toBe(1);
+ await submit.click();
+ await expect(chat.getByText(/delivery may be uncertain/)).toBeVisible();
+ const clearHold=chat.getByRole('button',{name:'Clear uncertain action after checking'});
+ await expect(clearHold).toBeVisible();
+ await expect(submit).toBeDisabled();
+ await expect(clearHold).toHaveAttribute('type','button');
+ page.once('dialog',dialog=>dialog.accept());
+ await clearHold.click();
+ await expect(submit).toBeEnabled();
+ await expect(input).toHaveValue('keep this draft');
+ expect(attempts).toBe(2);
+ await page.unroute(postRoute);
  await input.fill('!pwd');await chat.getByRole('button',{name:'Run via CC broker',exact:true}).click();await expect(chat.getByLabel('ACP conversation messages')).toContainText(dir+'\n\n[Exit 0]');await expect(chat.locator('.agent-command-text')).toHaveCount(2);await input.fill('!printf \"<img src=x>\"; printf error >&2; exit 7');await chat.getByRole('button',{name:'Run via CC broker',exact:true}).click();await expect(chat.getByLabel('ACP conversation messages')).toContainText('[Exit 7]');await expect(chat.getByLabel('ACP conversation messages').locator('img')).toHaveCount(0);await input.fill('!pwd');const literalRequest=page.waitForRequest(r=>r.method()==='POST'&&r.postDataJSON()?.action==='prompt'&&r.postDataJSON()?.text==='!pwd');await chat.getByRole('button',{name:'Send as chat',exact:true}).click();expect((await literalRequest).postDataJSON().action).toBe('prompt');await expect(chat.getByRole('status').first()).toContainText('Ready');await input.fill('');await expect(chat.locator('.acp-command-hint')).toBeHidden();
  await input.fill('hello');const sent=page.waitForRequest(r=>/\/acp\/[0-9a-f-]+$/.test(r.url())&&r.method()==='POST');await chat.getByRole('button',{name:'Send message',exact:true}).click();const original=(await sent).postDataJSON();const endpoint=`${base}/api/v1/hosts/local/acp/${broker}`;const replay=await fetch(endpoint,{method:'POST',headers:{Origin:base,'Content-Type':'application/json'},body:JSON.stringify(original)});expect(replay.status).toBe(200);await expect(chat.getByRole('status').first()).toContainText('Ready');
  expect((await fetch(endpoint,{method:'POST',headers:{Origin:base,'Content-Type':'application/json'},body:JSON.stringify({...original,instance:'00000000-0000-4000-8000-000000000001',id:'00000000-0000-4000-8000-000000000002'})})).status).toBe(409);

@@ -46,6 +46,48 @@ class BrokerTests(unittest.TestCase):
         self.broker = MOD.Broker(str(self.root), str(executable), str(self.root))
         wait(lambda: self.broker.state == 'ready')
 
+    def test_receipt_rotation_preserves_duplicate_guards_and_unresolved_actions(self):
+        b=self.broker
+        req=dict(action='prompt',instance=b.instance,id=str(uuid.uuid4()),text='first')
+        b.dispatch(req)
+        wait(lambda:b.state=='ready')
+        with b.lock:
+            db=b.db
+            held=[]
+            for phase in ['claimed','submitted','uncertain','blocked','failed','queued']:
+                ident=str(uuid.uuid4())
+                db.execute('insert into receipts values(?,?,?)',(ident,'digest',json.dumps(dict(kind='prompt',state=phase))))
+                held.append(ident)
+            for i in range(1050):
+                db.execute('insert into receipts values(?,?,?)',(str(uuid.uuid4()),'digest',json.dumps(dict(kind='prompt',state='completed'))))
+            db.commit()
+            for ident in held:
+                self.assertTrue(db.execute('select 1 from receipts where id=?',(ident,)).fetchone())
+            self.assertLess(db.execute('select count(*) from receipts').fetchone()[0],448)
+            self.assertTrue(db.execute('select 1 from receipt_archive where id=?',(req['id'],)).fetchone())
+            with self.assertRaises(MOD.sqlite3.IntegrityError):
+                db.execute('insert into receipts values(?,?,?)',(req['id'],'different','{}'))
+        before=b.snapshot()['messages']
+        self.assertEqual(b.dispatch(req)['state'],'completed')
+        with self.assertRaisesRegex(ValueError,'reused'):
+            b.dispatch(dict(req,text='changed'))
+        self.assertEqual(b.snapshot()['messages'],before)
+
+    def test_recover_existing_full_ledger_without_losing_ids(self):
+        db=MOD.sqlite3.connect(':memory:')
+        self.addCleanup(db.close)
+        db.execute('create table receipts(id text primary key,digest text,data text)')
+        db.execute('create table prompt_queue(id text primary key)')
+        db.executemany('insert into receipts values(?,?,?)',[(str(i),'hash',json.dumps(dict(kind='prompt',state='completed'))) for i in range(512)])
+        db.commit()
+        db.execute('begin immediate')
+        MOD.install_receipt_archive(db)
+        db.commit()
+        self.assertEqual(db.execute('select count(*) from receipts').fetchone()[0],256)
+        self.assertEqual(db.execute('select count(*) from receipt_archive').fetchone()[0],256)
+        db.execute("insert into receipts values('513','hash','{}')")
+        self.assertEqual(db.execute('select count(*) from receipts').fetchone()[0],257)
+
     def test_goose_host_load_uses_acp_and_approve_without_container(self):
         snapshot=self.broker.snapshot()
         self.assertEqual(snapshot['provider'],'goose');self.assertEqual(snapshot['session_id'],'20261118_1')

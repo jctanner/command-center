@@ -18,6 +18,34 @@ import threading
 import time
 import uuid
 
+def install_receipt_archive(db):
+    """Call inside a writer transaction. Retain every UUID across rotations."""
+    if not db.in_transaction:
+        raise ValueError('Receipt migration requires a transaction')
+    db.execute('CREATE TABLE IF NOT EXISTS receipt_archive(id TEXT PRIMARY KEY, digest TEXT, data TEXT)')
+    # Also guard older running writers that only check the active table.
+    db.execute("""CREATE TRIGGER IF NOT EXISTS guard_archived_receipt
+        BEFORE INSERT ON receipts WHEN EXISTS(SELECT 1 FROM receipt_archive WHERE id=new.id)
+        BEGIN SELECT RAISE(ROLLBACK,'Archived receipt UUID already used'); END""")
+    # Keep recent receipts for history, plus all outstanding deliveries. A
+    # submitted permission/cancel is final for that action, unlike a prompt.
+    move = """INSERT INTO receipt_archive SELECT id,digest,data FROM receipts
+        WHERE rowid IN (SELECT rowid FROM receipts ORDER BY rowid DESC LIMIT -1 OFFSET 256)
+        AND NOT EXISTS (SELECT 1 FROM prompt_queue q WHERE q.id=receipts.id)
+        AND (json_extract(data,'$.state') IN ('completed','cancelled','expired','rate_limited')
+          OR (json_extract(data,'$.kind') IN ('cancel','permission')
+              AND json_extract(data,'$.state')='submitted'))"""
+    trim = """DELETE FROM receipts WHERE EXISTS
+        (SELECT 1 FROM receipt_archive a WHERE a.id=receipts.id
+         AND a.digest=receipts.digest AND a.data=receipts.data)"""
+    db.execute(f"""CREATE TRIGGER IF NOT EXISTS rotate_acp_receipts
+        AFTER INSERT ON receipts WHEN (SELECT count(*) FROM receipts)>=448
+        BEGIN {move}; {trim}; END""")
+    if db.execute('SELECT count(*) FROM receipts').fetchone()[0]>=448:
+        db.execute(move)
+        db.execute(trim)
+
+
 def valid_resume_session(provider,session):
     if not isinstance(session,str):return False
     if provider=='goose':return re.fullmatch(r'[0-9]{8}_[0-9]{1,20}',session)is not None
@@ -173,6 +201,8 @@ class Broker:
         self.db.execute('create table if not exists receipts(id text primary key, digest text, data text)')
         self.db.execute('create table if not exists prompt_queue(id text primary key, instance text not null, session text not null, text text not null, expires real not null)')
         self.db.execute('pragma secure_delete=ON')
+        self.db.execute('BEGIN IMMEDIATE')
+        install_receipt_archive(self.db)
         self.db.commit()
         self.server = socket.socket(socket.AF_UNIX)
         self.server.bind(os.path.join(root, 'broker.sock'))
@@ -417,6 +447,8 @@ class Broker:
         uuid.UUID(ident)
         digest = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
         row = self.db.execute('select digest,data from receipts where id=?', (ident,)).fetchone()
+        if not row:
+            row = self.db.execute('select digest,data from receipt_archive where id=?', (ident,)).fetchone()
         if row:
             if row[0] != digest:
                 raise ValueError('Receipt UUID reused for a different action')
@@ -641,6 +673,8 @@ class Broker:
                     return dict(id=ident,state='not_sent')
                 action='prompt'
                 request=dict(request,action=action)
+            if self.db.execute('select 1 from receipt_archive where id=?',(ident,)).fetchone():
+                return self.receipt(ident,request)[0]
             if action == 'handoff':
                 if self.db.execute('select id from receipts where id=?',(ident,)).fetchone():return self.receipt(ident,request)[0]
                 failed_restart = (request.get('mode') == 'acp_restart' and self.state == 'failed'

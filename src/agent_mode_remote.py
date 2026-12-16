@@ -24,6 +24,10 @@ def idle_native(a,observed):
 def unresolved_receipt(receipt, failed_restart=False):
     phase=receipt.get('state')
     kind=receipt.get('kind')
+    # Match the broker handoff guard. A provider-limit response settles the
+    # prompt. Current limits and held follow-ups are checked independently.
+    if kind in ('prompt','harness_command') and phase=='rate_limited':
+        return False
     if failed_restart and kind=='prompt' and phase=='failed':
         return False  # Explicit adapter error, not a lost reply. Never replay.
     return (phase in ('claimed','uncertain') or

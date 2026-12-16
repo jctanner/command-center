@@ -56,6 +56,19 @@ class ClaudeBrokerMapping(unittest.TestCase):
         with patch.object(Path, 'read_bytes', return_value=b'CLAUDE_CONFIG_DIR=/private/claude\0'):
             return mode.broker_observation(request, a, b)
 
+    def test_old_rate_limit_does_not_block_a_recovered_coordinator(self):
+        candidates = [{'linked': True, 'session': 'continued-thread'}]
+        receipts = [dict(kind='prompt', state='completed'), dict(kind='prompt', state='rate_limited')]
+        for mode_name in ('acp_restart', 'native'):
+            result = self.run_observation(candidates, receipts=receipts, target_mode=mode_name)
+            self.assertEqual(result['session'], 'continued-thread')
+        for kwargs in ({'state': 'rate_limited'}, {'queue_blocked': True}):
+            with self.assertRaises(ValueError):
+                self.run_observation(candidates, receipts=receipts, **kwargs)
+        for phase in ('submitted','queued','blocked','uncertain','claimed','failed'):
+            with self.assertRaisesRegex(ValueError, 'receipts'):
+                self.run_observation(candidates, receipts=receipts+[dict(kind='prompt',state=phase)])
+
     def test_only_verified_continuation_is_accepted(self):
         result = self.run_observation([{'linked': True, 'session': 'continued-thread'}])
         self.assertEqual(result['session'], 'continued-thread')

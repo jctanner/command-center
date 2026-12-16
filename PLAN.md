@@ -12,6 +12,7 @@ Read [AGENTS.md](AGENTS.md) and the [work ledger](docs/work-ledger.md) before st
 - [Task 0279: Mobile Command tabs](docs/tasks/done/0279-mobile-command-tabs.md) — local, awaiting review.
 - [Task 0278: Mobile Command round two](docs/tasks/done/0278-mobile-command-round-two.md) — bottom tabs and short orbit.
 - [Task 0277: Mobile Command design](docs/tasks/done/0277-mobile-command.md) — [three options](docs/plans/0006-mobile-command.md), refined in 0278.
+- [Task 0276: Coordinator interaction recovery](docs/tasks/done/0276-acp-interaction.md) — restored live, receipt rotation and restart guards deployed.
 - [Task 0275: Direct scoped transfer grants](docs/tasks/done/0275-direct-transfers.md) — CC-211 active, one pinned route.
 - [Task 0274: Guarded host transfers](docs/tasks/done/0274-host-transfers.md) — signed review superseded by task 0275.
 - [Task 0273: Second isolated comparison](docs/tasks/done/0273-second-shadow.md) — compared ten targets, partial coverage.
