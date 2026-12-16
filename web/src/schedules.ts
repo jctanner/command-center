@@ -1,8 +1,9 @@
+import {openWorkflow,type WorkflowRun} from './workflow-runs';
 import type {QueueTarget} from './queue';
 type Timing={kind:'cron';expression:string;timezone:string}|{kind:'once';local:string;timezone:string};
 type Fields={title:string;timing:Timing;enabled:boolean;singleton:boolean;close_when_done:boolean;host:string;path:string;provider:string;model:string|null;python_venv:string|null;prompt:string};
 type Schedule=Fields&{id:string;revision:number;retired?:boolean;completed?:boolean;next_at:number|null;cadence?:string;latest_run?:Run|null};
-type Run={final_reply?:{text:string;truncated:boolean;native_session?:string;conversation:string};close_when_done?:boolean;close_status?:string;instance?:string;host:string;endpoint:string;due:number;manual_id?:string;phase:string;note:string;launch_id:string|null;window:string|null;pane:string|null};
+type Run={workflow?:WorkflowRun['workflow'];started?:number;ended?:number;final_reply?:{text:string;truncated:boolean;native_session?:string;conversation:string};close_when_done?:boolean;close_status?:string;instance?:string;host:string;endpoint:string;due:number;manual_id?:string;phase:string;note:string;launch_id:string|null;window:string|null;pane:string|null};
 type Host={id:string;name:string};
 const el=<K extends keyof HTMLElementTagNameMap>(tag:K,text='')=>{const n=document.createElement(tag);n.textContent=text;return n;};
 const button=(text:string,action:()=>void)=>{const n=el('button',text);n.type='button';n.onclick=action;return n;};
@@ -16,7 +17,7 @@ function uuid(){
 }
 const time=(seconds:number,timeZone:string)=>new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeStyle:'short',timeZone}).format(new Date(seconds*1000));
 const phases:Record<string,string>={missed:'Missed',claimed:'Claimed',attempted:'Launch attempted',skipped:'Skipped',failed:'Launch failed',uncertain:'Launch uncertain',launched:'Launched',finished:'No longer active'};
-const runPhase=(r:Run)=>r.close_status==='closed'?'Auto-closed':r.close_status?'Check close':phases[r.phase]||'Unknown';
+const runPhase=(r:Run)=>r.workflow?'Markov · '+r.phase:r.close_status==='closed'?'Auto-closed':r.close_status?'Check close':phases[r.phase]||'Unknown';
 const label=(t:Timing)=>t.kind==='cron'?t.expression+' · '+t.timezone:t.local.replace('T',' ')+' · '+t.timezone;
 export class SchedulesWorkspace {
  private root=document.getElementById('schedules-pane')!;
@@ -56,7 +57,7 @@ export class SchedulesWorkspace {
     else latest.append(el('strong','No runs yet'));
     const actions=el('div');actions.className='schedule-actions';
     actions.append(button('Run history',()=>void this.runs(item)));
-    if(!item.retired){
+    if(!item.retired&&!item.latest_run?.workflow){
      const edit=button('Edit',()=>this.edit(item)),run=button('Run now…',()=>void this.change(item,'run')),retire=button('Retire…',()=>void this.change(item,'retire'));
      edit.disabled=this.pending.has(item.id);run.disabled=retire.disabled=edit.disabled||!!item.completed;
      actions.append(edit,run);
@@ -90,6 +91,10 @@ export class SchedulesWorkspace {
    const feedback=el('p');feedback.setAttribute('role','status');
    this.historyBody.replaceChildren(el('h3',item.title),feedback,...rows.map(r=>{
     const row=el('article');row.className='schedule-run';row.append(this.runBadge(r),el('p',time(r.due,item.timing.timezone)+(r.manual_id?' · Manual':' · Scheduled')),el('p',r.note),...this.openAction(r,feedback));
+    if(r.workflow){
+     const receipt={...r,schedule:item.id,title:item.title,workflow:r.workflow,started:r.started??r.due,sequence:0};
+     row.append(button('Output & digest',()=>openWorkflow(receipt)));return row;
+    }
     if(r.final_reply){
      const report=el('details'),reply=r.final_reply;
      report.append(el('summary',reply.truncated?'Final reply (excerpt)':'Final reply'),el('div',reply.text),

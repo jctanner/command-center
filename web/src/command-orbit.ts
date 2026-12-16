@@ -1,3 +1,4 @@
+import type {WorkflowRuns} from './workflow-runs';
 import {CommandSignals} from './command-signals';
 import {Gordon,newOrbit,projectOrbit,type Orbit} from './gordon';
 import type {QueueTarget} from './queue';
@@ -29,6 +30,8 @@ export class CommandOrbit {
  private field=document.createElement('div');
  private scene=new Gordon(this.canvas.getContext('2d')!);
  private reduce=matchMedia('(prefers-reduced-motion: reduce)');
+ private workflows?:WorkflowRuns;
+ attachWorkflows(runs:WorkflowRuns){this.workflows=runs;runs.attach(this.field)}
  private flights=new Map<string,Flight>();
  private coordinator?:{host:string;instance:string};
  private signals=new CommandSignals(target=>Array.from(this.flights.values()).find(f=>
@@ -47,7 +50,10 @@ export class CommandOrbit {
   this.field.className='cmd-field';
   this.label.className='cmd-counts';
   this.canvas.setAttribute('aria-hidden','true');
-  this.field.append(this.canvas,this.signals.layer);this.element.append(this.field,this.label);
+  this.field.append(this.canvas,this.signals.layer);
+  this.field.addEventListener('pointermove',e=>{
+   if(e.target instanceof Element&&e.target.closest('.workflow-symbol'))this.holdUntil=performance.now()+1200;
+  });this.element.append(this.field,this.label);
   new ResizeObserver(([entry])=>{
    const {width,height}=entry.contentRect;
    this.width=width;this.height=height;
@@ -169,6 +175,7 @@ export class CommandOrbit {
   const compact=this.width<720||this.height<360;
   const halfWidth=Math.max(0,this.width/2-(compact?44:60)),halfHeight=Math.max(0,this.height/2-(compact?60:78));
   this.field.classList.toggle('compact-swarms',compact);
+  this.workflows?.paint(still?0:step,compact,halfWidth,halfHeight);
   const limit=Math.max(0,this.width/2-60);
   const flights=Array.from(this.flights.values());
   for(const flight of flights){

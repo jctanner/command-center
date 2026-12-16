@@ -1,6 +1,7 @@
 //! Durable schedule occurrences. Claim before launch, never replay a claimed occurrence.
 mod lifecycle;
 mod workflow;
+pub mod workflow_output;
 use crate::{ApiError, AppState, launch};
 use axum::{
     Json, Router,

@@ -1,3 +1,4 @@
+import {WorkflowRuns,type WorkflowRun} from './workflow-runs';
 import {automatedRow} from './chat-origin';
 import type {CommandWorkspace} from './command';
 import {historyAtBottom,resizeChatComposer} from './chat-scroll';
@@ -24,7 +25,7 @@ export type AgentFileTarget={host:string;connection:string;path:string};
 export type QueueTarget = { instance?:string|null;host: string; connection: string; session: string; window: string; pane: string };
 type Item = {schedule?:{id:string;title:string;due:number;launch:string};wake_watch?:'watched'|'paused';ticket_number?:number;runtime_seconds?:number|null;acp?:{command_running?:boolean;broker:string;instance:string;endpoint?:string;conversation?:string};token_metrics?:TokenMetrics|null; folder_trust?:InputQuestion|null; background_tasks?:BackgroundSnapshot|null;card?:AgentCard;attention?: ReadState; id: string; session: string; session_name: string; window: string; window_name: string; pane: string; project: string; agent: string; prompt: string; context: string; status?: 'attention' | 'live' | 'disconnected'; activity?: Activity; last_seen?: number };
 type Host = { id: string; name: string; connection_revision: string; error?: string; limited: boolean; items: Item[] };
-type Snapshot = { layout?:AgentLayout|null;checked_at: number; hosts: Host[] };
+type Snapshot = { workflow_runs?:WorkflowRun[]; layout?:AgentLayout|null;checked_at: number; hosts: Host[] };
 type Message = { kind?:'command'|'command_output'; id: string; role: 'user' | 'assistant'; text: string; timestamp: string; order?: number; truncated?: boolean };
 type Conversation = { id: string; session: string; timestamp: string; linked: boolean };
 type Approval = { id: string; title: string; context: string; choices: { id: string; label: string }[]; token?: string; submitted?: boolean };
@@ -273,6 +274,7 @@ export class AttentionQueue {
       if (Date.now() - this.lastDetailPoll >= (active ? 1800 : 5800)) void this.loadDetail();
     }, 2000);
   }
+  private workflows=new WorkflowRuns(this.body);
   private command?:CommandWorkspace;
   private coordinatorKey?:string;
   private agentsSelection?:{selected:string;opened:string;detail?:string};
@@ -290,6 +292,7 @@ export class AttentionQueue {
       this.agentsSelection=undefined;
     }
     this.command=command;
+    command?.orbit.attachWorkflows(this.workflows);
   }
   refreshCoordinators(){if(this.command)void this.refresh();}
   selectCoordinator(){
@@ -298,8 +301,9 @@ export class AttentionQueue {
     this.openedForRead=this.selected;
     if(this.chosen()?.item.acp)this.render();
   }
-  setVisible(value: boolean) { if(!value){this.closeFilters(false);this.dockHeader();this.hostIssueSummary.hidden=true;if(this.hostIssues.open)this.hostIssues.close();}if(!value)this.clearPinnedDrag();this.visible = value;if(!value)this.detailsPanel.reset(); if(value)void this.outbox.refresh(); this.syncPresentation(); if (value) { this.render(); void this.refresh(); if (this.selected) void this.loadDetail(); } }
+  setVisible(value: boolean) { if(!value){this.workflows.close();this.closeFilters(false);this.dockHeader();this.hostIssueSummary.hidden=true;if(this.hostIssues.open)this.hostIssues.close();}if(!value)this.clearPinnedDrag();this.visible = value;if(!value)this.detailsPanel.reset(); if(value)void this.outbox.refresh(); this.syncPresentation(); if (value) { this.render(); void this.refresh(); if (this.selected) void this.loadDetail(); } }
   async openTarget(target:QueueTarget){
+    this.workflows.close();
     await this.refresh();let host=this.snapshot?.hosts.find(h=>h.id===target.host&&h.connection_revision===target.connection);
     let item=host?.items.find(i=>i.session===target.session&&i.window===target.window&&i.pane===target.pane);
     if(!item||target.instance&&item.attention?.instance!==target.instance){
@@ -327,6 +331,7 @@ export class AttentionQueue {
       host.items.push({ acp:agent.acp,id, session: agent.session, session_name: agent.session_name, window: agent.window, window_name: agent.provider, pane: agent.pane, project: agent.project, agent: agent.provider, prompt: 'Live agent', context: agent.context, status: 'live', activity: { state: 'unknown', source: 'launch', reason: 'Agent started; checking provider status', observed_at: Math.floor(Date.now() / 1000) } });
     }
     this.host = ''; this.project = ''; this.statusSelect.value = '';
+    this.workflows.close();
     this.selected = id; this.openedForRead = id; this.body.dataset.detail = 'true'; this.render();
   }
   private acpTarget(host:Host,item:Item):AcpTarget{return{host:host.id,connection_revision:host.connection_revision,endpoint:item.acp!.endpoint||host.connection_revision,broker:item.acp!.broker,instance:item.acp!.instance,label:agentTitle(item),machine:host.name,path:item.project,session:item.session,window:item.window,pane:item.pane,disconnected:!!host.error||stateOf(item)==='disconnected',muted:item.attention?this.notifications.isMuted(JSON.stringify([item.attention.key,item.attention.instance])):false};}
@@ -426,7 +431,7 @@ export class AttentionQueue {
   }
   setSearchShortcut(keys:string){this.search.placeholder=keys?'Find agents ('+keys+')':'Find agents';}
   shortcutAvailable(action:'search'|'cycle'){
-    if(this.command||!this.visible||this.dragging||!this.cardMenu.hidden||this.submitting)return false;
+    if(this.workflows.open||this.command||!this.visible||this.dragging||!this.cardMenu.hidden||this.submitting)return false;
     if([...this.body.querySelectorAll('.agent-approval:not([hidden]) button')].some(b=>b.getClientRects().length))return false;
     return action==='search'?!(compactClient()&&this.body.dataset.detail==='true'):!!this.list.querySelector('.queue-card');
   }
@@ -550,6 +555,7 @@ export class AttentionQueue {
       b.append(flags);
       if(item.card?.pinned){const label=node('span',this.canReorder(item)?'⠿':'Pinned');label.className='queue-card-pin-label';b.append(label);if(this.canReorder(item))this.bindPinnedDrag(b,label,item.card!.order_key!);}
       b.onclick = () => {
+        this.workflows.close();
         const firstOpen = this.openedForRead !== item.id;
         this.selected = item.id; this.openedForRead = item.id; this.body.dataset.detail = 'true'; this.render();
         requestAnimationFrame(() => {
@@ -578,10 +584,13 @@ export class AttentionQueue {
       if(expanded)list.push(...sorted.map(n=>cards[n]));
       else list.push(cards[sorted.find(n=>entries[n].item.id===this.selected)??sorted[0]]);
     }
-    this.list.replaceChildren(...list);
+    const workflows=this.host||this.project||this.statusSelect.value?[]:this.workflows.cards(this.search.value);
+    const focusedWorkflow=document.activeElement;
+    this.list.replaceChildren(...workflows,...list);
+    if(focusedWorkflow instanceof HTMLButtonElement&&workflows.includes(focusedWorkflow))focusedWorkflow.focus({preventScroll:true});
     if(focusedCard)[...this.list.querySelectorAll<HTMLButtonElement>('.queue-card')].find(b=>b.dataset.agentId===focusedCard)?.focus({preventScroll:true});
     this.list.scrollTop = scroll;
-    if (!entries.length) this.list.append(node('p', this.snapshot ? 'No agents match these filters.' : 'Checking machines…'));
+    if (!entries.length&&!workflows.length) this.list.append(node('p', this.snapshot ? 'No agents match these filters.' : 'Checking machines…'));
     this.syncPresentation(false);
     this.root.querySelector('h1')!.textContent = compactClient() ? 'Agents' : 'AI Queue';
     for (const b of this.inboxControls.querySelectorAll('button')) b.setAttribute('aria-pressed', String(this.statusSelect.value === b.dataset.filter));
@@ -970,6 +979,7 @@ export class AttentionQueue {
     this.host = ''; this.project = ''; this.statusSelect.value = '';
     if(this.command)document.getElementById('show-queue')!.click();
     if (item.attention?.history_id) this.conversations.set(target.id, item.attention.history_id);
+    this.workflows.close();
     this.selected = target.id; this.openedForRead = target.id; this.body.dataset.detail = 'true';
     document.getElementById('show-queue')!.click(); this.render(); void this.loadDetail(true);
     requestAnimationFrame(() => {if(target.acp)this.acpChat.focusHistory();else this.history.focus();});
@@ -983,7 +993,9 @@ export class AttentionQueue {
     try {
       const response = await fetch('/api/v1/queue', { signal: AbortSignal.timeout(60000) });
       if (!response.ok) throw new Error(`Queue unavailable (${response.status})`);
-      this.snapshot = await response.json();receiveAgentLayout(this.snapshot?.layout);
+      this.snapshot = await response.json();
+      this.workflows.observe(this.snapshot?.workflow_runs??[]);
+      receiveAgentLayout(this.snapshot?.layout);
       for(const h of this.snapshot!.hosts)for(const item of h.items)if(item.card&&item.attention?.instance)this.mergeCard(item,item.attention.instance,item.card);
       document.getElementById('queue-count')!.textContent = String(this.snapshot!.hosts.reduce((n, h) => n + h.items.filter(needsAttention).length, 0));
       await this.notifications.observe(this.snapshot!.hosts.flatMap(h => h.items.filter(item => item.attention && stateOf(item) !== 'disconnected' && !h.error).map(item => {

@@ -24,7 +24,7 @@ mod pi_bridge;
 mod questions;
 mod queue;
 mod schedules;
-pub use schedules::replay_pr_watch;
+pub use schedules::{replay_pr_watch, workflow_output};
 mod signals;
 mod slack;
 mod slack_inbox;

@@ -1,0 +1,134 @@
+[
+  {
+    "close_when_done": false,
+    "due": 1770005100,
+    "endpoint": "offline",
+    "host": "offline",
+    "launch_id": null,
+    "note": "2/2 targets complete",
+    "pane": null,
+    "phase": "finished",
+    "window": null,
+    "workflow": {
+      "digest": [
+        {
+          "changes": [],
+          "current": {
+            "bots": [],
+            "checks": "passed",
+            "comments": [],
+            "error": null,
+            "head": "aa111111",
+            "queue": true,
+            "reviews": [
+              {
+                "id": 8,
+                "revision": 1,
+                "verdict": "approved"
+              }
+            ],
+            "state": "open",
+            "target": "sample-a"
+          },
+          "exceptions": [],
+          "gaps": [],
+          "last_complete": 1770005100,
+          "target": "sample-a",
+          "ticket": 101
+        },
+        {
+          "changes": [],
+          "current": {
+            "bots": [],
+            "checks": "pending",
+            "comments": [],
+            "error": null,
+            "head": "bb222222",
+            "queue": false,
+            "reviews": [],
+            "state": "open",
+            "target": "sample-b"
+          },
+          "exceptions": [],
+          "gaps": [],
+          "last_complete": 1770005100,
+          "target": "sample-b",
+          "ticket": 102
+        }
+      ],
+      "event_recorded": false,
+      "id": "00e04300-eea4-4291-a2ea-9bad71ddbd45",
+      "profile_revision": 1,
+      "result_sha256": "9e3905c59e87aad55a656dbeac9d4ab5b8dbda4ef5cca7b7782e453dc089467e",
+      "schedule_revision": 1
+    }
+  },
+  {
+    "close_when_done": false,
+    "due": 1770008700,
+    "endpoint": "offline",
+    "host": "offline",
+    "launch_id": null,
+    "note": "2/2 targets complete",
+    "pane": null,
+    "phase": "finished",
+    "window": null,
+    "workflow": {
+      "digest": [
+        {
+          "changes": [],
+          "current": {
+            "bots": [],
+            "checks": "passed",
+            "comments": [],
+            "error": null,
+            "head": "aa111111",
+            "queue": true,
+            "reviews": [
+              {
+                "id": 8,
+                "revision": 2,
+                "verdict": "changes_requested"
+              }
+            ],
+            "state": "open",
+            "target": "sample-a"
+          },
+          "exceptions": [
+            "review_edited"
+          ],
+          "gaps": [],
+          "last_complete": 1770008700,
+          "target": "sample-a",
+          "ticket": 101
+        },
+        {
+          "changes": [
+            "merged"
+          ],
+          "current": {
+            "bots": [],
+            "checks": "passed",
+            "comments": [],
+            "error": null,
+            "head": "bb222222",
+            "queue": false,
+            "reviews": [],
+            "state": "merged",
+            "target": "sample-b"
+          },
+          "exceptions": [],
+          "gaps": [],
+          "last_complete": 1770008700,
+          "target": "sample-b",
+          "ticket": 102
+        }
+      ],
+      "event_recorded": false,
+      "id": "fcc93eab-e7b7-4e9c-b4f5-7dedb9df205a",
+      "profile_revision": 1,
+      "result_sha256": "043112cc0df31f50cf4476fc96d0e5e46935d59696ceb9ee1c04a58ae6ea1869",
+      "schedule_revision": 1
+    }
+  }
+]

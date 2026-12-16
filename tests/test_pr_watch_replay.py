@@ -35,6 +35,7 @@ class PrWatchReplay(unittest.TestCase):
             subprocess.run([markov, "validate", workflow], cwd=home, env=env,
                            check=True, timeout=15, capture_output=True)
             reports = []
+            streams = []
             for index, fixture in enumerate([baseline, baseline, changed, push, partial, recovered]):
                 slot = baseline["slot"] + index * 3600
                 folder = home / str(index)
@@ -42,7 +43,7 @@ class PrWatchReplay(unittest.TestCase):
                 (folder / "fixture.json").write_text(json.dumps(dict(fixture, slot=slot)))
                 db = folder / "state.db"
                 events = folder / "events.jsonl"
-                subprocess.run([markov, "run", workflow, "--state-store", db,
+                cli = subprocess.run([markov, "run", workflow, "--state-store", db,
                                 "--callback", "jsonl://" + str(events)],
                                cwd=folder, env=env, check=True, timeout=30, capture_output=True)
                 # A paused gate can exit zero. Require an exact completed root too.
@@ -52,7 +53,22 @@ class PrWatchReplay(unittest.TestCase):
                 finally:
                     conn.close()
                 self.assertEqual(root[1], "completed")
-                last = json.loads(events.read_text().splitlines()[-1])
+                # Private synthetic fixtures only. Select progress and output,
+                # never params, environment, full callbacks or conversation input.
+                callbacks = list(map(json.loads, events.read_text().splitlines()))
+                last = callbacks[-1]
+                chunks = []
+                for event in callbacks:
+                    if event["event_type"] == "step_started":
+                        chunks.append({"stream": "stdout", "text": event["step_name"] + "\n"})
+                    if event["event_type"] == "step_completed":
+                        for channel in ("stdout", "stderr"):
+                            text = event.get("output", {}).get(channel)
+                            if text:
+                                chunks.append({"stream": channel, "text": text + "\n"})
+                for channel in ("stdout", "stderr"):
+                    chunks.append({"stream": channel, "text": getattr(cli, channel).decode()})
+                streams.append(chunks)
                 self.assertEqual((last["event_type"], last["run_id"]), ("run_completed", root[0]))
                 result = folder / "report.json"
                 self.assertEqual(result.stat().st_mode & 0o777, 0o600)
@@ -64,6 +80,18 @@ class PrWatchReplay(unittest.TestCase):
                              ["finished"] * 3 + ["partial"] * 2 + ["finished"])
             self.assertTrue(all(r["launch_id"] is None for r in receipts))
             self.assertFalse(any(r["workflow"]["event_recorded"] for r in receipts))
+            capture = replay.with_name("workflow_output")
+            for receipt, chunks in zip(receipts, streams, strict=True):
+                run_id = receipt["workflow"]["id"]
+                subprocess.run([capture, home, run_id], input="".join(
+                    json.dumps(row) + "\n" for row in chunks), text=True, check=True, timeout=10)
+                file = home / (run_id + ".output.json")
+                output = json.loads(file.read_text())
+                self.assertEqual(file.stat().st_mode & 0o777, 0o600)
+                self.assertEqual(output["id"], run_id)
+                self.assertTrue(output["sealed"])
+                self.assertIn("normalize", [line["text"] for line in output["lines"]])
+                self.assertNotIn("stdout", json.dumps(receipt))
             digest = [r["workflow"]["digest"] for r in receipts]
             self.assertEqual(digest[1][0]["changes"], [])
             self.assertEqual(digest[2][0]["exceptions"], ["review_edited"])
