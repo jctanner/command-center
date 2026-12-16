@@ -8,7 +8,8 @@ Read [AGENTS.md](AGENTS.md) and the [work ledger](docs/work-ledger.md) before st
 - [Milestone 0001: maintainable project records](docs/milestones/0001-maintainable-project-records.md) — complete.
 
 ## Active work
-- [Task 0274: Guarded host transfers](docs/tasks/done/0274-host-transfers.md) — signed review verified offline, deployment pending.
+- [Task 0275: Direct scoped transfer grants](docs/tasks/done/0275-direct-transfers.md) — CC-211 active, one pinned route.
+- [Task 0274: Guarded host transfers](docs/tasks/done/0274-host-transfers.md) — signed review superseded by task 0275.
 - [Task 0273: Second isolated comparison](docs/tasks/done/0273-second-shadow.md) — compared ten targets, partial coverage.
 - [Task 0272: Markov failure diagnostics](docs/tasks/done/0272-shadow-diagnostics.md) — verified offline, fresh approval required.
 - [Task 0271: Single PR shadow comparison](docs/tasks/done/0271-pr-shadow.md) — one failed attempt, no retry.

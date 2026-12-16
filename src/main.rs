@@ -13,7 +13,7 @@ use std::{
 struct Args {
     #[arg(long, hide = true)]
     whiteboard_render_worker: bool,
-    /// Verify file copy policy and browser key format offline, then exit.
+    /// Verify file copy routes and endpoint pins offline, then exit.
     #[arg(long)]
     check_transfer_policy: bool,
     #[arg(long)]

@@ -8,8 +8,6 @@ use axum::{
     http::StatusCode,
     routing::{get, post},
 };
-use base64::{Engine, engine::general_purpose::STANDARD};
-use ed25519_dalek::{Signature, VerifyingKey};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -36,7 +34,7 @@ fn now() -> i64 {
 fn conflict() -> ApiError {
     ApiError(
         StatusCode::CONFLICT,
-        "Transfer ID, confirmation, endpoint or file changed. Inspect the original ID.".into(),
+        "Transfer ID, grant, endpoint or file changed. Inspect the original ID.".into(),
     )
 }
 fn denied() -> ApiError {
@@ -102,7 +100,6 @@ struct Pin {
     sha256: String,
 }
 pub(crate) struct Service {
-    keys: BTreeMap<String, VerifyingKey>,
     routes: BTreeMap<String, Route>,
     slots: Arc<Semaphore>,
 }
@@ -117,11 +114,7 @@ pub(super) fn check_policy(config: &crate::config::Config) -> Checked<()> {
             );
         }
     }
-    println!(
-        "Transfer routes {}, trusted browser keys {}",
-        service.routes.len(),
-        service.keys.len()
-    );
+    println!("Transfer routes {}", service.routes.len());
     Ok(())
 }
 impl Service {
@@ -170,21 +163,7 @@ impl Service {
                 }
             }
         }
-        let mut keys = BTreeMap::new();
-        if let Some(pins) = std::env::var_os("CC_TRANSFER_BROWSER_KEYS") {
-            for pin in pins
-                .into_string()
-                .map_err(|_| anyhow::anyhow!("Invalid browser pins"))?
-                .split_whitespace()
-            {
-                let bytes = STANDARD.decode(pin)?;
-                let key = VerifyingKey::from_bytes(bytes.as_slice().try_into()?)?;
-                ensure!(!key.is_weak() && STANDARD.encode(key.as_bytes()) == pin);
-                keys.insert(pin.to_owned(), key);
-            }
-        }
         Ok(Self {
-            keys,
             routes,
             slots: Arc::new(Semaphore::new(2)),
         })
@@ -257,9 +236,6 @@ struct Destination {
 }
 #[derive(Deserialize, Serialize)]
 struct Plan {
-    nonce: Uuid,
-    source_name: String,
-    destination_name: String,
     request: Request,
     source: Source,
     destination: Destination,
@@ -269,45 +245,29 @@ struct Plan {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Start {
-    action: Choice,
-    public_key: String,
-    signature: String,
-}
-#[derive(Deserialize, Serialize, Copy, Clone)]
-#[serde(rename_all = "snake_case")]
-enum Choice {
-    Confirm,
-    Decline,
+    grant: Uuid,
 }
 struct Receipt {
     plan: Plan,
     phase: String,
     updated: i64,
-    signer: String,
-    challenge: String,
+    grant_hash: String,
 }
 impl Receipt {
     fn view(&self) -> Value {
-        json!({
-            "challenge":self.challenge, "signer":self.signer,
-            "source_name": self.plan.source_name, "destination_name": self.plan.destination_name,
-            "create": self.plan.destination.create, "request": self.plan.request,
-            "state": self.phase, "created": self.plan.created, "expires": self.plan.expires,
-            "updated": self.updated
-        })
+        json!({"create":self.plan.destination.create,"request":self.plan.request,"state":self.phase,"created":self.plan.created,"expires":self.plan.expires,"updated":self.updated})
     }
 }
 pub(crate) fn init(db: &Connection) -> rusqlite::Result<()> {
     db.execute_batch("CREATE TABLE IF NOT EXISTS file_transfers(
     id TEXT PRIMARY KEY,phase TEXT NOT NULL,updated INTEGER NOT NULL,grant_hash TEXT NOT NULL,plan TEXT NOT NULL);
-    CREATE INDEX IF NOT EXISTS transfer_queue ON file_transfers(phase,updated);
     UPDATE file_transfers SET phase='uncertain',updated=unixepoch() WHERE phase='copying';
     UPDATE file_transfers SET phase='expired',updated=unixepoch() WHERE phase='prepared';")
 }
 fn lookup(c: &Connection, id: Uuid) -> Result<Receipt, ApiError> {
     let id = id.to_string();
     c.execute("UPDATE file_transfers SET phase='expired',updated=?1 WHERE id=?2 AND phase='prepared' AND json_extract(plan,'$.expires')<=?1",params![now(),id]).map_err(storage)?;
-    let (phase, updated, signer, plan) = c
+    let (phase, updated, grant_hash, plan) = c
         .query_row(
             "SELECT phase,updated,grant_hash,plan FROM file_transfers WHERE id=?",
             [id],
@@ -319,41 +279,16 @@ fn lookup(c: &Connection, id: Uuid) -> Result<Receipt, ApiError> {
     Ok(Receipt {
         phase,
         updated,
-        signer,
-        challenge: digest(&plan),
+        grant_hash,
         plan: serde_json::from_str(&plan).map_err(storage)?,
     })
 }
 pub(crate) fn routes() -> Router<Arc<AppState>> {
     Router::new()
-        .route("/api/v1/transfers/browser-keys", get(browser_keys))
-        .route("/api/v1/transfers/pending", get(pending))
         .route("/api/v1/transfers/prepare", post(prepare))
         .route("/api/v1/transfers/{id}/start", post(start))
         .route("/api/v1/transfers/{id}", get(status))
         .layer(axum::extract::DefaultBodyLimit::max(16384))
-}
-async fn browser_keys(State(s): State<Arc<AppState>>) -> Json<Value> {
-    Json(json!(s.transfers.keys.keys().collect::<Vec<_>>()))
-}
-async fn pending(State(s): State<Arc<AppState>>) -> Result<Json<Value>, ApiError> {
-    if s.transfers.routes.is_empty() {
-        return Ok(Json(json!([])));
-    }
-    s.board.with(|db| {
-        let mut stmt = db.prepare(
-            "SELECT id FROM file_transfers WHERE phase='prepared' AND json_extract(plan,'$.expires')>?
-             ORDER BY updated,id LIMIT 64"
-        ).map_err(storage)?;
-        let ids = stmt.query_map([now()], |row| row.get::<_, String>(0))
-            .map_err(storage)?.collect::<rusqlite::Result<Vec<_>>>().map_err(storage)?;
-        let mut cards = Vec::new();
-        for id in ids {
-            let receipt = lookup(db, Uuid::parse_str(&id).map_err(storage)?)?;
-            if receipt.phase == "prepared" {cards.push(receipt.view());}
-        }
-        Ok(Json(Value::Array(cards)))
-    }).await
 }
 async fn status(
     State(s): State<Arc<AppState>>,
@@ -490,11 +425,8 @@ async fn prepare(
         return Err(conflict());
     }
     let created = now();
-    // Human approval is a separate capability. Prepare must never mint it.
+    let grant = Uuid::new_v4();
     let plan = Plan {
-        nonce: Uuid::new_v4(),
-        source_name: machines.source.config.name.clone(),
-        destination_name: machines.destination.config.name.clone(),
         request: w,
         source,
         destination,
@@ -504,21 +436,24 @@ async fn prepare(
     s.board
         .with(move |c| {
             let id = plan.request.id;
+            let snapshot = serde_json::to_string(&plan).map_err(storage)?;
             let n = c
                 .execute(
                     "INSERT OR IGNORE INTO file_transfers VALUES(?,'prepared',?,?,?)",
                     params![
                         id.to_string(),
                         created,
-                        "",
-                        serde_json::to_string(&plan).map_err(storage)?
+                        digest(&format!("{grant}:{snapshot}")),
+                        snapshot
                     ],
                 )
                 .map_err(storage)?;
             if n != 1 {
                 return Err(conflict());
             }
-            Ok(Json(lookup(c, id)?.view()))
+            Ok(Json(
+                json!({"receipt":lookup(c, id)?.view(), "grant":grant}),
+            ))
         })
         .await
 }
@@ -562,53 +497,16 @@ async fn start(
     Json(body): Json<Start>,
 ) -> Result<Json<Value>, ApiError> {
     let receipt = s.board.with(move |c| lookup(c, id)).await?;
-    let key = s.transfers.keys.get(&body.public_key).ok_or_else(denied)?;
-    let signature = STANDARD.decode(&body.signature).map_err(|_| denied())?;
-    let signature = Signature::from_slice(&signature).map_err(|_| denied())?;
-    let p = &receipt.plan;
-    let w = &p.request;
-    // Fixed order, no ambiguous object ordering or string concatenation. The challenge
-    // also commits to the server-only snapshot identities and random per-request nonce.
-    let payload = serde_json::to_vec(&json!([
-        "cc-file-copy-v1",
-        body.action,
-        receipt.challenge,
-        p.expires,
-        w.id,
-        w.route,
-        p.source_name,
-        w.source.host,
-        w.source.connection_revision,
-        w.source.path,
-        p.destination_name,
-        w.destination.host,
-        w.destination.connection_revision,
-        w.destination.path,
-        w.size,
-        w.sha256,
-        p.destination.create
-    ]))
-    .map_err(storage)?;
-    key.verify_strict(&payload, &signature)
-        .map_err(|_| denied())?;
-    let signer = digest(&body.public_key);
+    if receipt.grant_hash.is_empty() {
+        return Err(denied());
+    }
     let expected_plan = serde_json::to_string(&receipt.plan).map_err(storage)?;
+    let grant_hash = digest(&format!("{}:{expected_plan}", body.grant));
+    if receipt.grant_hash != grant_hash {
+        return Err(conflict());
+    }
     if receipt.phase != "prepared" {
         return Ok(Json(receipt.view()));
-    }
-    if matches!(body.action, Choice::Decline) {
-        return s
-            .board
-            .with(move |c| {
-                c.execute(
-                    "UPDATE file_transfers SET phase='declined',updated=?1,grant_hash=?2
-                       WHERE id=?3 AND plan=?4 AND phase='prepared' AND json_extract(plan,'$.expires')>?1",
-                    params![now(), signer, id.to_string(),expected_plan],
-                )
-                .map_err(storage)?;
-                Ok(Json(lookup(c, id)?.view()))
-            })
-            .await;
     }
     let r = s.transfers.route(&receipt.plan.request)?;
     let permit = s.transfers.slot()?;
@@ -621,9 +519,10 @@ async fn start(
             .with(move |c| {
                 let n = c
                     .execute(
-                        "UPDATE file_transfers SET phase='copying',updated=?1,grant_hash=?3
-                         WHERE id=?2 AND plan=?4 AND phase='prepared' AND json_extract(plan,'$.expires')>?1",
-                        params![now(), id.to_string(), signer,expected_plan],
+                        "UPDATE file_transfers SET phase='copying',updated=?1
+                         WHERE id=?2 AND grant_hash=?3 AND plan=?4 AND phase='prepared'
+                         AND json_extract(plan,'$.expires')>?1",
+                        params![now(), id.to_string(), grant_hash, expected_plan],
                     )
                     .map_err(storage)?;
                 Ok((n == 1, lookup(c, id)?.view()))

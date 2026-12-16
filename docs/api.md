@@ -8,7 +8,7 @@ This document covers the original terminal, machine and file interfaces. Additio
 
 ## HTTP
 
-For host-to-host copies see [transfer policy, human confirmation boundary and receipts](reference/transfers.md).
+For host-to-host copies see [transfer policy, one-use grants and receipts](reference/transfers.md).
 
 - `GET /health`: service status and package version.
 - `GET /hosts`: configured host summaries (`id`, `name`, `remote`, `connection_revision`). No SSH keys or configuration paths are returned.

@@ -62,18 +62,18 @@
 .cmd-panel-heading {padding:12px 22px;border-bottom:1px solid var(--cc-border);flex-wrap:wrap}
 .cmd-panel-heading::before {content:'COMMAND   /   DECISIONS';font:11px ui-monospace,monospace;letter-spacing:.12em;color:var(--cc-muted);margin-right:auto}
 .cmd-panel-heading button {font-size:13px}
-.cmd-panel aside,:is(.cmd-brief,.cmd-copy) {overflow:auto;overscroll-behavior:contain;padding:24px 32px;overflow-wrap:anywhere}
+.cmd-panel aside,.cmd-brief {overflow:auto;overscroll-behavior:contain;padding:24px 32px;overflow-wrap:anywhere}
 .cmd-panel aside>button {margin:0 6px 6px 0;white-space:pre-wrap}
 .cmd-cards {display:grid;gap:9px;margin-top:16px}
 .cmd-cards button {white-space:normal;text-align:left;padding:14px 16px;line-height:1.45;border-radius:10px}
 .cmd-cards small,.cmd-kicker {display:block;color:var(--cc-accent);font:11px/1.6 ui-monospace,monospace;text-transform:uppercase;letter-spacing:.1em;margin-bottom:6px}
-:is(.cmd-brief,.cmd-copy) h2 {font-size:clamp(22px,2.2vw,30px);line-height:1.2;letter-spacing:-.02em;margin:8px 0 16px}
-:is(.cmd-brief,.cmd-copy) p {white-space:pre-wrap;margin:8px 0}
+.cmd-brief h2 {font-size:clamp(22px,2.2vw,30px);line-height:1.2;letter-spacing:-.02em;margin:8px 0 16px}
+.cmd-brief p {white-space:pre-wrap;margin:8px 0}
 .cmd-brief .cmd-request {background:var(--cc-raised);color:var(--cc-text);padding:9px 14px;border-radius:12px;width:fit-content;margin-bottom:18px}
 .cmd-brief blockquote {margin:18px 0;padding:12px 16px;background:var(--cc-accent-soft);border-left:3px solid var(--cc-accent);border-radius:0 9px 9px 0}
 .cmd-brief blockquote strong {font-size:13px;color:var(--cc-accent)}
 .cmd-brief blockquote p {margin:3px 0}
-:is(.cmd-brief,.cmd-copy) small:not(.cmd-kicker),.cmd-brief details {display:block;color:var(--cc-muted);font-size:12px;margin-top:8px}
+.cmd-brief small:not(.cmd-kicker),.cmd-brief details {display:block;color:var(--cc-muted);font-size:12px;margin-top:8px}
 .cmd-brief summary {cursor:pointer}
 .cmd-options {display:grid;gap:8px}
 .cmd-options button {display:flex;align-items:center;gap:12px;border-radius:10px;padding:12px 14px;white-space:normal;text-align:left;min-width:0}
@@ -96,7 +96,7 @@
  .cmd-bar button:nth-last-child(2){font-size:0;min-width:32px}
  .cmd-bar button:nth-last-child(2)::before{content:"Ⅱ";font-size:14px}
  .cmd-bar button[aria-pressed=true]:nth-last-child(2)::before{content:"▶"}
- :is(.cmd-brief,.cmd-copy),.cmd-panel aside {padding:14px}
+ .cmd-brief,.cmd-panel aside {padding:14px}
  .cmd-panel-heading {padding:10px;gap:5px}
  .cmd-panel-heading::before {display:none}
  .cmd-panel-heading button:last-child {margin-left:auto}
@@ -126,7 +126,7 @@
 .cmd-wakes button:disabled {opacity:.5}
 @media(max-width:980px){.cmd-bar{flex-wrap:wrap}}
 .cmd-cards .cmd-preview {display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;margin:5px 0 0;color:var(--cc-muted);font-size:12px}
-:is(.cmd-brief,.cmd-copy) .cmd-label {display:block;color:var(--cc-accent);font-size:13px;margin-top:14px}
+.cmd-brief .cmd-label {display:block;color:var(--cc-accent);font-size:13px;margin-top:14px}
 .cmd-brief .cmd-about {font-size:1.1em;line-height:1.5}
 .cmd-brief .cmd-wait strong {margin-right:5px}
 .cmd-brief .cmd-evidence {font-size:14px}
@@ -264,15 +264,3 @@
   grid-template-columns:74px var(--chat-width);column-gap:6px
  }
 }
-
-.cmd-copy-card,.cmd-copy {overflow-wrap:anywhere;min-width:0}
-.cmd-copy-card small,.cmd-copy .cmd-kicker {color:var(--cc-yellow)}
-.cmd-copy-path {padding:12px 14px;margin:12px 0;background:var(--cc-accent-soft);border:1px solid var(--cc-border);border-radius:10px}
-.cmd-copy-path strong {color:var(--cc-accent)}
-.cmd-copy code {display:block;white-space:pre-wrap;overflow-wrap:anywhere;unicode-bidi:isolate;margin:5px 0}
-.cmd-copy small:not(.cmd-kicker) {color:var(--cc-muted)}
-.cmd-key-setup {font-size:13px;color:var(--cc-muted);margin:8px 0}
-.cmd-key-setup summary {cursor:pointer;width:fit-content}
-.cmd-transfer-controls code {user-select:all;overflow-wrap:anywhere;min-width:0}
-.cmd-transfer-controls {border-top:1px solid var(--cc-border);margin-top:14px;padding-top:8px}
-.cmd-transfer-controls .cmd-actions button {min-height:44px;padding:8px 15px}

@@ -8,7 +8,6 @@ import type {QueueTarget} from './queue';
 
 import './command.css';
 
-import {transferControls,type CopyPreview} from './transfer-key';
 type Decision = {
  id:string; topic:string; revision:number; actor:string; updated_at:number;
  status:'open'|'snoozed'|'answered'|'applied'|'superseded';
@@ -57,56 +56,12 @@ export class CommandWorkspace {
  private main=el('div','','cmd-main');
  readonly orbit:CommandOrbit;
  private approvals:CommandApprovals;
- private copies:CopyPreview[]=[];
- private copyId='';
- private copyDetail=el('article','','cmd-copy');
- private copyUnavailable=false;
- private showCopy(copy:CopyPreview){
-  this.showDecisions();
-  this.copyId=copy.request.id;
-  this.list.hidden=true;this.back.hidden=false;this.copyDetail.hidden=false;
-  const r=copy.request;
-  const display=this.copyDetail;
-  display.replaceChildren(el('small','File copy · '+r.route,'cmd-kicker'),
-   el('h2','Copy this file to '+copy.destination_name+'?'),
-   el('p','The original stays on '+copy.source_name+'. Only this file is included.'));
-  for(const [label,name,side] of [['From',copy.source_name,r.source],['To',copy.destination_name,r.destination]] as const){
-   const block=el('div','','cmd-copy-path');
-   block.append(el('strong',label+' · '+name),el('code',side.path),el('small',side.host));
-   display.append(block);
-  }
-  display.append(el('strong',r.size.toLocaleString()+' bytes'),el('span',' · 256 MiB maximum'),
-   el('strong','Expected SHA-256','cmd-label'),el('code',r.sha256),
-   el('strong','Private folders to create (0700)','cmd-label'));
-  const parts=r.destination.path.split('/').slice(0,-1);
-  if(!copy.create.length)display.append(el('p','None'));
-  for(let i=0;i<copy.create.length;i++)display.append(el('code',parts.slice(0,parts.length-copy.create.length+i+1).join('/')));
-  display.append(el('p','Owner only (0600) · Never overwrite · No extraction'),
-   el('small','Expires '+new Date(copy.expires*1000).toLocaleString()+' · '+r.id),
-   transferControls(copy,()=>{
-    if(this.copyId===r.id)this.copyId='settled';
-    void this.load();
-   }));
-  display.scrollTop=0;
- }
- private async loadCopies(gen:number,request:number){
-  let copies:CopyPreview[]=[];
-  let unavailable=false;
-  try{copies=await read<CopyPreview[]>('transfers/pending')}catch{unavailable=true}
-  if(gen!==this.generation||request!==this.request)return;
-  this.copies=copies;this.copyUnavailable=unavailable;
-  if(this.copyId&&this.copyId!=='settled'&&!copies.some(c=>c.request.id===this.copyId)){
-   this.showDecisions();
-   this.error.textContent=unavailable?'Could not refresh file copies.':'This file copy is no longer pending.';
-  }
-  this.render();
- }
  updateApprovals(cards:ApprovalCard[]){
   this.approvals.update(cards);this.updateCount();
  }
  private updateCount(){
   const n=this.approvals.count;
-  this.toggle.textContent='Decisions · '+(this.items.filter(d=>group(d)===0).length+this.copies.length)+(n?' · '+n+' blocked':'');
+  this.toggle.textContent='Decisions · '+this.items.filter(d=>group(d)===0).length+(n?' · '+n+' blocked':'');
   this.toggle.classList.toggle('cmd-blocked',n>0);
   this.toggle.setAttribute('aria-label',n?'Toggle decisions · '+n+' blocked':'Toggle decisions');
  }
@@ -159,9 +114,8 @@ export class CommandWorkspace {
   heading.append(this.back,this.ask,this.close);
   this.panel.setAttribute('aria-label','Decisions');
   this.error.setAttribute('role','status');
-  this.panel.append(heading,this.error,this.list,this.detail,this.copyDetail);
-  this.copyDetail.hidden=true;
-  this.panel.onclose=()=>{this.copyId='';this.copyDetail.hidden=true;this.approvals.collapse();this.main.classList.remove('reviewing');this.syncOrbit()};
+  this.panel.append(heading,this.error,this.list,this.detail);
+  this.panel.onclose=()=>{this.approvals.collapse();this.main.classList.remove('reviewing');this.syncOrbit()};
   this.main.append(this.orbit.element,this.capacity.toggle);
   const stage=el('div','','cmd-stage');stage.append(this.main,this.telemetry.panel);
   body.append(bar,stage);this.root.append(this.status,body,this.panel,this.wakes.dialog,this.capacity.dialog);
@@ -180,7 +134,6 @@ export class CommandWorkspace {
   if(history&&bottom)history.scrollTop=history.scrollHeight;
  }
  private showDecisions(d?:Decision){
-  this.copyId='';this.copyDetail.hidden=true;
   this.approvals.collapse();
   if(d){
    this.shelf=group(d);this.selected=d.id;this.render();
@@ -258,10 +211,9 @@ export class CommandWorkspace {
   this.active=active;
   this.history.disabled=!active;
   if(!active&&this.full)this.showHistory(false);
-  this.ask.hidden=!active||!this.list.hidden||!!this.copyId;
+  this.ask.hidden=!active||!this.list.hidden;
  }
  private discuss(){
-  if(this.copyId)return;
   const d=this.selectedBrief,input=this.queue.querySelector<HTMLTextAreaElement>('.agent-composer textarea');
   if(!d||!input||input.disabled||input.readOnly){this.error.textContent='Wait for the coordinator chat to be ready.';return}
   if(input.value.trim()){
@@ -277,7 +229,6 @@ export class CommandWorkspace {
  private request=0;
  private async load(){
   const gen=this.generation, request=++this.request;
-  void this.loadCopies(gen,request);
   try{
    const items=await read<Decision[]>('decisions');
    if(gen!==this.generation||request!==this.request)return;
@@ -288,7 +239,7 @@ export class CommandWorkspace {
    this.initialized=true;
    const previous=this.selectedBrief;
    this.items=items;this.render();
-   if(!this.copyId&&this.panel.open&&this.list.hidden&&previous&&previous.id!==this.selected)this.showDecisions();
+   if(this.panel.open&&this.list.hidden&&previous&&previous.id!==this.selected)this.showDecisions();
    const input=this.queue.querySelector<HTMLTextAreaElement>('.agent-composer textarea');
    if(fresh&&this.visible&&!this.full&&!document.hidden&&document.hasFocus()&&!this.busy&&
       !document.querySelector('dialog[open]')&&!this.queue.querySelector('.agent-approval:not([hidden])')&&
@@ -299,33 +250,18 @@ export class CommandWorkspace {
   const rows=this.items.filter(d=>group(d)===this.shelf);
   const current=rows.find(d=>d.id===this.selected)??rows[0];
   this.selected=current?.id??'';
-  const listSignature=[this.shelf,this.selected,this.copyUnavailable,...this.copies.map(c=>c.request.id),...this.items.map(d=>d.id+d.revision+d.status)].join('/');
+  const listSignature=[this.shelf,this.selected,...this.items.map(d=>d.id+d.revision+d.status)].join('/');
   if(this.listSignature===listSignature)return;
   this.listSignature=listSignature;
   this.updateCount();
   this.list.replaceChildren(this.approvals.element);
   groups.forEach((label,index)=>{
-   const b=button(label+'  '+(this.items.filter(d=>group(d)===index).length+(index===0?this.copies.length:0)),()=>{
+   const b=button(label+'  '+this.items.filter(d=>group(d)===index).length,()=>{
     this.shelf=index;this.selected='';this.render();
    });
    b.setAttribute('aria-pressed',String(index===this.shelf));this.list.append(b);
   });
-  const setup=el('details','','cmd-key-setup');
-  setup.append(el('summary','File copy key'));
-  setup.ontoggle=()=>{if(setup.open&&setup.childElementCount===1)setup.append(transferControls())};
-  this.list.append(setup);
   const cards=el('div','','cmd-cards');
-  if(this.shelf===0){
-   if(this.copyUnavailable)cards.append(el('small','File copies unavailable'));
-   for(const copy of this.copies){
-    const b=button('',()=>this.showCopy(copy));
-    b.className='cmd-copy-card';
-    b.append(el('small','File copy · '+copy.source_name+' → '+copy.destination_name),
-     el('span',copy.request.source.path.split('/').pop()),
-     el('p',copy.request.size.toLocaleString()+' bytes · Requires your confirmation','cmd-preview'));
-    cards.append(b);
-   }
-  }
   for(const d of rows){
    const b=button('',()=>this.showDecisions(d));
    b.append(el('small',d.brief.kind+' · '+time(d.updated_at)),el('span',d.brief.question));
@@ -333,7 +269,7 @@ export class CommandWorkspace {
    b.setAttribute('aria-current',String(d===current));cards.append(b);
   }
   this.list.append(cards);
-  if(!cards.childElementCount)this.list.append(el('p',['No open decisions','No pending follow-up','Nothing deferred','No completed decisions'][this.shelf]));
+  if(!rows.length)this.list.append(el('p',['No open decisions','No pending follow-up','Nothing deferred','No completed decisions'][this.shelf]));
   this.selectedBrief=current;
   const signature=[this.shelf,current?.id,current?.revision,current?.status].join('/');
   if(this.signature===signature)return;
@@ -464,7 +400,7 @@ export class CommandWorkspace {
      }
     }
     if(updated.status!=='open'){
-     if(this.approvals.count||this.copies.length)this.showDecisions();else this.panel.close();
+     if(this.approvals.count)this.showDecisions();else this.panel.close();
      this.shelf=0;this.selected='';
     }else this.shelf=group(updated);
    }

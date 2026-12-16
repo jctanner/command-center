@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Propose or inspect a CC file transfer. No direct file access to either host."""
+"""Prepare, start once, or inspect a CC file transfer. No direct file access to either host."""
 import argparse
 import json
 import os
@@ -47,6 +47,19 @@ def execute(args):
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     if directory.is_symlink() or not directory.is_dir() or directory.stat().st_mode & 0o077 or directory.stat().st_uid != os.getuid():
         raise ReadError('Expected an owner-only transfer intent directory')
+    if args.action == 'start':
+        key = str(args.id)
+        intent = json.loads((directory/(key+'.intent')).read_text())
+        if intent['url'] != client.url or intent['request']['id'] != key:
+            raise ReadError('Transfer ID or CC endpoint changed. Inspect status only.')
+        plan = json.loads((directory/(key+'.grant')).read_text())
+        current = client.get('transfers/'+key)
+        if (current != plan['receipt'] or current['state'] != 'prepared'
+                or current['request'] != intent['request']):
+            raise ReadError('Transfer changed or already attempted. Inspect status only.')
+        save(directory/(key+'.attempt'), dict(id=key))
+        return post(client,key+'/start',dict(grant=plan['grant']))
+
     key = str(uuid.uuid4())
     hosts = {h['id']: h['connection_revision'] for h in client.get('hosts')}
     def side(host, path):
@@ -59,9 +72,11 @@ def execute(args):
     save(directory/(key+'.intent'), dict(url=client.url,request=request))
     print('Transfer ID '+key, file=sys.stderr, flush=True)
     reply = post(client,'prepare',request)
-    if reply['request'] != request or reply['state'] != 'prepared':
+    receipt = reply['receipt']
+    if receipt['request'] != request or receipt['state'] != 'prepared':
         raise ReadError('Preview mismatch. Inspect status only.')
-    return reply
+    save(directory/(key+'.grant'),reply)
+    return receipt
 
 
 def main():
@@ -74,7 +89,8 @@ def main():
     for field in ('route','source-host','source-path','destination-host','destination-path','sha256'):
         preview.add_argument('--'+field,required=True)
     preview.add_argument('--size',type=int,required=True)
-    commands.add_parser('status').add_argument('id',type=uuid.UUID)
+    for action in ('start','status'):
+        commands.add_parser(action).add_argument('id',type=uuid.UUID)
     try:
         print(json.dumps(execute(parser.parse_args()),indent=2))
     except (ReadError,OSError,ValueError,KeyError) as error:

@@ -1,7 +1,6 @@
 """Disposable CC and two SSH servers. No workstation hosts, tokens or provider calls."""
-import base64
+from contextlib import closing
 import hashlib
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 import json
 import os
 from pathlib import Path
@@ -46,8 +45,7 @@ def start_fixture(test,ssh=False):
     test.b=d/'destination'
     for root in [test.a,test.b]:
         root.mkdir(mode=0o700)
-    test.signer=Ed25519PrivateKey.generate()
-    test.env=dict(CC_TRANSFER_BROWSER_KEYS=base64.b64encode(test.signer.public_key().public_bytes_raw()).decode(),HOME=str(d),PATH='/usr/bin:/bin',TMPDIR=str(d))
+    test.env=dict(HOME=str(d),PATH='/usr/bin:/bin',TMPDIR=str(d))
     conf=''
     policy=''
     if ssh:
@@ -156,41 +154,21 @@ class Transfers(unittest.TestCase):
             time.sleep(.05)
         self.fail('transfer stuck')
 
-    def sign(self, preview, action='confirm'):
-        w=preview['request']
-        a,b=w['source'],w['destination']
-        data=['cc-file-copy-v1',action,preview['challenge'],preview['expires'],w['id'],w['route'],
-              preview['source_name'],a['host'],a['connection_revision'],a['path'],
-              preview['destination_name'],b['host'],b['connection_revision'],b['path'],
-              w['size'],w['sha256'],preview['create']]
-        message=json.dumps(data,separators=(',',':'),ensure_ascii=False).encode()
-        return dict(action=action,public_key=self.env['CC_TRANSFER_BROWSER_KEYS'],
-                    signature=base64.b64encode(self.signer.sign(message)).decode())
-
-    def fixture_approval(self,key):
-        return self.sign(self.api(key))
-
-    def test_signatures(self):
+    def test_grant_binding(self):
         start_fixture(self)
         self.launch()
         (self.a/'data.bin').write_bytes(b'abc')
-        preview=self.api('prepare',self.request())
-        key=preview['request']['id']
-        signature=self.sign(preview)
-        other=Ed25519PrivateKey.generate().public_key().public_bytes_raw()
-        self.api(key+'/start',dict(signature, public_key=base64.b64encode(other).decode()),403)
-        self.api(key+'/start',dict(signature, action='decline'),403)
-        for field in ['sha256','destination','size','route']:
-            copy=json.loads(json.dumps(preview))
-            if field=='destination':
-                copy['request'][field]['path']+='-other'
-            else:
-                copy['request'][field]='different'
-            self.api(key+'/start',self.sign(copy),403)
+        x,y=[self.api('prepare',self.request()) for _ in range(2)]
+        key=x['receipt']['request']['id']
+        self.assertEqual(self.api(key),x['receipt'])
+        self.api(key+'/start',{'grant':y['grant']},409)
         self.assertEqual(self.api(key)['state'],'prepared')
-        rejected=self.api(key+'/start',self.sign(preview,'decline'))
-        self.assertEqual(rejected['state'],'declined')
-        self.assertEqual(self.api(key+'/start',signature),rejected)
+        with closing(sqlite3.connect(self.d/'cc.board.sqlite3')) as db, db:
+            stored=db.execute("SELECT grant_hash,plan FROM file_transfers WHERE id=?",(key,)).fetchone()
+            self.assertNotIn(x['grant'],''.join(stored))
+            db.execute("UPDATE file_transfers SET plan=json_set(plan,'$.request.destination.path',?) WHERE id=?",
+                       (str(self.b/'changed'),key))
+        self.api(key+'/start',{'grant':x['grant']},409)
         self.assertEqual(list(self.b.iterdir()),[])
 
     def test_maximum_size_and_missing_root(self):
@@ -207,8 +185,9 @@ class Transfers(unittest.TestCase):
         self.api('prepare',w,422)
         self.assertFalse(self.b.exists())
         self.b.mkdir()
-        self.assertEqual(self.api('prepare',w)['create'],[])
-        self.api(w['id']+'/start',self.fixture_approval(w['id']))
+        plan=self.api('prepare',w)
+        self.assertEqual(plan['receipt']['create'],[])
+        self.api(w['id']+'/start',{'grant':plan['grant']})
         self.assertEqual(self.wait(w['id'])['state'],'verified')
         with (self.b/'large').open('rb') as f:
             self.assertEqual(hashlib.file_digest(f,'sha256').hexdigest(),digest)
@@ -222,18 +201,15 @@ class Transfers(unittest.TestCase):
             target=self.b/case/'nested'/'out'
             w['destination']['path']=str(target)
             preview=self.api('prepare', w)
-            self.assertEqual(preview['create'], [case,'nested'])
-            self.assertEqual(self.api('pending'),[preview])
-            self.assertEqual((preview['source_name'], preview['destination_name']), ('a','b'))
+            self.assertEqual(preview['receipt']['create'], [case,'nested'])
             self.assertFalse((self.b/case).exists())
-            grant=self.fixture_approval(w['id'])
+            grant={'grant':preview['grant']}
             if case=='symlink':
                 (self.b/case).symlink_to(self.a)
             if case=='appeared':
                 (self.b/case).mkdir()
             self.api(w['id']+'/start',grant)
             result=self.wait(w['id'])
-            self.assertEqual(self.api('pending'),[])
             if case=='success':
                 self.assertEqual(result['state'],'verified')
                 self.assertEqual(target.read_bytes(), b'abc')
@@ -291,7 +267,7 @@ class Transfers(unittest.TestCase):
         w['destination']['path']=str(self.b/'link/out')
         self.api('prepare',w,422)
         w['destination']['path']=str(self.b/'missing/out')
-        self.assertEqual(self.api('prepare',w)['create'],['missing'])
+        self.assertEqual(self.api('prepare',w)['receipt']['create'],['missing'])
         self.assertFalse((self.b/'missing').exists())
         os.link(self.a/'data.bin',self.a/'hard')
         self.api('prepare',self.request(),422)
@@ -314,10 +290,10 @@ class Transfers(unittest.TestCase):
             w=self.request()
             key=w['id']
             prepared=self.api('prepare',w)
-            self.assertNotIn('grant',prepared)
-            grant=self.fixture_approval(key)
+            self.assertNotIn('grant',prepared['receipt'])
+            grant={'grant':prepared['grant']}
             self.api('prepare',w,409)
-            self.api(key+'/start',dict(grant,signature='invalid'),403)
+            self.api(key+'/start',{'grant':str(uuid.uuid4())},409)
             if scenario=='replace':
                 src.unlink()
                 src.write_bytes(b'abc')
@@ -329,15 +305,16 @@ class Transfers(unittest.TestCase):
             elif scenario in ['restart','interrupt']:
                 stop(self.cc)
                 if scenario=='interrupt':
-                    with sqlite3.connect(self.d/'cc.board.sqlite3') as db:
+                    with closing(sqlite3.connect(self.d/'cc.board.sqlite3')) as db, db:
                         db.execute("UPDATE file_transfers SET phase='copying' WHERE id=?",(key,))
                 self.launch()
             elif scenario=='expire':
-                with sqlite3.connect(self.d/'cc.board.sqlite3') as db:
+                with closing(sqlite3.connect(self.d/'cc.board.sqlite3')) as db, db:
                     db.execute("UPDATE file_transfers SET plan=json_set(plan,'$.expires',0) WHERE id=?",(key,))
             if scenario=='expire':
-                self.api(key+'/start',grant,403)
-                grant=self.fixture_approval(key)
+                self.api(key+'/start',grant,409)
+                self.assertEqual(self.api(key)['state'],'expired')
+                continue
             self.api(key+'/start',grant)
             result=self.wait(key)
             expected={'success':'verified','restart':'expired','expire':'expired','interrupt':'uncertain'}.get(scenario,'not_published')
@@ -372,13 +349,18 @@ class Transfers(unittest.TestCase):
         self.assertNotIn('grant',preview)
         self.assertEqual(list(self.b.iterdir()),[])
         key=preview['request']['id']
-        self.api(key+'/start', self.fixture_approval(key))
+        first=json.loads(subprocess.check_output(args+['start', key]))
+        self.assertEqual(first['state'],'copying')
+        self.assertNotIn('grant',first)
+        again=subprocess.run(args+['start', key],capture_output=True)
+        self.assertNotEqual(again.returncode,0)
         self.assertEqual(self.wait(key)['state'],'verified')
         dst=self.b/name
         self.assertEqual(dst.read_bytes(),data)
         self.assertEqual(dst.stat().st_mode & 0o777,0o600)
         self.assertEqual((self.a/name).read_bytes(),data)
         self.assertEqual(json.loads(subprocess.check_output(args+['status',key]))['state'],'verified')
-        self.assertFalse((self.d/'intent'/(key+'.grant')).exists())
+        for ext in ('.grant','.attempt'):
+            self.assertEqual((self.d/'intent'/(key+ext)).stat().st_mode & 0o777,0o600)
         self.assertEqual((self.d/'intent'/(key+'.intent')).stat().st_mode & 0o777,0o600)
         self.api('prepare',self.request(name,data),422)
