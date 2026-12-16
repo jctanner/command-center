@@ -1407,3 +1407,17 @@ button:disabled { opacity: .5; cursor: default; }
 
 .queue-schedule {display:block;width:100%;text-align:left;color:var(--cc-accent);font-size:12px;font-weight:600;padding:8px;margin-bottom:4px;background:var(--cc-accent-soft);overflow-wrap:anywhere}
 .queue-schedule:disabled {opacity:1;cursor:default}
+
+.schedule-kind {display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:5px;font-size:.85rem;color:var(--cc-accent)}
+.schedule-kind span {font-weight:400;color:var(--cc-muted)}
+.schedule-kind svg {width:24px;height:24px}
+.schedule-row[data-kind=workflow] {border-inline-start:3px solid var(--cc-blue)}
+.schedule-row[data-kind=workflow] .schedule-kind {color:var(--cc-blue)}
+.schedule-run-phase[data-attention=true] {color:var(--cc-yellow)}
+.schedule-identity {min-width:0}
+.schedule-preview {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.schedule-prompt {white-space:pre-wrap}
+.schedule-identity:has(details[open]) .schedule-preview {display:none}
+.workflow-target {margin-bottom:10px;overflow-wrap:anywhere}
+.workflow-event {display:block;color:var(--cc-muted);margin-block:4px}
+.workflow-target summary {cursor:pointer}

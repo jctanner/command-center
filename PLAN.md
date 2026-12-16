@@ -8,6 +8,7 @@ Read [AGENTS.md](AGENTS.md) and the [work ledger](docs/work-ledger.md) before st
 - [Milestone 0001: maintainable project records](docs/milestones/0001-maintainable-project-records.md) — complete.
 
 ## Active work
+- [Task 0282: Mixed Schedules list](docs/tasks/done/0282-schedule-kinds.md) — tested locally.
 - [Task 0281: Mobile Command deployment](docs/tasks/done/0281-mobile-release.md) — verified on four access paths.
 - [Task 0280: CC-204 review coverage](docs/tasks/done/0280-pr-review-coverage.md) — isolated checks completed.
 - [Task 0279: Mobile Command tabs](docs/tasks/done/0279-mobile-command-tabs.md) — deployed.

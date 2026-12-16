@@ -142,3 +142,13 @@ Advance the lit node only on observed step changes. It indicates activity, not a
 ## 8. Ownership
 
 Markov PR #9 implemented the [SSH step brief](0005-markov-step-connections.md). CC-dev pinned merge 63759e9. The active list on December 16 at schedule revision 16 contains ten PRs. A first comparison would use ten fixed GraphQL queries, estimated at ten points, subject to provider accounting. No live comparison is authorized by this plan.
+
+## Schedules list and detail · approved 2026-12-16
+
+[Before and after on desktop](0004-markov-workflows/08-schedules.png) · [Phone drill-down](0004-markov-workflows/09-schedules-mobile.png). Both show illustrative results.
+
+Keep one chronological list with shared name, timing, next run, status and last result columns. Show a text kind label even without color. Agent rows show the harness, model (or default), host and prompt preview. The six-link chain marks Markov rows with profile, version, target count, execution and read hosts. Show quiet, routine, exception and coverage gap counts. Always surface gaps alongside exceptions. A failed read cannot look quiet.
+
+An agent opens its prompt, launch history, saved replies and conversation when available. A workflow opens its watch list, notification rule, receipts, step output and digest with exceptions first, incomplete targets next and routine changes below. No model, prompt or agent controls. Preserve the old watcher's history. Before cutover only the agent runs. After approval pause it before enabling Markov, show both adjacent with explicit status, and reverse that order on rollback. Never run both timers together.
+
+On phones use stacked rows with kind and status on top. Tap through to detail and then a single-column receipt. Preserve scroll and selection on Back. jtanner chose one mixed list with a labelled Markov marker and kind-specific details. Keep the fallback visible.

@@ -162,3 +162,40 @@ for(const [width,height] of [[1920,2160],[3840,2160],[390,844]]){
   expect(mutations.filter(m=>/agent|approval|schedule|wake|decision/.test(m))).toEqual([]);
  });
 }
+
+for(const width of [1440,390]){
+ test('mixed schedule kinds and read-only watch details '+width,async({page})=>{
+  await page.setViewportSize({width,height:width===390?844:900});
+  const timing={kind:'cron',expression:'5 * * * *',timezone:'America/New_York'};
+  const targets=Object.fromEntries(Array.from({length:9},(_,i)=>['pr-'+(100+i),200+i]));
+  const execution={kind:'workflow',profile:'pr-watch',revision:1,notify:'exceptions',targets};
+  const digest=Object.entries(targets).map(([target,ticket],i)=>({target,ticket,
+   changes:i===1?['head_changed']:[],exceptions:i===0?['changes_requested']:[],gaps:i===2?['reviews']:[],
+   current:{state:'open',checks:'passed',head:'f3aaca89',review_decision:i?'review_required':'changes_requested'},
+   activity:i?[]:[{author:'demo',gist:'Review · approved · f3aaca8',at:active.started-500}],
+   reviewers:{demo:{latest:{verdict:'approved',head:'f3aaca89'}}}}));
+  const run={...active,phase:'partial',due:active.started,ended:active.started+10,workflow:{...active.workflow,digest}};
+  const fallback={id:'fallback',title,timing,enabled:false,provider:'pi',model:'GLM',host:'workstation',prompt:'Check the watched pull requests and report changes.',latest_run:{phase:'finished',close_status:'closed',due:active.started-3600}};
+  await page.route('**/api/v1/schedules',r=>r.fulfill({json:[fallback,{id:schedule,title,timing,execution,enabled:true,host:'workstation',next_at:active.started+3600,latest_run:run}]}));
+  await page.route('**/api/v1/schedules/*/runs/*/output',r=>r.fulfill({json:{id:run.workflow.id,lines:[{stream:'stdout',text:'9 targets checked · 1 incomplete review history'}],sealed:true}}));
+  await page.goto(base+'/#/schedules');
+  const rows=page.locator('.schedule-row'),wf=rows.first();
+  await expect(wf).toContainText('Markov');
+  await expect(wf).toContainText('9 targets');
+  await expect(wf).toContainText('1 exception · 1 coverage gap · 1 routine');
+  await expect(wf.getByRole('button',{name:/Edit|Pause|Run now|Retire|Open agent/})).toHaveCount(0);
+  await expect(rows.last()).toContainText('Agent · pi');
+  await expect(rows.last()).toContainText('Paused');
+  expect(await page.locator('#schedules-pane').evaluate(e=>e.scrollWidth<=e.clientWidth)).toBe(true);
+  const snap=(name:string)=>page.screenshot({path:resolve('../.local/0280/'+name+'-'+width+'.png')});
+  await snap('list');
+  await wf.getByText('Watch list').click();
+  await expect(wf).toContainText('pr-108 · CC-208');
+  await wf.getByRole('button',{name:'View digest'}).click();
+  const view=page.locator('.workflow-view:visible');
+  await expect(view).toContainText('demo · Review · approved');
+  await view.locator('summary').first().click();
+  await expect(view).toContainText('demo · approved @ f3aaca89');
+  await snap('digest');
+ });
+}

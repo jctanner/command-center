@@ -1,7 +1,14 @@
 import {newOrbit,projectOrbit} from './gordon';
 import './workflow-runs.css';
 
-type Fact={target:string;ticket:number;changes:string[];exceptions:string[];gaps:string[]};
+type Opinion={head?:string;verdict:string};
+type Fact={
+ activity?:{gist:string;author?:string;at:number}[];
+ reviewers?:Record<string,{latest?:Opinion;opinion?:Opinion}>;
+ current?:{head?:string;review_decision?:string;state?:string;checks?:string};
+ exclusions?:string[];
+ target:string;ticket:number;changes:string[];exceptions:string[];gaps:string[]};
+const priority=(d:Fact)=>d.exceptions.length?3:d.gaps.length?2:d.changes.length?1:0;
 type Outcome='Quiet'|'Routine'|'Exception'|'Coverage gap';
 export type WorkflowRun={
  schedule:string;title:string;started:number;ended?:number;sequence:number;
@@ -34,7 +41,7 @@ function timing(r:WorkflowRun){
  return new Date(r.started*1000).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})+' · '+Math.floor(seconds/60)+'m '+seconds%60+'s';
 }
 // The node ordinal comes from observed step transitions, never the animation clock.
-function chain(index:number){
+export function chain(index:number){
  const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
  svg.setAttribute('viewBox','-15 -15 30 30');svg.setAttribute('aria-hidden','true');
  for(const [i,color] of colors.entries()){
@@ -100,11 +107,24 @@ class RunView {
  }
  update(r:WorkflowRun){
   if(key(this.run)!==key(r)||r.sequence<this.run.sequence)return;
-  this.run=r;this.tick();
-  this.digest.replaceChildren(...r.workflow.digest.map(d=>{
-   const row=el('p');
+  this.run=r;this.tick();this.root.classList.toggle("has-digest",r.workflow.digest.length>0);
+  this.digest.replaceChildren(...r.workflow.digest.slice().sort((a,b)=>priority(b)-priority(a)).map(d=>{
+   const row=el('div','','workflow-target');
    row.append(el('strong',d.target+' · CC-'+d.ticket+'   '),
     el('span',[...d.exceptions,...d.changes,...d.gaps.map(g=>'Gap: '+g)].join(' · ').replaceAll('_',' ')||'No changes'));
+   for(const a of d.activity??[]){
+    row.append(el('span',new Date(a.at*1000).toLocaleString()+' · '+(a.author||'Unknown author')+' · '+a.gist,'workflow-event'));
+   }
+   if(d.current?.head){
+    const info=el('details'),c=d.current;
+    info.append(el('summary',[c.head?.slice(0,8),c.state,c.checks,'GitHub decision: '+(c.review_decision||'none')].filter(Boolean).join(' · ').replaceAll('_',' ')));
+    const describe=(v:Opinion)=>v.verdict.replaceAll('_',' ')+' @ '+(v.head?.slice(0,8)||'unknown');
+    for(const [name,r] of Object.entries(d.reviewers??{})){
+     if(r.latest)info.append(el('span',name+' · '+describe(r.latest)+(r.opinion&&describe(r.opinion)!==describe(r.latest)?' · last opinion: '+describe(r.opinion):''),'workflow-event'));
+    }
+    if(d.exclusions?.includes('bot_finding_counts'))info.append(el('small','Bot finding counts are not measured.'));
+    row.append(info);
+   }
    return row;
   }),el('small','Run '+r.workflow.id+(r.workflow.result_sha256?' · SHA-256 '+r.workflow.result_sha256:' · Digest pending')));
  }

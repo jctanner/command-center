@@ -1,8 +1,8 @@
-import {openWorkflow,type WorkflowRun} from './workflow-runs';
+import {chain,openWorkflow,type WorkflowRun} from './workflow-runs';
 import type {QueueTarget} from './queue';
 type Timing={kind:'cron';expression:string;timezone:string}|{kind:'once';local:string;timezone:string};
 type Fields={title:string;timing:Timing;enabled:boolean;singleton:boolean;close_when_done:boolean;host:string;path:string;provider:string;model:string|null;python_venv:string|null;prompt:string};
-type Schedule=Fields&{id:string;revision:number;retired?:boolean;completed?:boolean;next_at:number|null;cadence?:string;latest_run?:Run|null};
+type Schedule=Fields&{execution?:{kind:'workflow';profile:string;revision:number;notify:'digest'|'exceptions';targets:Record<string,number>};id:string;revision:number;retired?:boolean;completed?:boolean;next_at:number|null;cadence?:string;latest_run?:Run|null};
 type Run={workflow?:WorkflowRun['workflow'];started?:number;ended?:number;final_reply?:{text:string;truncated:boolean;native_session?:string;conversation:string};close_when_done?:boolean;close_status?:string;instance?:string;host:string;endpoint:string;due:number;manual_id?:string;phase:string;note:string;launch_id:string|null;window:string|null;pane:string|null};
 type Host={id:string;name:string};
 const el=<K extends keyof HTMLElementTagNameMap>(tag:K,text='')=>{const n=document.createElement(tag);n.textContent=text;return n;};
@@ -19,6 +19,19 @@ const time=(seconds:number,timeZone:string)=>new Intl.DateTimeFormat(undefined,{
 const phases:Record<string,string>={missed:'Missed',claimed:'Claimed',attempted:'Launch attempted',skipped:'Skipped',failed:'Launch failed',uncertain:'Launch uncertain',launched:'Launched',finished:'No longer active'};
 const runPhase=(r:Run)=>r.workflow?'Markov · '+r.phase:r.close_status==='closed'?'Auto-closed':r.close_status?'Check close':phases[r.phase]||'Unknown';
 const label=(t:Timing)=>t.kind==='cron'?t.expression+' · '+t.timezone:t.local.replace('T',' ')+' · '+t.timezone;
+function result(r:Run){
+ if(!r.workflow||!r.workflow.digest.length)return runPhase(r);
+ const rows=r.workflow.digest;
+ const counts=[
+  ['exception',rows.filter(d=>d.exceptions.length).length],
+  ['coverage gap',rows.filter(d=>d.gaps.length).length],
+  ['routine',rows.filter(d=>!d.exceptions.length&&d.changes.length).length]
+ ] as const;
+ return counts.filter(([,n])=>n).map(([name,n])=>n+' '+name+(n>1&&name!=='routine'?'s':'')).join(' · ')||'Quiet';
+}
+function view(item:Schedule,r:Run){
+ if(r.workflow)openWorkflow({...r,schedule:item.id,title:item.title,workflow:r.workflow,started:r.started??r.due,sequence:0});
+}
 export class SchedulesWorkspace {
  private root=document.getElementById('schedules-pane')!;
  private list=el('div');private status=el('p');private dialog=el('dialog');private history=el('dialog');private historyBody=el('section');
@@ -41,14 +54,31 @@ export class SchedulesWorkspace {
   try{
    const [items,hosts]=await Promise.all([api<Schedule[]>('schedules'),api<Host[]>('hosts')]);if(seq!==this.seq)return;this.hosts=hosts;
    this.status.textContent=items.length?'':'No schedules yet.';
-   this.list.replaceChildren(...items.map(item=>{
+   this.list.replaceChildren(...items.sort((a,b)=>a.title.localeCompare(b.title)||Number(b.enabled)-Number(a.enabled)).map(item=>{
     const row=el('article');row.className='schedule-row';
     const identity=el('div');identity.className='schedule-identity';
     const cadence=item.timing.kind==='once'?'Once · '+label(item.timing):(item.cadence||item.timing.expression)+' · '+item.timing.timezone;
-    identity.append(el('h3',item.title),el('p',cadence));
-    const details=el('details');details.append(el('summary','Details'),el('p',[
-     hosts.find(h=>h.id===item.host)?.name||item.host,item.provider,item.model,item.singleton?'Singleton':'Overlap allowed',item.close_when_done?'Close when done':''
-    ].filter(Boolean).join(' · ')),el('p',item.path),el('p',label(item.timing)));identity.append(details);
+    const execution=item.execution,workflow=!!execution||!!item.latest_run?.workflow;
+    const host=hosts.find(h=>h.id===item.host)?.name||item.host;
+    const kind=el('strong');kind.className='schedule-kind';
+    row.dataset.kind=workflow?'workflow':'agent';
+    const details=el('details');
+    if(workflow){
+     kind.append(chain(-1),'Markov');
+     if(execution){
+      const targets=Object.entries(execution.targets);
+      kind.append(el('span',execution.profile+' v'+execution.revision+' · '+targets.length+' target'+(targets.length===1?'':'s')));
+      details.append(el('summary','Watch list'),el('p','Read only · '+(execution.notify==='exceptions'?'Exceptions wake Gordon':'Digest only')),
+       ...targets.map(([key,ticket])=>el('p',key+' · CC-'+ticket)));
+     }else details.append(el('summary','Details'),el('p','Read-only workflow'));
+    }else{
+     kind.append('Agent · '+item.provider,el('span',item.model||'Default model'));
+     const prompt=el('p',item.prompt);prompt.className='schedule-prompt';
+     details.append(el('summary','Details'),el('p',[item.singleton?'Singleton':'Overlap allowed',item.close_when_done?'Close when done':''].filter(Boolean).join(' · ')),el('p',item.path),el('p',label(item.timing)),prompt);
+    }
+    identity.append(kind,el('h3',item.title),el('p',[host,cadence].filter(Boolean).join(' · ')));
+    if(!workflow&&item.prompt){const preview=el('p',item.prompt.slice(0,160));preview.className='schedule-preview';identity.append(preview);}
+    identity.append(details);
     const next=el('div');next.className='schedule-fact';
     next.append(el('span','Next run'),el('strong',item.retired?'Retired':item.completed?'Completed':item.next_at!=null?time(item.next_at,item.timing.timezone):item.enabled?'Not scheduled':'Paused'));
     if(item.completed)next.title='The one-time launch was accepted. This does not confirm task completion.';
@@ -57,7 +87,9 @@ export class SchedulesWorkspace {
     else latest.append(el('strong','No runs yet'));
     const actions=el('div');actions.className='schedule-actions';
     actions.append(button('Run history',()=>void this.runs(item)));
-    if(!item.retired&&!item.latest_run?.workflow){
+    const recent=item.latest_run;
+    if(recent?.workflow)actions.prepend(button('View digest',()=>view(item,recent)));
+    if(!item.retired&&!workflow){
      const edit=button('Edit',()=>this.edit(item)),run=button('Run now…',()=>void this.change(item,'run')),retire=button('Retire…',()=>void this.change(item,'retire'));
      edit.disabled=this.pending.has(item.id);run.disabled=retire.disabled=edit.disabled||!!item.completed;
      actions.append(edit,run);
@@ -69,9 +101,9 @@ export class SchedulesWorkspace {
    }));
   }catch(e){if(seq===this.seq)this.status.textContent=String(e);}
  }
- private runBadge(r:Run){const chip=el('strong',runPhase(r));chip.className='schedule-run-phase';chip.dataset.phase=r.phase;return chip;}
+ private runBadge(r:Run){const chip=el('strong',result(r));chip.className='schedule-run-phase';chip.dataset.phase=r.phase;if(r.workflow?.digest.some(d=>d.exceptions.length||d.gaps.length))chip.dataset.attention='true';return chip;}
  private openAction(r:Run,feedback:HTMLElement){
-  if(r.phase!=='launched'||!r.launch_id||!r.window||!r.pane)return [];
+  if(r.workflow||r.phase!=='launched'||!r.launch_id||!r.window||!r.pane)return [];
   const open=button('Open agent',()=>{void (async()=>{
    open.disabled=true;feedback.textContent='Checking the original launch…';
    try{
@@ -92,8 +124,7 @@ export class SchedulesWorkspace {
    this.historyBody.replaceChildren(el('h3',item.title),feedback,...rows.map(r=>{
     const row=el('article');row.className='schedule-run';row.append(this.runBadge(r),el('p',time(r.due,item.timing.timezone)+(r.manual_id?' · Manual':' · Scheduled')),el('p',r.note),...this.openAction(r,feedback));
     if(r.workflow){
-     const receipt={...r,schedule:item.id,title:item.title,workflow:r.workflow,started:r.started??r.due,sequence:0};
-     row.append(button('Output & digest',()=>openWorkflow(receipt)));return row;
+     row.append(button('Output & digest',()=>view(item,r)));return row;
     }
     if(r.final_reply){
      const report=el('details'),reply=r.final_reply;

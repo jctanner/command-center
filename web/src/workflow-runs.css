@@ -44,3 +44,5 @@
 }
 
 .workflow-card[aria-current=true] {border-color:var(--cc-accent);background:var(--cc-accent-soft)}
+.workflow-view.has-digest .workflow-digest {max-height:none;flex:3;min-height:0}
+.workflow-view.has-digest .workflow-log {flex:0 1 18%;min-height:52px}
