@@ -1,3 +1,6 @@
+import {compactClient} from './layout';
+import {CommandMobile,type PhoneTab} from './command-mobile';
+import './command-mobile.css';
 import {Telemetry} from './telemetry';
 import {Capacity} from './capacity';
 import {previews,type DecisionImage} from './decision-images';
@@ -55,12 +58,15 @@ export class CommandWorkspace {
  private anchor=document.createComment('Agents');
  private main=el('div','','cmd-main');
  readonly orbit:CommandOrbit;
+ private mobile:CommandMobile;
+ private stage=el('div','','cmd-stage');
  private approvals:CommandApprovals;
  updateApprovals(cards:ApprovalCard[]){
   this.approvals.update(cards);this.updateCount();
  }
  private updateCount(){
   const n=this.approvals.count;
+  this.mobile.update(n+this.items.filter(d=>group(d)===0).length,false);
   this.toggle.textContent='Decisions · '+this.items.filter(d=>group(d)===0).length+(n?' · '+n+' blocked':'');
   this.toggle.classList.toggle('cmd-blocked',n>0);
   this.toggle.setAttribute('aria-label',n?'Toggle decisions · '+n+' blocked':'Toggle decisions');
@@ -107,6 +113,7 @@ export class CommandWorkspace {
    select();
   };
   bar.append(this.chats,this.toggle,this.history,live,this.wakes.toggle,this.telemetry.toggle,this.motion,button('Refresh',()=>{this.refresh();this.refreshQueue()}));
+  for(const b of [this.toggle,this.history,this.telemetry.toggle])b.classList.add('cmd-wide-action');
   this.toggle.setAttribute('aria-label','Toggle decisions');
   this.motion.title='Pause or resume Gordon';
   this.detail.className='cmd-brief';
@@ -117,11 +124,45 @@ export class CommandWorkspace {
   this.panel.append(heading,this.error,this.list,this.detail);
   this.panel.onclose=()=>{this.approvals.collapse();this.main.classList.remove('reviewing');this.syncOrbit()};
   this.main.append(this.orbit.element,this.capacity.toggle);
-  const stage=el('div','','cmd-stage');stage.append(this.main,this.telemetry.panel);
-  body.append(bar,stage);this.root.append(this.status,body,this.panel,this.wakes.dialog,this.capacity.dialog);
+  const stage=this.stage;stage.append(this.main,this.telemetry.panel);
+  this.mobile=new CommandMobile(this.root,tab=>this.phoneTab(tab),()=>this.layout());
+  this.orbit.element.addEventListener('click',e=>{
+   if(compactClient()&&!(e.target as Element).closest('button'))this.mobile.select('Gordon');
+  });
+  this.root.append(this.mobile.header);
+
+  body.append(bar,stage,this.mobile.nav);this.root.append(this.status,body,this.panel,this.wakes.dialog,this.capacity.dialog);
+ }
+ private phoneTab(tab:PhoneTab){
+  this.telemetry.show(tab==='Pulse');
+  if(tab!=='Decisions')this.approvals.collapse();
+  this.syncOrbit();
+ }
+ private layout(){
+  if(!this.visible)return;
+  this.signature=this.listSignature='';
+  this.telemetry.show(false);
+  if(compactClient()){
+   if(this.full)this.showHistory(false);
+   this.stage.before(this.orbit.element);
+   this.mobile.header.insertBefore(this.capacity.toggle,this.mobile.header.lastElementChild);
+   const reviewing=this.panel.open;
+   if(reviewing&&!this.list.hidden)this.panel.close();
+   this.stage.append(this.list);
+   this.list.hidden=false;
+   this.mobile.select(reviewing?'Decisions':'Chat');
+  }else{
+   delete this.root.dataset.phone;
+   this.mobile.collapse();
+   this.detail.before(this.list);
+   this.list.hidden=this.panel.open&&!this.detail.hidden;
+   this.mount(this.observedComposer);
+  }
+  this.render();
+  this.syncOrbit();
  }
  private syncOrbit(){
-  this.orbit.setVisible(this.visible&&!this.full&&!this.panel.open);
+  this.orbit.setVisible(this.visible&&!this.full&&!this.panel.open&&(!compactClient()||this.mobile.current!=='Pulse'));
  }
  private showHistory(value:boolean){
   const history=this.queue.querySelector<HTMLElement>('.agent-history');
@@ -138,7 +179,11 @@ export class CommandWorkspace {
   if(d){
    this.shelf=group(d);this.selected=d.id;this.render();
   }
-  this.list.hidden=!!d;this.detail.hidden=!d;
+  if(compactClient()){
+   this.mobile.select('Decisions');
+   if(!d){this.panel.close();return}
+  }
+  this.list.hidden=!!d&&!compactClient();this.detail.hidden=!d;
   this.back.hidden=!d;this.ask.hidden=!d||!this.active;
   this.error.textContent='';
   this.main.classList.add('reviewing');
@@ -150,7 +195,7 @@ export class CommandWorkspace {
   this.visible=value;
   clearInterval(this.timer);this.generation++;
   if(!value){
-   this.telemetry.show(false);this.capacity.dialog.close();this.wakes.dialog.close();
+   this.mobile.collapse();this.telemetry.show(false);this.capacity.dialog.close();this.wakes.dialog.close();
    this.panel.close();
    this.main.append(this.orbit.element,this.capacity.toggle);
    this.syncOrbit();
@@ -158,7 +203,13 @@ export class CommandWorkspace {
 
    return;
   }
-  this.main.prepend(this.queue);this.syncOrbit();
+  this.main.prepend(this.queue);
+  if(compactClient()){
+   this.shelf=0;
+   this.layout();
+   this.mobile.enter();
+  }else if(this.list.parentElement!==this.panel)this.layout();
+  this.syncOrbit();
   this.refresh();
   this.timer=window.setInterval(()=>{if(!document.hidden&&!this.busy){void this.load();void this.wakes.refresh();void this.capacity.refresh()}},12000);
  }
@@ -199,23 +250,26 @@ export class CommandWorkspace {
   }
   const active=!!form;
   const strip=this.capacity.toggle;
-  if(form){
+  if(compactClient()){
+   if(strip.parentElement!==this.mobile.header)this.mobile.header.insertBefore(strip,this.mobile.header.lastElementChild);
+  }else if(form){
    if(strip.parentElement!==form)form.prepend(strip);
   }else if(strip.parentElement!==this.main)this.main.append(strip);
   this.queue.hidden=!active;
   this.main.classList.toggle('has-chat',active);
   const history=form?.parentElement?.querySelector('.agent-history');
-  if(history){
+  if(!compactClient()&&history){
    if(history.previousElementSibling!==this.orbit.element)history.before(this.orbit.element);
-  }else if(this.orbit.element.parentElement!==this.main)this.main.append(this.orbit.element);
+  }else if(!compactClient()&&this.orbit.element.parentElement!==this.main)this.main.append(this.orbit.element);
   this.active=active;
   this.history.disabled=!active;
   if(!active&&this.full)this.showHistory(false);
-  this.ask.hidden=!active||!this.list.hidden;
+  this.ask.hidden=!active||this.detail.hidden;
  }
  private discuss(){
   const d=this.selectedBrief,input=this.queue.querySelector<HTMLTextAreaElement>('.agent-composer textarea');
   if(!d||!input||input.disabled||input.readOnly){this.error.textContent='Wait for the coordinator chat to be ready.';return}
+  if(compactClient())this.mobile.select('Chat');
   if(input.value.trim()){
    this.panel.close();this.status.textContent='Finish or save the current chat draft before starting a discussion.';
    input.focus();return;
@@ -239,9 +293,10 @@ export class CommandWorkspace {
    this.initialized=true;
    const previous=this.selectedBrief;
    this.items=items;this.render();
-   if(this.panel.open&&this.list.hidden&&previous&&previous.id!==this.selected)this.showDecisions();
+   if(compactClient())this.mobile.update(this.approvals.count+items.filter(d=>group(d)===0).length,true);
+   if(this.panel.open&&!this.detail.hidden&&previous&&previous.id!==this.selected)this.showDecisions();
    const input=this.queue.querySelector<HTMLTextAreaElement>('.agent-composer textarea');
-   if(fresh&&this.visible&&!this.full&&!document.hidden&&document.hasFocus()&&!this.busy&&
+   if(!compactClient()&&fresh&&this.visible&&!this.full&&!document.hidden&&document.hasFocus()&&!this.busy&&
       !document.querySelector('dialog[open]')&&!this.queue.querySelector('.agent-approval:not([hidden])')&&
       !input?.value&&!document.activeElement?.matches('input,select,textarea,[contenteditable]'))this.showDecisions(fresh);
   }catch{if(gen===this.generation&&request===this.request)this.status.textContent='Refresh failed. Check your connection.'}
@@ -256,7 +311,9 @@ export class CommandWorkspace {
   this.updateCount();
   this.list.replaceChildren(this.approvals.element);
   groups.forEach((label,index)=>{
-   const b=button(label+'  '+this.items.filter(d=>group(d)===index).length,()=>{
+   const count=this.items.filter(d=>group(d)===index).length;
+   const caption=compactClient()?['Open '+count,'In progress','Later','Done'][index]:label+'  '+count;
+   const b=button(caption,()=>{
     this.shelf=index;this.selected='';this.render();
    });
    b.setAttribute('aria-pressed',String(index===this.shelf));this.list.append(b);
@@ -265,11 +322,26 @@ export class CommandWorkspace {
   for(const d of rows){
    const b=button('',()=>this.showDecisions(d));
    b.append(el('small',d.brief.kind+' · '+time(d.updated_at)),el('span',d.brief.question));
-   if(d.brief.about)b.append(el('p',d.brief.about,'cmd-preview'));
-   b.setAttribute('aria-current',String(d===current));cards.append(b);
+   if(compactClient()&&d.brief.images?.length){
+    const card=el('div','','cmd-image-card');
+    card.append(b);
+    previews(card,this.panel,d.id,d.brief.images);
+    const footer=el('div','','cmd-review-link');
+    if(d.brief.recommended_index!=null)footer.append(el('span','Suggested · '+d.brief.options[d.brief.recommended_index]));
+    footer.append(button('Review ›',()=>this.showDecisions(d)));
+    card.append(footer);
+    cards.append(card);
+   }else if(d.brief.about)b.append(el('p',d.brief.about,'cmd-preview'));
+   b.setAttribute('aria-current',String(d===current));if(!b.parentElement)cards.append(b);
   }
   this.list.append(cards);
-  if(!rows.length)this.list.append(el('p',['No open decisions','No pending follow-up','Nothing deferred','No completed decisions'][this.shelf]));
+  if(!rows.length&&compactClient()&&!this.shelf){
+   const empty=el('div','','cmd-caught');
+   empty.append(el('strong','You’re caught up'),el('p','No decisions waiting for you.'),
+    button('Chat with Gordon',()=>this.mobile.select('Chat')),
+    button('See completed decisions',()=>{this.shelf=3;this.render()}));
+   this.list.append(empty);
+  }else if(!rows.length)this.list.append(el('p',['No open decisions','No pending follow-up','Nothing deferred','No completed decisions'][this.shelf]));
   this.selectedBrief=current;
   const signature=[this.shelf,current?.id,current?.revision,current?.status].join('/');
   if(this.signature===signature)return;
@@ -303,6 +375,11 @@ export class CommandWorkspace {
    if(b.request)this.detail.append(el('small','You asked'),el('p',b.request,'cmd-request'));
    this.detail.append(el('p',b.context),el('small',b.source,'cmd-source'));
   }
+  if(compactClient()){
+   const title=this.detail.querySelector('h2')!;
+   if(title.previousElementSibling?.classList.contains('cmd-label'))title.previousElementSibling.remove();
+   this.detail.firstChild?.after(title);
+  }
   previews(this.detail,this.panel,d.id,b.images);
   const rec=el('blockquote');rec.append(el('strong','Recommendation'),el('p',b.recommendation));this.detail.append(rec);
   if(d.answer)this.detail.append(el('strong','Answer'),el('p',d.answer));
@@ -330,6 +407,8 @@ export class CommandWorkspace {
    catch{history.append(el('p','History unavailable'))}
   };
   this.detail.append(history);
+  const actions=this.detail.querySelector('.cmd-actions');
+  if(compactClient()&&actions)this.detail.append(actions);
  }
  private compose(d:Decision){
   const choices=el('div','','cmd-options'),input=el('textarea'),actions=el('div','','cmd-actions');
@@ -339,11 +418,13 @@ export class CommandWorkspace {
   input.placeholder='Choose an option or write your own answer…';input.setAttribute('aria-label','Your answer');
   input.value=draft?.revision===d.revision?draft.text:'';
   const update=()=>{
+   if(compactClient())save.textContent=input.value==='Decline'?'Record decline':'Record answer';
    save.disabled=!input.value.trim();
    for(const b of choices.querySelectorAll('button'))b.setAttribute('aria-pressed',String(b.dataset.answer===input.value));
   };
   input.oninput=()=>{if(input.value)this.drafts.set(d.id,{revision:d.revision,text:input.value});else this.drafts.delete(d.id);update()};
   const choose=(option:string)=>{
+   if(option==='Decline'&&compactClient()){input.hidden=false;actions.querySelector('details')?.removeAttribute('open')}
    input.value=option;this.drafts.set(d.id,{revision:d.revision,text:option});update();
   };
   d.brief.options.forEach((option,i)=>{
@@ -367,7 +448,16 @@ export class CommandWorkspace {
   update();
   actions.append(save,button('Decline',()=>choose('Decline')),button('In 2 hours',()=>this.save(d,{action:'snooze',until:Math.floor(Date.now()/1000)+7200})),
    button('Tomorrow',()=>{const t=new Date();t.setDate(t.getDate()+1);t.setHours(9,0,0,0);void this.save(d,{action:'snooze',until:t.getTime()/1000})}));
-  this.detail.append(choices,input,actions,el('small','Records your choice. Enabled wakes may prompt a review. No tool approval.'));
+  if(compactClient()){
+   const write=button('Write your own answer',()=>{input.hidden=false;input.focus()});
+   input.hidden=!draft;
+   choices.addEventListener('click',e=>{if((e.target as Element).closest('button'))input.hidden=true});
+   const more=el('details');
+   more.append(el('summary','More'),...Array.from(actions.children).slice(1));
+   actions.prepend(more);
+   this.detail.append(choices,write);
+  }else this.detail.append(choices);
+  this.detail.append(input,actions,el('small','Records your choice. Enabled wakes may prompt a review. No tool approval.'));
  }
  private async save(d:Decision,change:object){
   if(this.busy)return;
@@ -386,7 +476,7 @@ export class CommandWorkspace {
    this.status.textContent=updated.status==='answered'?'Answer recorded for coordinator follow-up.':updated.status==='snoozed'?'Decision deferred.':'Decision reopened.';
    this.items=this.items.map(v=>v.id===d.id?updated:v);
    // A slow save must not redirect someone who already left this card.
-   if(this.selected===d.id&&this.panel.open&&this.list.hidden){
+   if(this.selected===d.id&&this.panel.open&&!this.detail.hidden){
     if(updated.status==='answered'){
      const index=this.items.findIndex(v=>v.id===d.id);
      const next=this.items.find((v,i)=>i>index&&v.status==='open')??this.items.find(v=>v.status==='open');
@@ -400,7 +490,7 @@ export class CommandWorkspace {
      }
     }
     if(updated.status!=='open'){
-     if(this.approvals.count)this.showDecisions();else this.panel.close();
+     if(this.approvals.count&&!compactClient())this.showDecisions();else this.panel.close();
      this.shelf=0;this.selected='';
     }else this.shelf=group(updated);
    }

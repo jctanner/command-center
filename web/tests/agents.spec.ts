@@ -325,7 +325,7 @@ while True:
     await route.fulfill({response,json:snapshot});
   });
   await page.goto(base+'/#/command');
-  await page.locator('.cmd-bar .cmd-blocked').click({timeout:20000});
+  await page.locator('.cmd-tabs').getByRole('button',{name:'Decisions'}).click({timeout:20000});
   const inbox=page.locator('.cmd-approvals');
   await inbox.getByRole('button',{name:/approval-fixture.*codex/}).click({timeout:15000});
   await expect(inbox.locator('pre')).toContainText('cargo test');

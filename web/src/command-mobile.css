@@ -1,0 +1,93 @@
+.cmd-phone-head,.cmd-tabs {display:none}
+.compact-client #app:has(#command-pane:not([hidden]):not([data-menu=spaces]))>header {display:none}
+.compact-client #command-pane {
+ .cmd-body {position:relative}
+ .cmd-phone-head,.cmd-tabs {display:flex;align-items:center;flex:none;background:var(--cc-bg)}
+ .cmd-phone-head {padding:env(safe-area-inset-top) 6px 0;gap:6px;border-bottom:1px solid var(--cc-border)}
+ &[data-menu=spaces] .cmd-phone-head {padding-top:0}
+ .cmd-phone-head strong {font-size:17px;margin-right:auto}
+ .cmd-phone-head button,.cmd-tabs button {min-width:44px;min-height:44px;border:0;background:none;padding:4px;font-size:18px}
+ .cmd-phone-head .capacity-strip {font-size:12px;border-radius:0;min-height:44px}
+ .capacity-cell {grid-template-columns:1fr auto;min-width:94px;max-width:138px;gap:3px 6px;font-size:12px}
+ .capacity-cell:not([data-primary]) {display:none}
+ .cmd-bar {display:none}
+ &[data-menu=options] .cmd-bar {display:flex;position:absolute;top:0;right:6px;z-index:4100;flex-wrap:wrap;width:min(350px,96%);padding:12px;background:var(--cc-surface);border:1px solid var(--cc-border);border-radius:12px;box-shadow:0 8px 40px #0006}
+ .cmd-bar button {display:block;min-height:44px;flex:auto;font-size:14px}
+ .cmd-bar button:nth-last-child(2)::before {content:none}
+ .cmd-bar button.cmd-wide-action {display:none}
+ .cmd-bar select {flex:1 0 100%;min-height:44px;font-size:16px}
+ .cmd-tabs {order:5;border-top:1px solid var(--cc-border);padding:4px 0 max(5px,env(safe-area-inset-bottom))}
+ .cmd-tabs button {position:relative;flex:1;display:grid;justify-items:center;gap:2px;font-size:13px;color:var(--cc-muted)}
+ .cmd-tabs button[aria-pressed=true] {color:var(--cc-accent);font-weight:bold}
+ .cmd-tabs svg {width:22px;height:22px;stroke:currentColor;stroke-width:1.7;fill:none;stroke-linejoin:round;stroke-linecap:round}
+ .cmd-tabs small {position:absolute;top:1px;left:calc(50% + 11px);background:var(--cc-yellow);color:var(--cc-bg);border-radius:12px;font:bold 12px/17px system-ui;min-width:17px;padding-inline:3px}
+ .cmd-stage {--chat-left:0px;--chat-right:0px;--chat-width:100%;flex-direction:column}
+ .cmd-stage>aside:not(.pulse) {overflow:auto;overscroll-behavior:contain;flex:1;padding:10px 14px 20px}
+ .cmd-stage>.pulse {position:static;flex:1;margin:0;width:100%;border:0;border-radius:0;padding-inline:15px}
+ .cmd-stage>.pulse .pulse-head button:last-child {display:none}
+ &:not([data-phone=Decisions]) .cmd-stage>aside:not(.pulse),
+ &:not([data-phone=Chat]) .cmd-main,
+ &[data-phone=Gordon] .cmd-stage,
+ &[data-phone=Pulse] .cmd-orbit {display:none}
+ .cmd-orbit {border-bottom:1px solid var(--cc-border)}
+ &:not([data-phone=Gordon]) .cmd-orbit {flex:none}
+ &:not([data-phone=Gordon]) .cmd-field {flex:none;height:66px}
+ &:not([data-phone=Gordon]) .cmd-butterfly::after {display:none}
+ .cmd-counts {font:12px/18px system-ui;letter-spacing:0;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;padding:1px 8px 6px}
+ .cmd-main #queue-pane {padding:0 12px 8px}
+ .cmd-main:not(.full-history) .agent-history {flex:1;max-height:none;mask-image:none;padding-top:10px}
+ .cmd-main:not(.full-history) .agent-message {font-size:16px;padding:8px;line-height:1.45}
+ .cmd-main:not(.full-history) .agent-message.user {padding:10px 14px}
+ .cmd-main .composer-input textarea {font-size:16px}
+ .cmd-main .composer-input button {touch-action:manipulation}
+ .cmd-main:has(.agent-approval:not([hidden])) {overflow:auto}
+ &:has(.cmd-main .agent-approval:not([hidden]))[data-phone=Chat] .cmd-orbit {display:none}
+ .cmd-phone-head .cmd-typing-badge {display:none}
+ &:has(.agent-composer textarea:focus) {
+  .cmd-tabs,.cmd-orbit,.capacity-strip {display:none}
+  .cmd-phone-head .cmd-typing-badge {display:block;color:var(--cc-accent);font-size:14px}
+ }
+ .cmd-stage>aside:not(.pulse)>button {background:none;min-height:44px;padding:4px 9px;border:0;border-radius:14px;font-size:14px}
+ .cmd-stage>aside:not(.pulse)>button[aria-pressed=true] {background:var(--cc-accent-soft);color:var(--cc-accent)}
+ .cmd-cards {gap:12px;margin-top:10px;grid-template-columns:minmax(0,1fr)}
+ .cmd-cards>button,.cmd-image-card {background:var(--cc-surface);border:1px solid var(--cc-border);border-radius:16px;overflow-wrap:anywhere}
+ .cmd-cards>button>span,.cmd-image-card>button>span {font-size:17px;font-weight:600}
+ .cmd-image-card>button {width:100%;background:none;border:0;padding-bottom:4px}
+ .cmd-review-link {display:flex;gap:6px;align-items:center;padding-left:14px}
+ .cmd-review-link span {white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--cc-muted);font-size:13px}
+ .cmd-review-link button {flex:none;background:none;border:0;margin-left:auto;color:var(--cc-accent);padding:8px 16px;min-height:44px}
+ .decision-previews {grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:8px 0}
+ .cmd-image-card .decision-previews {margin:6px 12px 0}
+ .decision-previews button {padding:4px;gap:2px}
+ .decision-previews span {font-size:13px;font-weight:400}
+ .decision-previews img {height:90px}
+ .cmd-caught {display:grid;justify-items:center;align-content:center;min-height:45dvh;text-align:center}
+ .cmd-caught strong {font-size:23px}
+ .cmd-caught button {margin:6px;min-height:44px;padding-inline:16px}
+ .cmd-caught button:first-of-type,.cmd-actions .cmd-primary {background:var(--cc-accent);color:var(--cc-bg)}
+ .cmd-approvals:not([hidden])~.cmd-caught {display:none}
+ .cmd-panel {position:fixed;box-sizing:border-box;inset:var(--compact-top,0px) 0 auto;margin:0;width:100%;height:var(--compact-height,100dvh);max-width:none;max-height:none;border:0;border-radius:0;padding:env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left)}
+ .cmd-panel-heading::before {display:none}
+ .cmd-panel-heading {padding:5px 12px;gap:6px}
+ .cmd-panel-heading button {min-height:44px;font-size:14px}
+ .cmd-panel-heading button:last-child {margin-left:auto}
+ .cmd-brief {flex:1;padding:14px 18px 0;scroll-padding-bottom:86px}
+ .cmd-actions {position:sticky;bottom:0;background:var(--cc-surface);border-top:1px solid var(--cc-border);padding:10px 0 max(10px,env(safe-area-inset-bottom));margin-top:10px;align-items:end}
+ .cmd-actions details {margin:0;flex:0 0 105px}
+ .cmd-actions summary,.cmd-actions button {font-size:15px;min-height:46px;border-radius:10px}
+ .cmd-actions summary {background:var(--cc-raised);padding:12px;text-align:center}
+ .cmd-actions button {width:100%}
+ .cmd-actions .cmd-primary {flex:1}
+ @media (max-height:500px) and (orientation:landscape) {
+  &:not([data-phone=Gordon]) .cmd-orbit {display:none}
+  .cmd-tabs {padding-block:0 env(safe-area-inset-bottom)}
+  .cmd-tabs button {display:flex;justify-content:center;gap:8px}
+  .cmd-tabs small {position:static}
+  &:has(.agent-composer textarea:focus) .cmd-phone-head {display:none}
+ }
+}
+.compact-client #command-pane {
+ .cmd-options+button {min-height:44px;margin:10px 0}
+ .cmd-brief .cmd-actions .cmd-primary {margin:0}
+ .cmd-cards .cmd-image-card>button:first-child {padding:14px 16px 4px}
+}

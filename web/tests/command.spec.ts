@@ -61,17 +61,16 @@ test('Command keeps human choices across coordinator changes without sending age
  await page.setViewportSize({width:393,height:852});
  await page.screenshot({path:'/tmp/cc-command-phone.png'});
  expect(await pane.evaluate(e=>e.scrollWidth<=e.clientWidth)).toBe(true);
+ await pane.getByText('More',{exact:true}).click();
  await pane.getByText('Tomorrow',{exact:true}).click();
  await expect(pane.locator('dialog.cmd-panel')).toBeHidden();
- await pane.getByRole('button',{name:'Toggle decisions'}).click();
- await pane.getByText(/Later +1/).click();
+ await pane.getByText('Later',{exact:true}).click();
  await pane.locator('.cmd-cards button').first().click();
  await pane.getByText('Reopen now').click();
  await input.fill('Keep A with the extra hold');
  await pane.getByText('Record answer',{exact:true}).click();
  await expect(pane.locator('dialog.cmd-panel')).toBeHidden();
- await pane.getByRole('button',{name:'Toggle decisions'}).click();
- await pane.getByText(/In progress +1/).click();
+ await pane.getByText('In progress',{exact:true}).click();
  await pane.locator('.cmd-cards button').first().click();
  await expect(pane.getByText('Keep A with the extra hold')).toBeVisible();
  const [d]=cli('list');expect(d.status).toBe('answered');
@@ -79,7 +78,7 @@ test('Command keeps human choices across coordinator changes without sending age
  expect(mutations.filter(p=>p.includes('/decisions'))).toHaveLength(3);
  expect(mutations.some(p=>/outbox|message|approval/.test(p))).toBe(false);
  save({id,actor:'coordinator.claude',revision:4,action:'apply',evidence:'Updated cut verified'});
- await page.reload();await pane.getByRole('button',{name:'Toggle decisions'}).click();await pane.getByText(/Completed +1/).click();await pane.locator('.cmd-cards button').first().click();
+ await page.reload();await pane.locator('.cmd-tabs').getByText('Decisions').click();await pane.getByText('Done',{exact:true}).click();await pane.locator('.cmd-cards button').first().click();
  await expect(pane.getByText('Updated cut verified')).toBeVisible();
  expect(cli('history',id)).toHaveLength(5);
  await expect(pane.getByRole('textbox')).toHaveCount(0);
@@ -111,6 +110,7 @@ test('confirmed answers advance in inbox order, wrap to saved drafts and close o
  await expect(input).toHaveValue('');
  await expect(record).toBeDisabled();
  await page.setViewportSize({width:393,height:852});
+ await panel.getByText('Write your own answer').click();
  await input.fill('Third answer');
  await record.click();
  await expect(panel.getByRole('heading')).toHaveText(questions[0]);
@@ -118,7 +118,7 @@ test('confirmed answers advance in inbox order, wrap to saved drafts and close o
  await expect(panel).not.toHaveAttribute('data-closed','yes');
  await record.click();
  await expect(panel).toBeHidden();
- await expect(page.getByRole('button',{name:'Toggle decisions'})).toContainText('Decisions · 0');
+ await expect(page.locator('.cmd-caught')).toBeVisible();
 });
 
 test('a revised proposal cannot silently consume a stale draft',async({page})=>{
@@ -211,7 +211,7 @@ test('Command hosts native and ACP chats, keeps worker drafts and refuses replac
  await expect(pane.locator('canvas')).toBeVisible();
  await expect(composer).toHaveValue('');
  const scrollback=pane.locator('.agent-history');
- for(const [width,height,min,max] of [[1440,900,120,140],[3840,2160,650,850],[2560,1440,350,450],[393,852,120,140]]){
+ for(const [width,height,min,max] of [[1440,900,120,140],[3840,2160,650,850],[2560,1440,350,450],[393,852,340,700]]){
   await page.setViewportSize({width,height});
   const wake=scrollback.locator('[data-message-id=batch]');
   await expect(wake.locator(':scope > details > summary')).toContainText('3 events · CC-73 replied, CC-139 needs approval, release.cut answered · Acknowledged');
@@ -243,12 +243,12 @@ test('Command hosts native and ACP chats, keeps worker drafts and refuses replac
  await page.locator('#show-command').click();
  await expect(composer).toHaveValue(new RegExp(id));
  await page.setViewportSize({width:393,height:852});
- await expect(page.locator('#workspace-nav')).toBeVisible();
+ await expect(page.locator('.cmd-tabs')).toBeVisible();
  await expect(composer).toBeInViewport();
  const box=await composer.boundingBox();
- expect(box!.y+box!.height).toBeGreaterThan(805);
+ expect(box!.y+box!.height).toBeGreaterThan(735);
  await page.screenshot({path:'/tmp/cc219-phone.png'});
- await pane.getByRole('button',{name:'Toggle decisions'}).click();
+ await pane.locator('.cmd-tabs').getByText('Decisions').click();
  await pane.locator('.cmd-cards button').filter({hasText:brief.question}).click();
  await expect(pane.getByText(brief.recommendation)).toBeVisible();
  await pane.getByText('Discuss',{exact:true}).click();
@@ -490,11 +490,12 @@ test('Command wake controls require selection, show pending review and keep paus
  expect(await modal.evaluate(d=>d.scrollWidth<=d.clientWidth)).toBe(true);
  await page.screenshot({path:'/tmp/cc233-wakes-phone.png'});
  await modal.getByText('Close',{exact:true}).click();
+ await page.getByRole('button',{name:'Command options'}).click();
  await expect(page.locator('.cmd-wake-toggle')).toHaveText('Wakes · 1');
  await expect(page.locator('.cmd-wake-toggle')).toHaveAccessibleName('Wakes · Paused · 1 pending');
  await expect(page.locator('.cmd-wake-toggle')).toHaveAttribute('title',/Paused · 1 selected .*Last wake/);
  await expect(page.locator('.cmd-bar')).not.toContainText('Last wake');
- await assertToolbar();
+ await expect(page.locator('.cmd-wake-toggle')).toBeInViewport();
  await page.setViewportSize({width:1920,height:2160});
  await expect(page.locator('.cmd-bar')).not.toContainText('Last wake');
  await assertToolbar();
@@ -768,8 +769,10 @@ test('capacity strip beside Gordon keeps the input centered and collapses on pho
   const strip=page.locator('.capacity-strip'),cells=strip.locator('.capacity-cell:visible');
   await expect(cells).toHaveCount(width===1920?3:1);
   const bounds=(await strip.boundingBox())!;
-  expect(bounds.x+bounds.width).toBeLessThanOrEqual(box.x);
-  expect(Math.abs(bounds.y+bounds.height-box.y-box.height)).toBeLessThan(8);
+  if(width===1920){
+   expect(bounds.x+bounds.width).toBeLessThanOrEqual(box.x);
+   expect(Math.abs(bounds.y+bounds.height-box.y-box.height)).toBeLessThan(8);
+  }else expect(bounds.y).toBeLessThan(60);
   expect(await strip.evaluate(e=>e.scrollWidth-e.clientWidth)).toBeLessThanOrEqual(1);
   const tight=cells.filter({hasText:'Claude 5h'});
   await expect(tight).toHaveAttribute('data-level','watch');
@@ -793,16 +796,17 @@ test('capacity strip beside Gordon keeps the input centered and collapses on pho
   await expect(strip).toBeInViewport();
   await expect(strip).toHaveCount(1);
   const meter=(await strip.boundingBox())!,composer=(await input.boundingBox())!;
-  expect(meter.x+meter.width).toBeLessThanOrEqual(composer.x);
+  if(width===1920)expect(meter.x+meter.width).toBeLessThanOrEqual(composer.x);
+  else await expect(input).toBeHidden();
   await strip.click({timeout:3000});
   await expect(page.getByRole('dialog',{name:'Provider capacity'})).toBeVisible();
   await page.keyboard.press('Escape');
   const full=pulse.getByRole('button',{name:/Full history/}),close=pulse.getByText('Close',{exact:true});
-  expect(Math.abs((await full.boundingBox())!.y-(await close.boundingBox())!.y)).toBeLessThan(3);
+  if(width===1920)expect(Math.abs((await full.boundingBox())!.y-(await close.boundingBox())!.y)).toBeLessThan(3);
   await full.click();
   await expect(page.locator('.timeline canvas')).toHaveCount(6);
   await page.keyboard.press('Escape');
-  await close.click();
+  if(width===1920)await close.click();else await page.locator('.cmd-tabs').getByText('Chat').click();
   await page.setViewportSize({width,height});
   if(process.env.CAP_SHOT){
    console.log(width,box);
@@ -972,9 +976,17 @@ test('Pulse preserves the Command input rectangle across scaled desktops and pho
   await page.setViewportSize({width,height:width===390?844:Math.round(width*(width>1920 ? 0.5625 : 1.125))});
   await checkEdges(width);
   if(width===1536||width===390)await input.locator('textarea').fill('A multiline draft\n'.repeat(6));
+  if(width===390)await input.locator('textarea').blur();
   const before=await input.boundingBox();
   await toggle.click();
   await expect(panel.locator('canvas')).toHaveCount(5);
+  if(width===390){
+   await expect(input).toBeHidden();
+   await page.locator('.cmd-tabs').getByText('Chat').click();
+   await expect(input.locator('textarea')).toHaveValue('A multiline draft\n'.repeat(6));
+   await checkEdges(width);
+   continue;
+  }
   expect(await input.boundingBox(),String(width)).toEqual(before);
   await checkEdges(width);
   if(width===1920){
@@ -988,4 +1000,110 @@ test('Pulse preserves the Command input rectangle across scaled desktops and pho
   expect(await input.boundingBox()).toEqual(before);
   await checkEdges(width);
  }
+});
+
+test.describe('touch navigation',()=>{
+ test.use({hasTouch:true});
+for(const [width,height] of [[390,844],[430,932],[844,390]])test('mobile Command tabs and decisions at '+width,async({page})=>{
+ await page.setViewportSize({width,height});
+ const at=Math.floor(Date.now()/1000);
+ const item=(name:string,n:number)=>({id:'item'+n,session:'$0',session_name:'work',window:'@'+n,window_name:name,pane:'%'+n,project:'/fixture',agent:'pi',prompt:'Live agent',context:'',status:'live',attention:{instance:'process-'+n},activity:{state:n>5?'working':'ready',source:'pi_bridge',observed_at:at}});
+ const gordon={...item('CC-coordinator.claude',0),agent:'claude',acp:{broker:'broker',instance:'broker-instance'}};
+ const items=[gordon,...Array.from({length:8},(_,i)=>item('Worker '+i,i+1))];
+ await page.route('**/api/v1/queue',r=>r.fulfill({json:{checked_at:at,hosts:[{id:'fixture',name:'Machine',connection_revision:'rev',items}]}}));
+ await page.route('**/acp/broker/events?*',()=>{});
+ await page.route('**/acp/broker?*',r=>r.fulfill({json:{state:'ready',instance:'broker-instance',messages:[
+  {role:'assistant',text:'The first cut runs 90 seconds. I’ll ask for a shorter version to compare.'},
+  {role:'user',text:'What changed since lunch?'},
+  {role:'assistant',text:'The shorter cut is ready. It keeps the walkthrough and drops the setup. There are two previews to compare.'},
+  {role:'user',text:'Which would you pick?'},
+  {role:'assistant',text:'Cut A. It gets to the product in five seconds. Save the longer setup for the docs.'}
+ ].map((m,i)=>({...m,id:'m'+i})),tools:[],receipts:[],permissions:[],activity:gordon.activity,read_state:gordon.attention}}));
+ await page.route('**/command/capacity',r=>r.fulfill({json:{at,sources:[{provider:'claude',key:'test',alias:'',machine:'Machine',agents:[],windows:[{pool:'claude',minutes:300,at,used_percent:72,resets_at:at+4500}]}]}}));
+ const images=['Cut A · 0:45','Cut B · 1:30'].map((title,i)=>({title,alt:title,snapshot:{sha256:String(i).repeat(64),width:320,height:180}}));
+ const decisions=['Which cut should we use for the demo?','Should the hourly report pause on weekends?'].map((question,i)=>({
+  id:randomUUID(),actor:'Gordon',revision:1,status:'open',updated_at:at-240,brief:{question,kind:'review',about:i?'Weekend runs have been quiet for a month.':'The short cut gets straight to the product. The longer one shows the setup first.',context:'Both options are ready.',source:'Review',options:i?['Pause','Keep running']:['Lead with the walkthrough','Include the setup'],recommendation:i?'Pause':'Cut A for the homepage.',recommended_index:0,images:i?[]:images}
+ }));
+ await page.route('**/decisions/*/images/*',r=>r.fulfill({contentType:'image/svg+xml',body:`<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180"><rect width="320" height="180" fill="#17415c"/><text x="20" y="55" fill="#9ce6ff" font-size="18">STUDIO</text><text x="20" y="112" fill="white" font-size="30">${r.request().url().includes('00000000')?'Quick tour':'Getting started'}</text></svg>`}));
+ const posts:string[]=[];
+ await page.route('**/api/v1/decisions',r=>{
+  if(r.request().method()==='GET')return r.fulfill({json:decisions});
+  const {id,answer}=r.request().postDataJSON();posts.push(answer);
+  const d=decisions.find(v=>v.id===id)!;Object.assign(d,{answer,status:'answered',revision:2});
+  return r.fulfill({json:d});
+ });
+ const shot=async(name:string)=>{
+  await page.waitForTimeout(300);
+  if(process.env.MOBILE_SHOTS)await page.screenshot({path:resolve(process.env.MOBILE_SHOTS,width+'-'+name+'.png')});
+  expect(await page.locator('#command-pane').evaluate(e=>e.scrollWidth<=e.clientWidth)).toBe(true);
+ };
+ await page.goto(base+'/#/command');
+ const nav=page.locator('.cmd-tabs'),tab=(name:string)=>nav.getByRole('button',{name,exact:true});
+ const review=page.locator('.cmd-panel'),composer=page.getByLabel('Message to ACP agent');
+ await expect(tab('Decisions')).toHaveAttribute('aria-pressed','true');
+ await expect(page.locator('.cmd-cards')).toBeVisible();
+ await expect(page.locator('.cmd-butterfly')).toHaveCount(8);
+ if(width<height)await expect(page.locator('.cmd-field')).toHaveCSS('height','66px');
+ await shot('inbox');
+ await page.getByRole('button',{name:/Enlarge Cut A/}).click();
+ await expect(page.locator('.decision-lightbox')).toBeVisible();await page.keyboard.press('Escape');
+ await page.getByText(decisions[0].brief.question,{exact:true}).first().click();
+ await expect(review).toBeVisible();
+ await review.getByText('Lead with the walkthrough').click();
+ await shot('review');
+ expect(posts).toEqual([]);
+ await review.getByText('Record answer').click();
+ await expect(review.getByRole('heading')).toHaveText(decisions[1].brief.question);
+ await review.locator('.cmd-options').getByText('Pause',{exact:true}).click();await review.getByText('Record answer').click();
+ await expect(page.getByText('You’re caught up')).toBeVisible();
+ expect(posts).toEqual(['Lead with the walkthrough','Pause']);await shot('empty');
+ await page.reload();
+ await expect(tab('Chat')).toHaveAttribute('aria-pressed','true');
+ await expect(composer).toBeVisible();
+ await expect.poll(async()=> (await page.locator('.cmd-main .agent-history').boundingBox())!.height).toBeGreaterThan(width>height?155:400);
+ await shot('chat');
+ await composer.fill('Could we cut the setup?');
+ await expect(nav).toBeHidden();
+ await page.evaluate(h=>{
+  Object.defineProperty(visualViewport,'height',{configurable:true,value:h});
+  visualViewport!.dispatchEvent(new Event('resize'));
+ },Math.round(height*.61));
+ await expect(composer).toBeInViewport();
+ await expect.poll(async()=>{const box=(await composer.boundingBox())!;return box.y+box.height}).toBeLessThan(height*.61+1);
+ await shot('typing');
+ await composer.blur();
+ await page.evaluate(()=>{
+  Reflect.deleteProperty(visualViewport!,'height');
+  visualViewport!.dispatchEvent(new Event('resize'));
+ });
+ await tab('Gordon').click();await expect(page.locator('.cmd-field')).toBeVisible();
+ await shot('orbit');
+ await tab('Pulse').click();await expect(page.locator('.pulse')).toBeVisible();await expect(composer).toBeHidden();
+ await tab('Chat').click();await expect(composer).toHaveValue('Could we cut the setup?');
+ // Newly arrived reviews must badge the tab without stealing a draft.
+ decisions[0].status='open';decisions[0].revision++;
+ await page.getByRole('button',{name:'Command options'}).click();
+ await page.locator('.cmd-bar').getByText('Refresh',{exact:true}).click();
+ await expect(tab('Decisions').locator('small')).toHaveText('1');
+ await expect(tab('Chat')).toHaveAttribute('aria-pressed','true');
+ await expect(composer).toHaveValue('Could we cut the setup?');
+ await composer.focus();
+ if(width<height){
+  await page.locator('.cmd-typing-badge').tap({timeout:2500});
+  await expect(tab('Decisions')).toHaveAttribute('aria-pressed','true',{timeout:1500});
+  await tab('Chat').click();
+  await composer.focus();
+ }
+ const sent:string[]=[];
+ await page.route('**/acp/broker',r=>{
+  if(r.request().method()!=='POST')return r.fallback();
+  const body=r.request().postDataJSON();sent.push(body.text);
+  return r.fulfill({json:{id:body.id,state:'submitted'}});
+ });
+ await page.locator('.cmd-main').getByRole('button',{name:'Send message',exact:true}).tap({timeout:2500});
+ await expect.poll(()=>sent,{timeout:1500}).toEqual(['Could we cut the setup?']);
+ await composer.blur();
+ await page.getByRole('button',{name:'Workspaces',exact:true}).click();
+ await expect(page.locator('#show-queue')).toBeVisible();
+});
 });

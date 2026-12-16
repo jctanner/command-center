@@ -178,6 +178,10 @@ export class CommandOrbit {
   this.workflows?.paint(still?0:step,compact,halfWidth,halfHeight);
   const limit=Math.max(0,this.width/2-60);
   const flights=Array.from(this.flights.values());
+  // Keep the eye clear on the short phone strip. Retain each swarm's
+  // phase, depth, event endpoint and agent target on either side.
+  const band=this.element.closest('#command-pane[data-phone]:not([data-phone=Gordon])');
+  let slot=0;
   for(const flight of flights){
    const {agent,button,shared}=flight;
    const orbit=shared?.orbit??flight.orbit;
@@ -192,7 +196,18 @@ export class CommandOrbit {
    };
    const rx=radius(halfWidth,orbit.width,.29+.30*orbit.width+.41*age);
    const ry=radius(halfHeight,orbit.height,.06+.79*orbit.height+.15*age);
-   const {x,y,z}=projectOrbit(orbit,flight.phase,flight.time,rx,ry);
+   const projected=projectOrbit(orbit,flight.phase,flight.time,rx,ry);
+   const z=projected.z;
+   let {x,y}=projected;
+   if(band){
+    const side=slot%2;
+    const lanes=Math.ceil((flights.length-side)/2);
+    const fraction=(Math.floor(slot/2)+.5)/lanes;
+    const spread=Math.max(0,this.width/2-54);
+    x=(side?1:-1)*(38+fraction*spread)+Math.sin(flight.phase)*4;
+    y=Math.cos(flight.phase)*9;
+    slot++;
+   }
    positions.set(flight.id,{x,y,z});
    const lead=button.disabled?0:1.8;
    flight.forecast=projectOrbit(orbit,flight.phase+lead*orbit.velocity,flight.time+lead,rx,ry);

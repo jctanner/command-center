@@ -150,6 +150,7 @@ for(const [width,height] of [[1920,2160],[3840,2160],[390,844]]){
   await page.clock.resume();
   await page.route('**/api/v1/schedules',r=>r.fulfill({json:[{id:schedule,title,latest_run:run,timing:{kind:'cron',expression:'5 * * * *',timezone:'America/New_York'}}]}));
   await page.route('**/api/v1/schedules/*/runs',r=>r.fulfill({json:[{...replay[1],started:active.started,ended}]}));
+  if(width===390)await page.getByRole('button',{name:'Workspaces',exact:true}).click();
   await page.locator('#show-schedules').click();
   await page.getByRole('button',{name:'Run history'}).click();
   await page.getByRole('button',{name:'Output & digest'}).click();
