@@ -29,6 +29,7 @@ mod slack;
 mod slack_inbox;
 mod slack_send;
 mod slack_state;
+mod telemetry;
 mod terminal;
 pub mod tmux;
 mod tmux_management;
@@ -160,9 +161,10 @@ impl From<anyhow::Error> for ApiError {
 
 pub fn start_scheduler(state: Arc<AppState>) -> tokio::task::JoinHandle<()> {
     let wakes = wakes::worker(state.clone());
+    let telemetry = telemetry::worker(state.clone());
     let schedules = schedules::worker(state);
     tokio::spawn(async move {
-        let _ = tokio::join!(wakes, schedules);
+        let _ = tokio::join!(wakes, schedules, telemetry);
     })
 }
 pub fn router(state: Arc<AppState>, web_dir: std::path::PathBuf) -> Router {
@@ -172,6 +174,7 @@ pub fn router(state: Arc<AppState>, web_dir: std::path::PathBuf) -> Router {
         .merge(signals::routes())
         .merge(wakes::routes())
         .merge(capacity::routes())
+        .route("/api/v1/command/telemetry", get(telemetry::read))
         .route(
             "/api/v1/hosts/{host}/agents/question",
             post(questions::answer),

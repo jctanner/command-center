@@ -32,7 +32,7 @@ fn now() -> u64 {
 fn revision() -> String {
     uuid::Uuid::new_v4().to_string()
 }
-const STATUSES: [&str; 6] = [
+pub(crate) const STATUSES: [&str; 6] = [
     "backlog",
     "ready",
     "in_progress",
@@ -187,6 +187,7 @@ impl Board {
             "Board database schema is newer than this backend"
         );
         db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS tickets(id TEXT NOT NULL UNIQUE, version TEXT NOT NULL, data TEXT NOT NULL); CREATE TABLE IF NOT EXISTS ticket_deletions(id TEXT PRIMARY KEY, revision TEXT NOT NULL, deleted_at INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS agent_cards(scope TEXT PRIMARY KEY, revision INTEGER NOT NULL, name TEXT NOT NULL, notes TEXT NOT NULL); CREATE TABLE IF NOT EXISTS agent_outbox(seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, scope TEXT NOT NULL, phase TEXT NOT NULL, revision INTEGER NOT NULL, data TEXT NOT NULL); CREATE INDEX IF NOT EXISTS agent_outbox_scope ON agent_outbox(scope,seq); CREATE TABLE IF NOT EXISTS agent_restarts(id TEXT PRIMARY KEY,data TEXT NOT NULL); CREATE TABLE IF NOT EXISTS agent_mode_switches(id TEXT PRIMARY KEY,data TEXT NOT NULL); UPDATE agent_outbox SET phase='uncertain', revision=revision+1, data=json_set(data,'$.status','uncertain','$.revision',revision+1,'$.note','Backend restarted during submission; delivery is uncertain. No retry was made.') WHERE phase='submitting';")?;
+        db.execute_batch(include_str!("ticket_history.sql"))?;
         crate::signals::init(&db)?;
         if version < 2 {
             db.execute_batch("BEGIN IMMEDIATE; ALTER TABLE agent_cards ADD COLUMN color TEXT NOT NULL DEFAULT ''; ALTER TABLE agent_cards ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0 CHECK(pinned IN (0,1)); PRAGMA user_version=2; COMMIT;")?;
@@ -509,6 +510,18 @@ fn valid(b: &Change) -> bool {
         && !b.context.path.chars().any(char::is_control)
         && !b.description.contains('\0')
 }
+async fn ticket_history(
+    State(s): State<Arc<AppState>>,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, ApiError> {
+    s.board.with(move|c|{
+ let ticket=load(c,&id)?;
+ let mut q=c.prepare("SELECT seq,revision,at,kind,previous,current FROM ticket_history WHERE ticket=? ORDER BY seq").map_err(db_error)?;
+ let events=q.query_map([id],|r|Ok(json!({"sequence":r.get::<_,i64>(0)?,"revision":r.get::<_,String>(1)?,"at":r.get::<_,i64>(2)?,"kind":r.get::<_,String>(3)?,"from":r.get::<_,Option<String>>(4)?,"to":r.get::<_,Option<String>>(5)?}))).map_err(db_error)?.collect::<Result<Vec<_>,_>>().map_err(db_error)?;
+ Ok(Json(json!({"created_at":ticket.created_at,"events":events})))
+ }).await
+}
+
 pub(crate) fn routes() -> Router<Arc<AppState>> {
     Router::new()
         .route("/api/v1/board/activity", get(activity))
@@ -517,6 +530,7 @@ pub(crate) fn routes() -> Router<Arc<AppState>> {
             "/api/v1/board/tickets/{id}",
             get(detail).delete(delete_ticket),
         )
+        .route("/api/v1/board/tickets/{id}/history", get(ticket_history))
         .route("/api/v1/board/tickets/{id}/move", post(move_ticket))
         .route("/api/v1/board/tickets/{id}/prepare", post(prepare))
         .route("/api/v1/board/tickets/{id}/launch", post(start))

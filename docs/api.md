@@ -211,3 +211,7 @@ POST `/hosts/{host}/acp/prepare` with `connection_revision`, `path` and `provide
 ## Pinned agent ordering
 
 GET/PUT `/settings/agents` reads/saves shared manual/activity preference and opaque pinned-card positions with optimistic revisions. Default manual order is independent of activity; hidden members must be retained when reordering. No agent input/control occurs. See [ordering behavior and contract](reference/agent-card-ordering.md).
+
+### Command telemetry
+
+See [Pulse and the activity timeline](reference/command-telemetry.md) for read-only combined history at `GET /api/v1/command/telemetry` and the per-ticket sequence at `GET /api/v1/board/tickets/{id}/history`.

@@ -1292,6 +1292,352 @@
         }
       }
     },
+    "/board/tickets/{id}/history": {
+      "get": {
+        "operationId": "ticketHistory",
+        "summary": "Read ticket transitions in sequence order",
+        "description": "UTC seconds. A baseline observes a pre-existing ticket without inventing its prior moves. Created includes the initial state. Every subsequent change of column has its own event. Deleted tickets are unavailable.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/UUID"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "created_at": {
+                      "type": "integer"
+                    },
+                    "events": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "sequence": {
+                            "type": "integer"
+                          },
+                          "revision": {
+                            "type": "string"
+                          },
+                          "at": {
+                            "type": "integer"
+                          },
+                          "kind": {
+                            "enum": [
+                              "baseline",
+                              "created",
+                              "moved"
+                            ]
+                          },
+                          "from": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "to": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "sequence",
+                          "revision",
+                          "at",
+                          "kind",
+                          "from",
+                          "to"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "created_at",
+                    "events"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/command/telemetry": {
+      "get": {
+        "operationId": "commandTelemetry",
+        "summary": "Combined numeric history for Pulse and the timeline",
+        "description": "Unix seconds. New York reporting days. Minute buckets for 1h, hourly for 24h and 7d, daily otherwise. Counts and move matrix follow states. Snapshots are isolated [timestamp,counts] observations. Activity is peak live/working. Active agent-minutes and token deltas follow models. Measured counts comparable agent-minutes. Quota is minimum remaining percentage for Claude weekly, Codex weekly, Claude 5h and Codex 5h, in order. Reset arrays follow the same order. Null means unavailable. Health durations are seconds.",
+        "parameters": [
+          {
+            "name": "range",
+            "in": "query",
+            "schema": {
+              "enum": [
+                "1h",
+                "24h",
+                "7d",
+                "30d",
+                "90d",
+                "180d",
+                "2y"
+              ],
+              "default": "30d"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "at": {
+                      "type": "integer"
+                    },
+                    "start": {
+                      "type": "integer"
+                    },
+                    "range": {
+                      "type": "string"
+                    },
+                    "states": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "minItems": 6,
+                      "maxItems": 6
+                    },
+                    "models": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "minItems": 8,
+                      "maxItems": 8
+                    },
+                    "buckets": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "at": {
+                            "type": "integer"
+                          },
+                          "counts": {
+                            "type": [
+                              "array",
+                              "null"
+                            ],
+                            "items": {
+                              "type": "integer"
+                            },
+                            "minItems": 6,
+                            "maxItems": 6
+                          },
+                          "created": {
+                            "type": "integer"
+                          },
+                          "closed": {
+                            "type": "integer"
+                          },
+                          "reopened": {
+                            "type": "integer"
+                          },
+                          "removed": {
+                            "type": "integer"
+                          },
+                          "moves": {
+                            "type": "array",
+                            "items": {
+                              "type": "array",
+                              "items": {
+                                "type": "integer"
+                              },
+                              "minItems": 6,
+                              "maxItems": 6
+                            },
+                            "minItems": 6,
+                            "maxItems": 6
+                          },
+                          "usage": {
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "properties": {
+                              "hosts": {
+                                "type": "integer"
+                              },
+                              "missing_hosts": {
+                                "type": "integer"
+                              },
+                              "minutes": {
+                                "type": "integer"
+                              },
+                              "live": {
+                                "type": "integer"
+                              },
+                              "working": {
+                                "type": "integer"
+                              },
+                              "active": {
+                                "type": "array",
+                                "items": {
+                                  "type": "integer"
+                                },
+                                "minItems": 8,
+                                "maxItems": 8
+                              },
+                              "tokens": {
+                                "type": "array",
+                                "items": {
+                                  "type": "integer"
+                                },
+                                "minItems": 8,
+                                "maxItems": 8
+                              },
+                              "measured_working": {
+                                "description": "Working agent-minutes with a comparable session counter and unchanged model family, in models order. Earlier samples contribute no coverage evidence.",
+                                "type": "array",
+                                "items": {"type": "integer", "minimum": 0},
+                                "minItems": 8,
+                                "maxItems": 8
+                              },
+                              "measured": {
+                                "type": "integer"
+                              },
+                              "quota": {
+                                "type": "array",
+                                "items": {
+                                  "type": [
+                                    "number",
+                                    "null"
+                                  ]
+                                },
+                                "minItems": 4,
+                                "maxItems": 4
+                              },
+                              "resets": {
+                                "type": "array",
+                                "items": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "integer"
+                                  }
+                                },
+                                "minItems": 4,
+                                "maxItems": 4
+                              }
+                            },
+                            "required": [
+                              "hosts",
+                              "missing_hosts",
+                              "minutes",
+                              "live",
+                              "working",
+                              "active",
+                              "tokens",
+                              "measured",
+                              "quota",
+                              "resets"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "at",
+                          "counts",
+                          "created",
+                          "closed",
+                          "reopened",
+                          "removed",
+                          "moves",
+                          "usage"
+                        ]
+                      }
+                    },
+                    "snapshots": {
+                      "type": "array",
+                      "items": {
+                        "type": "array",
+                        "prefixItems": [
+                          {
+                            "type": "integer"
+                          },
+                          {
+                            "type": "array",
+                            "items": {
+                              "type": "integer"
+                            },
+                            "minItems": 6,
+                            "maxItems": 6
+                          }
+                        ]
+                      }
+                    },
+                    "health": {
+                      "type": "object",
+                      "properties": {
+                        "median": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ]
+                        },
+                        "completed": {
+                          "type": "integer"
+                        },
+                        "returns": {
+                          "type": "integer"
+                        },
+                        "reviews": {
+                          "type": "integer"
+                        },
+                        "blocked": {
+                          "type": "integer"
+                        },
+                        "intervals": {
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "median",
+                        "completed",
+                        "returns",
+                        "reviews",
+                        "blocked",
+                        "intervals"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "at",
+                    "start",
+                    "range",
+                    "states",
+                    "models",
+                    "buckets",
+                    "snapshots",
+                    "health"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/board/tickets/{id}/move": {
       "post": {
         "operationId": "moveTicket",

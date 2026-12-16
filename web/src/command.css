@@ -33,8 +33,11 @@
 #command-pane .cmd-main:not(.full-history) .queue-chat-tabbar,
 #command-pane .cmd-main:not(.full-history) .queue-chat-header {display:none}
 #command-pane .cmd-main:not(.full-history) .queue-detail {background:none;border:0;padding:0;align-items:stretch;gap:5px}
-#command-pane .cmd-main:not(.full-history) .queue-detail>:not(.cmd-orbit,.acp-integrated-chat),
-#command-pane .cmd-main:not(.full-history) .acp-integrated-chat>:not(.cmd-orbit) {width:min(100%,800px);margin-inline:auto}
+@media(width<1100px){
+ .cmd-stage {--chat-left:80px;--chat-right:0px;--chat-width:calc(100% - var(--chat-left))}
+}
+#command-pane .cmd-main:not(.full-history) .queue-detail>:not(.cmd-orbit,.acp-integrated-chat,.agent-composer),
+#command-pane .cmd-main:not(.full-history) .acp-integrated-chat>:not(.cmd-orbit,.agent-composer) {width:var(--chat-width);margin-inline:var(--chat-left) var(--chat-right)}
 #command-pane .cmd-main:not(.full-history) .agent-history {flex:0 1 auto;max-height:min(17dvh,130px);padding:4px 0;scrollbar-width:thin;mask-image:linear-gradient(transparent,#000 7px)}
 @media (min-width:721px) and (min-height:900px) {
  #command-pane .cmd-main:not(.full-history) .agent-history {max-height:min(38dvh,50dvh - 320px)}
@@ -249,4 +252,15 @@
 .schedule-report>div,.schedule-report>pre {
  white-space:pre-wrap;overflow-wrap:anywhere;max-height:40dvh;overflow:auto;
  padding:8px;margin:4px 0;font:inherit;color:var(--cc-text);text-align:left
+}
+
+/* Use the transcript's exact edges for the second grid track. */
+#command-pane .cmd-main:not(.full-history) form.agent-composer:has(>.capacity-strip) {
+ grid-template-columns:calc(var(--chat-left) - 14px) var(--chat-width);
+ column-gap:14px
+}
+@media(width<1100px){
+ #command-pane .cmd-main:not(.full-history) form.agent-composer:has(>.capacity-strip) {
+  grid-template-columns:74px var(--chat-width);column-gap:6px
+ }
 }

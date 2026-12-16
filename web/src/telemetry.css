@@ -1,0 +1,77 @@
+#header-clock {cursor:pointer}
+#header-clock:hover {color:var(--cc-accent)}
+.cmd-stage {--pulse-width:clamp(330px,50vw - 432px,470px);display:flex;min-height:0;min-width:0;flex:1;position:relative}
+.pulse,.timeline {color:var(--cc-text);background:var(--cc-surface);border:1px solid var(--cc-border);border-radius:14px;box-sizing:border-box;font:14px/1.45 system-ui; font-variant-numeric:tabular-nums;overscroll-behavior:contain;overflow:auto}
+.pulse {position:absolute;inset:0 0 var(--composer-clearance,72px) auto;z-index:3000;width:var(--pulse-width);margin:0 16px 14px 0;padding:0 19px 18px}
+.timeline {width:calc(100vw - 44px);height:calc(100dvh - 44px);max-width:2100px;max-height:none;padding:0 24px 22px;margin:auto}
+.timeline::backdrop {background:#040910aa}
+.pulse-head,.pulse-controls,.pulse-row {display:flex;align-items:center;gap:10px}
+.pulse-row {justify-content:space-between;flex-wrap:wrap}
+.pulse-row b {font-weight:600}
+.pulse-head {position:sticky;top:0;z-index:2;background:var(--cc-surface);padding:14px 0}
+.pulse-head strong {font-size:21px;margin-right:auto;letter-spacing:-.03em}
+.pulse-head select {background:var(--cc-raised);border:1px solid var(--cc-border);color:inherit;font:inherit;padding:7px;border-radius:7px}
+.pulse-head button,.pulse-controls button {padding:7px 12px}
+.pulse small,.timeline small {display:block;font-size:12px;color:var(--cc-muted)}
+.pulse .pulse-head {padding:10px 0;gap:7px;flex-wrap:nowrap}
+.pulse .pulse-head button {padding:6px 8px;white-space:nowrap;font-size:13px}
+.pulse .pulse-head button[aria-haspopup] {background:transparent;border-color:transparent;color:var(--cc-accent)}
+.pulse .pulse-head button[aria-haspopup]:hover {background:var(--cc-accent-soft)}
+.pulse-summary {padding:6px 0}
+@media(width<360px){.pulse .pulse-head small {display:none}}
+/* The transcript and input share one pair of gutters even with Pulse closed.
+   On scaled desktops let the left meter gutter contract before the chat. */
+@media(width>=1100px){
+ .cmd-stage {
+  --chat-right:max(50% - 400px,var(--pulse-width) + 16px);
+  --chat-left:clamp(230px,100% - var(--chat-right) - 800px,var(--chat-right));
+  --chat-width:calc(100% - var(--chat-left) - var(--chat-right));
+  --orbit-offset:calc(var(--chat-right) - var(--chat-left));
+ }
+ .cmd-stage:has(.pulse:not([hidden])) {--dock:calc(var(--pulse-width) + 16px)}
+ .cmd-stage .cmd-orbit,.cmd-stage .cmd-main:not(.has-chat)::after {
+  margin-right:var(--dock,var(--orbit-offset));
+  margin-left:max(0px,calc(var(--dock,0px) - var(--orbit-offset)))
+ }
+ .cmd-stage:has(.pulse:not([hidden])) .full-history :is(.queue-detail,.acp-integrated-chat)>:not(.acp-integrated-chat,.agent-composer) {
+  margin-right:var(--dock);max-width:calc(100% - var(--dock))
+ }
+}
+@media(width>=1100px){
+ .cmd-stage:not(:has(.full-history)) .pulse {bottom:0}
+}
+.pulse-summary .pulse-row {font-size:22px;font-weight:650;margin-bottom:4px}
+.pulse-summary b {color:var(--cc-accent);font:12px system-ui;background:var(--cc-accent-soft);padding:4px 8px;border-radius:6px}
+.pulse-grid {display:grid;grid-template-columns:minmax(0,1fr) clamp(330px,24vw,490px);align-items:start;gap:22px}
+.timeline .pulse-charts,.pulse-side {background:var(--cc-bg);border:1px solid var(--cc-border);padding:16px 22px;border-radius:12px;min-width:0}
+.pulse-side {position:sticky;top:76px;max-height:calc(100dvh - 160px);overflow:auto}
+.pulse-details strong {display:block;font-size:16px;border-top:1px solid var(--cc-border);margin:15px 0 7px;padding-top:14px}
+.pulse-details strong:first-child {margin-top:0;padding-top:0;border:0;font-size:20px}
+.pulse-details .pulse-row,.pulse-health .pulse-row {margin-block:7px}
+.pulse-model span:before,.pulse-legend span:before {content:'';display:inline-block;width:9px;height:9px;background:var(--series);border-radius:2px;margin-right:5px}
+.pulse-legend {display:flex;flex-wrap:wrap;gap:5px 13px;color:var(--cc-muted);font-size:12px;margin:6px 0}
+.pulse-plot,.pulse-health {border-top:1px solid var(--cc-border);padding:14px 0 10px;margin-top:8px}
+.pulse-plot canvas {width:100%;height:clamp(108px,7dvh,150px);display:block}
+.pulse-wrap {position:relative}
+.pulse-wrap canvas {height:clamp(134px,9dvh,215px);cursor:crosshair}
+.pulse-cursor {position:absolute;top:5px;bottom:25px;width:1px;background:var(--cc-text);box-shadow:0 0 0 5px color-mix(in srgb,var(--cc-text) 7%,transparent);pointer-events:none}
+.pulse-controls {margin:8px 0 18px}
+.pulse-controls input {flex:1;min-width:0;accent-color:var(--cc-accent)}
+.pulse-controls b {min-width:170px}
+@media(width<1100px){
+ .pulse {margin:0 6px 6px;max-width:calc(100% - 12px)}
+ .pulse-grid {grid-template-columns:1fr}
+ .pulse-side {position:static;max-height:none}
+}
+@media(width<740px){
+ .timeline {width:100vw;height:100dvh;border:0;border-radius:0;padding:0 10px 16px}
+ .pulse-head,.pulse-controls {flex-wrap:wrap;gap:5px}
+ .pulse-head strong{font-size:17px}
+ .timeline .pulse-head strong {flex-basis:100%}
+ .timeline .pulse-charts,.pulse-side {padding:10px}
+ .pulse-controls b {flex-basis:100%;text-align:center}
+ .pulse {width:100%;padding-inline:12px}
+}
+.pulse-details summary {cursor:pointer;color:var(--cc-accent);padding-top:12px}
+.pulse-plot .pulse-row button {font-size:12px;padding:4px 10px}
+.pulse-health>small,.pulse-plot>small {margin-top:6px}

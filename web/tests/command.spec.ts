@@ -871,3 +871,121 @@ test('weekly headroom outlives a short idle gap but never its reset or age limit
  await refresh();
  await expect(weekly).toHaveAttribute('title',/stale.*observed 0m ago/);
 });
+
+test('Pulse and clock open synchronized numeric history on desktop and mobile',async({page,request})=>{
+ const api=base+'/api/v1/',id=randomUUID(),path=api+'board/tickets/'+id;
+ const post=(url:string,data:object)=>request.post(url,{headers:{Origin:base},data});
+ let t=await (await post(api+'board/tickets',{id,title:'Private title',description:'',priority:'normal',status:'review',checklist:[],context:{}})).json();
+ for(const status of ['done','backlog']){
+  const res=await post(path+'/move',{status,revision:t.revision});expect(res.ok()).toBeTruthy();t=await res.json();
+ }
+ expect((await (await request.get(path+'/history')).json()).events.map((x:any)=>x.to)).toEqual(['review','done','backlog']);
+ const report=await (await request.get(api+'command/telemetry')).json();
+ expect(JSON.stringify(report)).not.toContain('Private title');
+ expect(report.buckets.at(-1).reopened).toBeGreaterThan(0);
+ expect(report.buckets.at(-1).counts[0]).toBeGreaterThan(0);
+ expect((await request.get(api+'command/telemetry?range=invalid')).status()).toBe(400);
+ await page.setViewportSize({width:1920,height:2160});
+ await page.goto(base+'/#/command');
+ const pulse=page.locator('.pulse'),timeline=page.locator('.timeline');
+ await page.getByRole('button',{name:'Pulse',exact:true}).click();
+ await expect(pulse.locator('canvas')).toHaveCount(5);
+ await expect(pulse.locator('.capacity-strip')).toHaveCount(0);
+ await expect(pulse.getByText('Lowest allowance left')).toBeVisible();
+ await pulse.locator('.pulse-head').getByRole('button',{name:/Full history/}).click();
+ await expect(timeline.locator('canvas')).toHaveCount(6);
+ await expect(timeline.locator('.pulse-details')).toContainText('Review → Done');
+ await timeline.getByLabel('Time range').selectOption('7d');
+ await expect(timeline.locator('input')).toHaveAttribute('max','167');
+ await timeline.locator('input').press('ArrowLeft');
+ await expect(timeline.locator('input')).toHaveValue('166');
+ await expect(timeline.locator('.pulse-cursor')).toHaveCount(6);
+ await page.keyboard.press('Escape');
+ await pulse.getByText('Close',{exact:true}).click();
+ await expect(page.locator('.cmd-main .capacity-strip')).toHaveCount(1);
+ await page.locator('#header-clock').press('Enter');
+ await expect(timeline).toBeVisible();
+ await page.setViewportSize({width:390,height:844});
+ await expect(timeline.locator('canvas')).toHaveCount(6);
+ expect(await timeline.evaluate(n=>n.scrollWidth-n.clientWidth)).toBeLessThan(2);
+ await timeline.getByText('Close',{exact:true}).click();
+ await page.getByRole('button',{name:'Pulse',exact:true}).click();
+ await expect(pulse.locator('canvas')).toHaveCount(5);
+ expect(await pulse.evaluate(n=>n.scrollWidth-n.clientWidth)).toBeLessThan(2);
+});
+
+test('Timeline rescales active flow and separates a measured zero from missing counters',async({page})=>{
+ await page.route('**/command/telemetry?*',async route=>{
+  const data=await (await route.fetch()).json();
+  const b=data.buckets.at(-1);
+  b.counts=[14,3,14,0,1,171];
+  b.usage={minutes:1,live:2,working:2,missing_hosts:0,measured:1,
+   active:[1,0,1,0,0,0,0,0],tokens:Array(8).fill(0),measured_working:[0,0,1,0,0,0,0,0],
+   resets:[[],[],[],[]],quota:[null,null,null,null]};
+  await route.fulfill({json:data});
+ });
+ await page.goto(base+'/#/command');
+ await page.locator('#header-clock').click();
+ const dialog=page.locator('.timeline'),plot=dialog.locator('.pulse-plot').last();
+ await expect(dialog.locator('.pulse-health')).toContainText('Collecting since');
+ await expect(dialog.getByText('Open (backup) · right axis')).toBeVisible();
+ await expect(dialog.locator('.pulse-side')).toContainText('Incomplete token coverage for Claude · Opus.');
+ await expect(dialog.locator('.pulse-model').filter({hasText:'Claude'})).toContainText('1 min / —');
+ await expect(dialog.locator('.pulse-model').filter({hasText:'pi · GLM'})).toContainText('1 min / 0');
+ const done=plot.getByText('Done',{exact:true});
+ await expect(done).toBeHidden();
+ const pixels=()=>plot.locator('canvas').evaluate(n=>(n as HTMLCanvasElement).toDataURL());
+ const active=await pixels();
+ await plot.getByText('Show Done').click();
+ await expect(done).toBeVisible();
+ expect(await pixels()).not.toBe(active);
+ await plot.getByText('Hide Done').click();
+ await expect(done).toBeHidden();
+ expect(await pixels()).toBe(active);
+});
+
+test('Pulse preserves the Command input rectangle across scaled desktops and phone',async({page})=>{
+ const at=Math.floor(Date.now()/1000);
+ const item={session:'$0',window:'@1',pane:'%1',id:'target',project:'/fixture',window_name:'CC-coordinator.pi',agent:'pi',status:'live',context:'',prompt:'',activity:{state:'ready',source:'pi_bridge',observed_at:at},attention:{instance:'coordinator'}};
+ await page.route('**/api/v1/queue',r=>r.fulfill({json:{hosts:[{id:'fixture',name:'Machine',connection_revision:'rev',items:[item]}]}}));
+ await page.route('**/agents/conversation?*',r=>r.fulfill({json:{instance:'coordinator',provider:'pi',context:'',conversations:[],messages:Array.from({length:80},(_,i)=>({id:String(i),role:'assistant',text:'A long discussion. '.repeat(24)})),association:'process',selected:'fixture',send_available:true,message_token:'test'}}));
+ let release!:()=>void;
+ const ready=new Promise<void>(resolve=>{release=resolve});
+ await page.route('**/api/v1/command/capacity',async r=>{
+  await ready;
+  await r.fulfill({json:{at,sources:[{provider:'claude',key:'test',alias:'',machine:'Machine',agents:[],windows:[300,10080].map(minutes=>({pool:'claude',minutes,at,used_percent:42,resets_at:at+4500}))}]}});
+ });
+ await page.goto(base+'/#/command');
+ const input=page.locator('.cmd-main .composer-input'),panel=page.locator('.pulse'),toggle=page.getByRole('button',{name:'Pulse',exact:true});
+ await expect(input).toBeVisible();
+ const checkEdges=async(width:number)=>{
+  const transcript=(await page.locator('.cmd-main .agent-history').boundingBox())!;
+  const composer=(await input.boundingBox())!;
+  expect(Math.abs(transcript.x-composer.x),'left edge at '+width).toBeLessThan(1);
+  expect(Math.abs(transcript.x+transcript.width-composer.x-composer.width),'right edge at '+width).toBeLessThan(1);
+  if(width>=1100){
+   const orbit=(await page.locator('.cmd-orbit').boundingBox())!;
+   expect(Math.abs(orbit.x+orbit.width/2-composer.x-composer.width/2),'orb center at '+width).toBeLessThan(1);
+  }
+ };
+ for(const width of [1920,3840,3072,2560,1890,1820,1707,1536,1440,1280,1100,1024,390]){
+  await page.setViewportSize({width,height:width===390?844:Math.round(width*(width>1920 ? 0.5625 : 1.125))});
+  await checkEdges(width);
+  if(width===1536||width===390)await input.locator('textarea').fill('A multiline draft\n'.repeat(6));
+  const before=await input.boundingBox();
+  await toggle.click();
+  await expect(panel.locator('canvas')).toHaveCount(5);
+  expect(await input.boundingBox(),String(width)).toEqual(before);
+  await checkEdges(width);
+  if(width===1920){
+   release();
+   await expect(page.locator('.capacity-cell:visible')).toHaveCount(2);
+   expect(await input.boundingBox()).toEqual(before);
+  }
+  const box=(await panel.boundingBox())!;
+  expect(before!.x+before!.width<=box.x||before!.y>=box.y+box.height,String(width)).toBe(true);
+  await toggle.click();
+  expect(await input.boundingBox()).toEqual(before);
+  await checkEdges(width);
+ }
+});

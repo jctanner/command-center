@@ -1,3 +1,4 @@
+import {Telemetry} from './telemetry';
 import {Capacity} from './capacity';
 import {previews,type DecisionImage} from './decision-images';
 import {CommandApprovals,type ApprovalCard} from './command-approvals';
@@ -35,6 +36,15 @@ const group=(d:Decision)=>d.status==='open'?0:d.status==='answered'?1:d.status==
 
 export class CommandWorkspace {
  private capacity=new Capacity();
+ private telemetry=new Telemetry();
+ private observedComposer:HTMLFormElement|null=null;
+ private composerSize=new ResizeObserver(()=>{
+  const form=this.observedComposer;
+  if(!form?.isConnected)return;
+  const stage=this.main.parentElement!;
+  const clearance=stage.getBoundingClientRect().bottom-form.getBoundingClientRect().top;
+  stage.style.setProperty('--composer-clearance',Math.ceil(clearance)+'px');
+ });
  private wakes=new CommandWakes();
  private root=document.getElementById('command-pane')!;
  private list=el('aside');
@@ -96,7 +106,7 @@ export class CommandWorkspace {
    try{localStorage.setItem('cc.command.coordinator',this.preferred)}catch{}
    select();
   };
-  bar.append(this.chats,this.toggle,this.history,live,this.wakes.toggle,this.motion,button('Refresh',()=>{this.refresh();this.refreshQueue()}));
+  bar.append(this.chats,this.toggle,this.history,live,this.wakes.toggle,this.telemetry.toggle,this.motion,button('Refresh',()=>{this.refresh();this.refreshQueue()}));
   this.toggle.setAttribute('aria-label','Toggle decisions');
   this.motion.title='Pause or resume Gordon';
   this.detail.className='cmd-brief';
@@ -107,7 +117,8 @@ export class CommandWorkspace {
   this.panel.append(heading,this.error,this.list,this.detail);
   this.panel.onclose=()=>{this.approvals.collapse();this.main.classList.remove('reviewing');this.syncOrbit()};
   this.main.append(this.orbit.element,this.capacity.toggle);
-  body.append(bar,this.main);this.root.append(this.status,body,this.panel,this.wakes.dialog,this.capacity.dialog);
+  const stage=el('div','','cmd-stage');stage.append(this.main,this.telemetry.panel);
+  body.append(bar,stage);this.root.append(this.status,body,this.panel,this.wakes.dialog,this.capacity.dialog);
  }
  private syncOrbit(){
   this.orbit.setVisible(this.visible&&!this.full&&!this.panel.open);
@@ -139,7 +150,7 @@ export class CommandWorkspace {
   this.visible=value;
   clearInterval(this.timer);this.generation++;
   if(!value){
-   this.capacity.dialog.close();this.wakes.dialog.close();
+   this.telemetry.show(false);this.capacity.dialog.close();this.wakes.dialog.close();
    this.panel.close();
    this.main.append(this.orbit.element,this.capacity.toggle);
    this.syncOrbit();
@@ -180,6 +191,12 @@ export class CommandWorkspace {
   return current;
  }
  mount(form:HTMLFormElement|null){
+  if(form!==this.observedComposer){
+   this.composerSize.disconnect();
+   this.observedComposer=form;
+   if(form)this.composerSize.observe(form,{box:'border-box'});
+   else this.main.parentElement?.style.removeProperty('--composer-clearance');
+  }
   const active=!!form;
   const strip=this.capacity.toggle;
   if(form){

@@ -1,0 +1,7 @@
+# 0257 Command telemetry
+
+CC-dev 2026-12-15. Record ticket transitions, validated count snapshots, combined numeric activity, token and quota history. Command Pulse and timeline with New York reporting days. Verify and deploy.
+
+Deployed C opening D. Same-transaction Board triggers and baseline, ticket history route, minute sampler and hourly/daily rollups, validated point snapshots, Pulse and clock timeline. See docs/reference/command-telemetry.md. No token import or persistent identity cursors. Lowest remaining fresh allowance per supported pool. Missing and partial history are expected. The mobile inspector follows the charts.
+
+The initial Playwright run caught a sampler shutdown hang. Subscribed to the existing shutdown signal and repeated successfully. cargo fmt --check, cargo clippy --all-targets, cargo test --lib (145 with loopback), release and web builds, six tests.test_openapi cases with release binary, tests.test_telemetry_backups and 21 Command Playwright tests passed. ./RESTART.sh verified four paths and unchanged pane processes. Applied telemetry_backups.py after migration. Checked combined counts and multiple minute observations. Refined mobile meters, tick labels and backup details, reran six focused browser cases and published hashed assets and index without another restart. Checked live desktop and phone widths. Sent Gordon the five private screenshot paths and scope notes. No commit requested.

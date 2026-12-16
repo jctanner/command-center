@@ -448,6 +448,35 @@ pub(crate) async fn snapshot(State(state): State<Arc<AppState>>) -> Json<Snapsho
     Json(hydrate(&state, snapshot).await)
 }
 impl Snapshot {
+    pub(crate) fn observe_metrics(
+        &self,
+        tracker: &mut crate::telemetry::Tracker,
+    ) -> crate::telemetry::Sample {
+        let mut sample = crate::telemetry::Sample::default();
+        tracker.begin();
+        for h in &self.hosts {
+            sample.missing_hosts += u64::from(h.error.is_some() || h.limited);
+            if h.error.is_some() {
+                continue;
+            }
+            sample.hosts += 1;
+            for i in &h.items {
+                if i.linked
+                    && i.activity.state != AgentState::Disconnected
+                    && !i.attention.instance.is_empty()
+                {
+                    tracker.observe(
+                        &mut sample,
+                        &h.connection_revision,
+                        &i.agent,
+                        i.activity.state == AgentState::Working,
+                        &i.token_metrics,
+                    );
+                }
+            }
+        }
+        sample
+    }
     pub(crate) fn capacity_agents(&self) -> Vec<(String, String, String, String, Value)> {
         let mut rows = vec![];
         for h in &self.hosts {

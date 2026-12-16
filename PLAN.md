@@ -8,7 +8,14 @@ Read [AGENTS.md](AGENTS.md) and the [work ledger](docs/work-ledger.md) before st
 - [Milestone 0001: maintainable project records](docs/milestones/0001-maintainable-project-records.md) — complete.
 
 ## Active work
+- [Task 0262: Pulse transcript alignment](docs/tasks/done/0262-pulse-alignment.md) — deployed.
+- [Task 0261: Stable Pulse composer](docs/tasks/done/0261-pulse-composer.md) — deployed.
+- [Task 0260: Compact Pulse header](docs/tasks/done/0260-pulse-header.md) — deployed.
 - [Task 0259: CC-203 chat links](docs/tasks/done/0259-chat-links.md) — deployed.
+- [Task 0258: Pulse readability and token coverage](docs/tasks/done/0258-pulse-coverage.md) — deployed.
+- [Task 0257: Command telemetry](docs/tasks/done/0257-command-telemetry.md) — deployed.
+- [Task 0256: Telemetry mockup revisions](docs/tasks/done/0256-telemetry-review.md) — designs ready.
+- [Task 0255: Telemetry design](docs/tasks/done/0255-telemetry-design.md) — initial designs ready for review.
 - [Task 0254: Capacity freshness and source duplicates](docs/tasks/done/0254-capacity-age.md) — deployed.
 - [Task 0253: Scheduled final reports](docs/tasks/done/0253-scheduled-reports.md) — deployed.
 - [Task 0252: Codex short window investigation](docs/tasks/done/0252-short-window.md) — complete.

@@ -124,6 +124,36 @@ fn db(_: rusqlite::Error) -> ApiError {
 async fn sources(s: &Arc<AppState>, probe: bool) -> BTreeMap<String, Source> {
     from_snapshot(s, probe, &queue::snapshot(State(s.clone())).await.0).await
 }
+pub(crate) async fn history_windows(
+    s: &Arc<AppState>,
+    snapshot: &queue::Snapshot,
+    at: u64,
+) -> Vec<(usize, f64, u64)> {
+    let mut result = vec![];
+    for source in from_snapshot(s, true, snapshot).await.into_values() {
+        let mut latest = BTreeMap::new();
+        for w in source.windows {
+            let idx = match (w.pool.as_str(), w.minutes) {
+                ("seven_day", 10080) => 0,
+                ("codex", 10080) => 1,
+                ("five_hour", 300) => 2,
+                ("codex", 300) => 3,
+                _ => continue,
+            };
+            if latest.get(&idx).is_none_or(|old: &Window| old.at < w.at) {
+                latest.insert(idx, w);
+            }
+        }
+        for (idx, w) in latest {
+            if w.resets_at.is_none_or(|r| r > at)
+                && at.saturating_sub(w.at) <= 3600.max(w.minutes * 6)
+            {
+                result.push((idx, 100. - w.used_percent, w.resets_at.unwrap_or(0)));
+            }
+        }
+    }
+    result
+}
 async fn from_snapshot(
     s: &Arc<AppState>,
     probe: bool,

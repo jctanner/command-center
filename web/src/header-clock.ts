@@ -10,7 +10,7 @@ export function startHeaderClock(element: HTMLTimeElement) {
     date.textContent = now.toLocaleDateString(undefined, {weekday:'short', month:'short', day:'numeric'});
     time.textContent = now.toLocaleTimeString(undefined, {hour:'numeric', minute:'2-digit'});
     element.dateTime = now.toISOString();
-    element.title = now.toLocaleString(undefined, {dateStyle:'full', timeStyle:'long'});
+    element.title = 'Open activity timeline · '+now.toLocaleString(undefined, {dateStyle:'full', timeStyle:'long'});
     element.setAttribute('aria-label', element.title);
     timer = setTimeout(update, 60000 - (Date.now() % 60000));
   }
