@@ -251,3 +251,81 @@ fn baseline_past_request_without_current_decision_is_not_a_new_objection() {
         .push(json!({"id":3,"revision":1,"verdict":"changes_requested"}));
     assert_eq!(take(&mut c, &v).digest[0].exceptions, ["review_received"]);
 }
+
+#[test]
+fn submitted_state_and_opinion_are_distinct_from_policy_and_head() {
+    let mut c = fixture(true);
+    let mut v = report(0);
+    let row = &mut v["rows"][0];
+    row["commits"] = json!([{"head":"aa111111","at":FIRST-6000,"author":"dev"}]);
+    row["review_decision"] = json!("changes_requested");
+    row["reviews"] = json!([
+        {"id":6371899698u64,"revision":1,"verdict":"approved","head":"c9843fe","author":"Owner","at":FIRST-5000},
+        {"id":14,"revision":2,"verdict":"commented","head":"aa111111","author":"owner","at":FIRST-3900},
+        {"id":15,"revision":1,"verdict":"changes_requested","author":"other","at":FIRST-6000}
+    ]);
+    let r = take(&mut c, &v);
+    let e = &r.digest[0];
+    let reviewer = &e.reviewers["owner"];
+    assert_eq!(reviewer.latest.as_ref().unwrap().id, 14);
+    assert_eq!(
+        reviewer.opinion.as_ref().unwrap().head.as_deref(),
+        Some("c9843fe")
+    );
+    assert_eq!(e.exceptions, ["changes_requested"]);
+    assert_eq!(e.activity.len(), 1);
+    assert_eq!(e.activity[0].author.as_deref(), Some("owner"));
+    v["slot"] = json!(FIRST + 3600);
+    v["rows"][0]["reviews"][0]["verdict"] = json!("dismissed");
+    let r = take(&mut c, &v);
+    assert!(matches!(
+        r.digest[0].reviewers["owner"]
+            .opinion
+            .as_ref()
+            .unwrap()
+            .verdict,
+        Verdict::Dismissed
+    ));
+    assert!(!r.event_recorded);
+}
+
+#[test]
+fn known_items_do_not_hide_new_revisions_and_only_exceptions_wake() {
+    let c = Connection::open_in_memory().unwrap();
+    let mut profile: Value = serde_json::from_slice(PROFILE).unwrap();
+    profile["known"] = json!({"sample-a":["changes_requested/aa111111","comment/7/1"]});
+    setup(&c, serde_json::from_value(profile).unwrap(), FIRST).unwrap();
+    crate::wakes::tests::bind_replay(&c);
+    let mut c = c;
+    let mut v = report(0);
+    let a = &mut v["rows"][0];
+    a["commits"] = json!([{"head":"aa111111","at":FIRST-8000,"author":"dev"}]);
+    a["comments"] = json!([{"id":7,"revision":1,"author":"team","at":FIRST-300}]);
+    a["review_decision"] = json!("changes_requested");
+    let r = take(&mut c, &v);
+    assert!(r.digest[0].activity.is_empty());
+    assert!(!r.event_recorded);
+    v["slot"] = json!(FIRST + 3600);
+    let a = &mut v["rows"][0];
+    a["head"] = json!("bb222222");
+    a["commits"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"head":"bb222222","at":FIRST+45,"author":"dev"}));
+    a["comments"][0]["revision"] = json!(2);
+    a["comments"][0]["updated"] = json!(FIRST + 120);
+    let r = take(&mut c, &v);
+    assert_eq!(r.digest[0].activity[0].key, "commit/bb222222");
+    assert_eq!(r.digest[0].activity[1].key, "comment/7/2");
+    assert!(!r.event_recorded);
+    v["slot"] = json!(FIRST + 7200);
+    v["rows"][0]["reviews"] = json!([{"id":8,"revision":2,"at":FIRST+4000,"verdict":"changes_requested","head":"bb222222","author":"owner"}]);
+    let r = take(&mut c, &v);
+    assert!(r.event_recorded);
+    assert_eq!(r.digest[0].exceptions, ["reviewer_requested_changes"]);
+    v["slot"] = json!(FIRST + 10800);
+    let r = take(&mut c, &v);
+    assert!(r.digest[0].activity.is_empty());
+    assert!(!r.event_recorded);
+    assert_eq!(count(&c), 1);
+}

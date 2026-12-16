@@ -9,7 +9,7 @@ Read [AGENTS.md](AGENTS.md) and the [work ledger](docs/work-ledger.md) before st
 
 ## Active work
 - [Task 0281: Mobile Command deployment](docs/tasks/done/0281-mobile-release.md) — verified on four access paths.
-- [Task 0280: CC-204 review coverage](docs/tasks/pending/0280-pr-review-coverage.md) — backlog for Markov migration.
+- [Task 0280: CC-204 review coverage](docs/tasks/done/0280-pr-review-coverage.md) — isolated checks completed.
 - [Task 0279: Mobile Command tabs](docs/tasks/done/0279-mobile-command-tabs.md) — deployed.
 - [Task 0278: Mobile Command round two](docs/tasks/done/0278-mobile-command-round-two.md) — bottom tabs and short orbit.
 - [Task 0277: Mobile Command design](docs/tasks/done/0277-mobile-command.md) — [three options](docs/plans/0006-mobile-command.md), refined in 0278.

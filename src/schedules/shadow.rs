@@ -23,6 +23,8 @@ pub(crate) struct Policy {
     binary: PathBuf,
     sha256: String,
     targets: Vec<Target>,
+    #[serde(default)]
+    known: BTreeMap<String, BTreeSet<String>>,
 }
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -92,6 +94,11 @@ impl Policy {
                             .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b)))
             );
         }
+        ensure!(
+            self.known
+                .iter()
+                .all(|(k, v)| ids.contains(k) && v.len() <= 128 && v.iter().all(|s| valid_seed(s)))
+        );
         Ok(())
     }
     fn claim(&self, c: &mut Connection, at: i64) -> Result<Option<Run>, ApiError> {
@@ -115,6 +122,7 @@ impl Policy {
                     profile: Profile::PrWatch,
                     revision: 1,
                     notify: Notify::Digest,
+                    known: self.known.clone(),
                     targets: self
                         .targets
                         .iter()
@@ -716,6 +724,7 @@ mod tests {
             slot: 1_800_000_000,
             binary: "/unused".into(),
             sha256: "d".repeat(64),
+            known: BTreeMap::new(),
             targets: vec![Target {
                 target: "alpha".into(),
                 repo: "sample/repo".into(),

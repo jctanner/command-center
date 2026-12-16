@@ -14102,7 +14102,11 @@
                 "type": "integer"
               },
               "notify": {
-                "const": "digest"
+                "enum": ["digest", "exceptions"]
+              },
+              "known": {
+                "type": "object",
+                "additionalProperties": {"type": "array", "items": {"type": "string"}}
               },
               "targets": {
                 "type": "object",
@@ -14286,6 +14290,17 @@
                     },
                     "ticket": {
                       "type": "integer"
+                    },
+                    "current": {"type": ["object", "null"], "description": "Normalized state, head, checks, review_decision, reviews, commits, comments and reported GraphQL cost. No prose."},
+                    "reviewers": {"type": "object", "additionalProperties": {"type": "object", "properties": {"latest": {"type": ["object","null"]}, "opinion": {"type": ["object","null"]}}}},
+                    "since": {"type": ["integer","null"]},
+                    "exclusions": {"type": "array", "items":{"type":"string"}},
+                    "activity": {
+                      "type": "array",
+                      "items": {"type": "object", "properties": {
+                        "key": {"type":"string"}, "author":{"type":["string","null"]},
+                        "at":{"type":"integer"}, "gist":{"type":"string"}
+                      }, "required":["key","author","at","gist"]}
                     },
                     "changes": {
                       "type": "array",

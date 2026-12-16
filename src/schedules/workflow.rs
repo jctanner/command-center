@@ -16,6 +16,8 @@ pub(super) enum Execution {
         #[serde(default)]
         notify: Notify,
         targets: BTreeMap<String, u32>,
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        known: BTreeMap<String, BTreeSet<String>>,
     },
 }
 #[derive(Clone, Serialize, Deserialize)]
@@ -62,6 +64,14 @@ struct Entry {
     gaps: Vec<String>,
     changes: Vec<String>,
     exceptions: Vec<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    reviewers: BTreeMap<String, Reviewer>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    activity: Vec<Activity>,
+    #[serde(default)]
+    since: Option<i64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    exclusions: Vec<String>,
     last_complete: Option<i64>,
 }
 
@@ -105,6 +115,16 @@ enum Failure {
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 struct Review {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    head: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    author: Option<String>,
+    #[serde(default)]
+    bot: bool,
+    #[serde(default)]
+    at: i64,
+    #[serde(default)]
+    updated: i64,
     id: u64,
     revision: u64,
     verdict: Verdict,
@@ -112,6 +132,14 @@ struct Review {
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 struct Comment {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    author: Option<String>,
+    #[serde(default)]
+    bot: bool,
+    #[serde(default)]
+    at: i64,
+    #[serde(default)]
+    updated: i64,
     id: u64,
     revision: u64,
 }
@@ -134,6 +162,34 @@ enum ReviewDecision {
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]
+struct Reviewer {
+    latest: Option<Review>,
+    opinion: Option<Review>,
+}
+#[derive(Clone, Serialize, Deserialize)]
+struct Activity {
+    key: String,
+    at: i64,
+    author: Option<String>,
+    gist: String,
+}
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Commit {
+    head: String,
+    at: i64,
+    author: Option<String>,
+}
+fn valid_login(author: &Option<String>) -> bool {
+    author.as_ref().is_none_or(|a| {
+        !a.is_empty()
+            && a.len() <= 100
+            && a.bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b"-_.[]".contains(&c))
+    })
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Observation {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -148,6 +204,8 @@ struct Observation {
     state: Option<State>,
     checks: Option<Checks>,
     queue: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    commits: Option<Vec<Commit>>,
     reviews: Option<Vec<Review>>,
     comments: Option<Vec<Comment>>,
     bots: Option<Vec<Bot>>,
@@ -155,6 +213,8 @@ struct Observation {
 #[derive(Default, Serialize, Deserialize)]
 struct Baseline {
     good: Observation,
+    #[serde(default)]
+    observed: Option<i64>,
     gaps: Vec<String>,
     last_complete: Option<i64>,
 }
@@ -181,6 +241,7 @@ impl Observation {
                 || self.queue.is_some()
                 || self.review_decision.is_some()
                 || self.review_count.is_some()
+                || self.commits.is_some()
                 || self.reviews.is_some()
                 || self.comments.is_some()
                 || self.bots.is_some()
@@ -192,13 +253,36 @@ impl Observation {
         if !self.head.as_deref().is_some_and(valid_head) || self.state.is_none() {
             return Err(bad("Missing head or pull request state"));
         }
+        if let Some(items) = &self.commits
+            && (items.len() > 20
+                || items.last().map(|c| &c.head) != self.head.as_ref()
+                || items
+                    .iter()
+                    .any(|c| !valid_head(&c.head) || !valid_login(&c.author) || c.at <= 0))
+        {
+            return Err(bad("Invalid commits"));
+        }
         if let Some(items) = &mut self.reviews {
+            if items.iter().any(|r| {
+                !valid_login(&r.author)
+                    || r.head.as_deref().is_some_and(|h| !valid_head(h))
+                    || r.at < 0
+                    || r.updated < 0
+            }) {
+                return Err(bad("Invalid reviewer"));
+            }
             items.sort_by_key(|r| r.id);
             if !unique(items.iter().map(|r| (r.id, r.revision))) {
                 return Err(bad("Invalid review IDs"));
             }
         }
         if let Some(items) = &mut self.comments {
+            if items
+                .iter()
+                .any(|c| !valid_login(&c.author) || c.at < 0 || c.updated < 0)
+            {
+                return Err(bad("Invalid comment author"));
+            }
             items.sort_by_key(|r| r.id);
             if !unique(items.iter().map(|r| (r.id, r.revision))) {
                 return Err(bad("Invalid comment IDs"));
@@ -222,11 +306,26 @@ impl Observation {
     }
 }
 
+// Operator-supplied migration seeds are local to one target. Never send them to gh.
+fn valid_seed(key: &str) -> bool {
+    let positive = |s: &str| s.parse::<u64>().is_ok_and(|v| v > 0 && v.to_string() == s);
+    match key.split('/').collect::<Vec<_>>().as_slice() {
+        ["review" | "comment", id, rev] => positive(id) && positive(rev),
+        ["commit" | "changes_requested" | "checks_failed", head] => valid_head(head),
+        _ => false,
+    }
+}
+
+// Match the hourly watcher's overlapping lookback on initial collection only.
+// Subsequent diffs use provider identities, including after an outage.
+const LOOKBACK: i64 = 70 * 60;
+
 fn compare(
     target: &str,
     ticket: u32,
     current: Option<Observation>,
     prior: &mut Baseline,
+    known: Option<&BTreeSet<String>>,
     slot: i64,
 ) -> Entry {
     let mut row = Entry {
@@ -236,8 +335,13 @@ fn compare(
         gaps: vec![],
         changes: vec![],
         exceptions: vec![],
+        reviewers: BTreeMap::new(),
+        activity: Vec::new(),
+        exclusions: vec![],
+        since: Some(prior.observed.unwrap_or(slot - LOOKBACK)),
         last_complete: prior.last_complete,
     };
+    let seeded = |k: &str| known.is_some_and(|keys| keys.contains(k));
     let old = &mut prior.good;
     match row.current.as_ref() {
         None => row.gaps.push("missing_target".into()),
@@ -249,14 +353,62 @@ fn compare(
                 .into(),
         ),
         Some(o) => {
+            prior.observed = Some(slot);
             let first = old.head.is_none();
+            let known_initial = |reason: &str| {
+                first && seeded(&format!("{}/{}", reason, o.head.as_deref().unwrap()))
+            };
             let open = o.state == Some(State::Open);
+            let structured = o.commits.is_some();
+            if structured {
+                row.exclusions.push("bot_finding_counts".into());
+            }
+            if let Some(commits) = &o.commits {
+                if first {
+                    for c in commits
+                        .iter()
+                        .filter(|c| c.at > slot - LOOKBACK && c.at <= slot)
+                    {
+                        row.activity.push(Activity {
+                            key: format!("commit/{}", c.head),
+                            at: c.at,
+                            author: c.author.clone(),
+                            gist: format!("Commit {} · committed in initial window", &c.head[..7]),
+                        });
+                    }
+                } else if old.head != o.head {
+                    let start = commits
+                        .iter()
+                        .position(|c| Some(&c.head) == old.head.as_ref())
+                        .map(|i| i + 1)
+                        .unwrap_or_else(|| {
+                            row.gaps.push("commit_range".into());
+                            commits.len() - 1
+                        });
+                    for c in &commits[start..] {
+                        row.activity.push(Activity {
+                            key: format!("commit/{}", c.head),
+                            at: c.at,
+                            author: c.author.clone(),
+                            gist: format!(
+                                "New head history · commit {} (commit author and time)",
+                                &c.head[..7]
+                            ),
+                        });
+                    }
+                }
+                old.commits.clone_from(&o.commits);
+            }
             if first {
                 row.changes.push("baseline".into());
             }
             if !first && old.head != o.head {
                 if open {
-                    row.exceptions.push("head_changed".into());
+                    if structured {
+                        row.changes.push("head_changed".into());
+                    } else {
+                        row.exceptions.push("head_changed".into());
+                    }
                 }
                 old.checks = None;
                 old.queue = None;
@@ -274,7 +426,9 @@ fn compare(
             if let Some(checks) = o.checks {
                 if open && old.checks != o.checks {
                     if checks == Checks::Failed {
-                        row.exceptions.push("checks_failed".into());
+                        if !known_initial("checks_failed") {
+                            row.exceptions.push("checks_failed".into());
+                        }
                     } else if !first {
                         row.changes.push("checks_changed".into());
                     }
@@ -299,12 +453,16 @@ fn compare(
             if let Some(decision) = o.review_decision {
                 if open && old.review_decision != Some(decision) {
                     if decision == ReviewDecision::ChangesRequested {
-                        row.exceptions.push("changes_requested".into());
+                        if !known_initial("changes_requested") {
+                            row.exceptions.push("changes_requested".into());
+                        }
                     } else if !first {
                         row.changes.push("review_decision_changed".into());
                     }
                 }
                 old.review_decision = Some(decision);
+            } else if structured {
+                old.review_decision = None;
             } else if old.review_decision.is_some()
                 || o.review_count.is_some()
                     && o.reviews.as_ref().is_some_and(|reviews| {
@@ -320,11 +478,56 @@ fn compare(
             if let Some(reviews) = &o.reviews {
                 let previous = old.reviews.as_deref().unwrap_or_default();
                 for r in reviews {
+                    if let Some(login) = &r.author {
+                        let state = row.reviewers.entry(login.to_ascii_lowercase()).or_default();
+                        let later = |prev: &Option<Review>| {
+                            prev.as_ref().is_none_or(|v| (r.at, r.id) > (v.at, v.id))
+                        };
+                        if later(&state.latest) {
+                            state.latest = Some(r.clone());
+                        }
+                        if r.verdict != Verdict::Commented && later(&state.opinion) {
+                            state.opinion = Some(r.clone());
+                        }
+                    }
                     let before = previous
                         .binary_search_by_key(&r.id, |v| v.id)
                         .ok()
                         .map(|i| &previous[i]);
                     if before == Some(r) {
+                        continue;
+                    }
+                    if structured {
+                        if (old.reviews.is_some() || r.updated.max(r.at) > slot - LOOKBACK)
+                            && !seeded(&format!("review/{}/{}", r.id, r.revision))
+                        {
+                            let verb = if before.is_some() {
+                                "Edited review"
+                            } else {
+                                "Review"
+                            };
+                            let verdict = match r.verdict {
+                                Verdict::Approved => "approved",
+                                Verdict::ChangesRequested => "changes requested",
+                                Verdict::Commented => "commented",
+                                Verdict::Dismissed => "dismissed",
+                            };
+                            row.activity.push(Activity {
+                                key: format!("review/{}/{}", r.id, r.revision),
+                                at: r.updated.max(r.at),
+                                author: r.author.clone(),
+                                gist: format!(
+                                    "{} · {} · {}",
+                                    verb,
+                                    verdict,
+                                    r.head
+                                        .as_deref()
+                                        .map(|h| &h[..7])
+                                        .unwrap_or("unknown commit")
+                                ),
+                            });
+                            row.changes.push("review_changed".into());
+                        }
                         continue;
                     }
                     // The first complete page is history, not a newly arrived review.
@@ -348,12 +551,51 @@ fn compare(
                 {
                     row.exceptions.push("review_removed".into());
                 }
+                if structured && open && old.reviews.is_some() {
+                    for r in row.reviewers.values().filter_map(|v| v.opinion.as_ref()) {
+                        if r.verdict == Verdict::ChangesRequested
+                            && r.head == o.head
+                            && !previous.contains(r)
+                            && !seeded(&format!("review/{}/{}", r.id, r.revision))
+                            && o.review_decision != Some(ReviewDecision::Approved)
+                        {
+                            row.exceptions.push("reviewer_requested_changes".into());
+                        }
+                    }
+                }
                 old.reviews.clone_from(&o.reviews);
             } else {
                 row.gaps.push("reviews".into());
             }
             if let Some(comments) = &o.comments {
-                if open && !first && old.comments.as_deref().unwrap_or_default() != comments {
+                if structured {
+                    let prev = old.comments.as_deref().unwrap_or_default();
+                    for c in comments {
+                        let before = prev
+                            .binary_search_by_key(&c.id, |v| v.id)
+                            .ok()
+                            .map(|i| &prev[i]);
+                        if before == Some(c)
+                            || (old.comments.is_none() && c.updated.max(c.at) <= slot - LOOKBACK)
+                            || seeded(&format!("comment/{}/{}", c.id, c.revision))
+                        {
+                            continue;
+                        }
+                        row.activity.push(Activity {
+                            key: format!("comment/{}/{}", c.id, c.revision),
+                            at: c.updated.max(c.at),
+                            author: c.author.clone(),
+                            gist: if before.is_some() {
+                                "Edited PR comment"
+                            } else {
+                                "New PR comment"
+                            }
+                            .into(),
+                        });
+                        row.changes.push("discussion_changed".into());
+                    }
+                } else if open && !first && old.comments.as_deref().unwrap_or_default() != comments
+                {
                     row.exceptions.push("discussion_changed".into());
                 }
                 old.comments.clone_from(&o.comments);
@@ -376,7 +618,7 @@ fn compare(
                     }
                 }
                 old.bots.clone_from(&o.bots);
-            } else {
+            } else if !structured {
                 row.gaps.push("bots".into());
             }
         }
@@ -396,6 +638,8 @@ fn compare(
         );
         prior.gaps.clone_from(&row.gaps);
     }
+    row.activity.retain(|a| !seeded(&a.key));
+    row.activity.sort_by_key(|a| a.at);
     row.exceptions.sort();
     row.exceptions.dedup();
     row.changes.sort();
@@ -410,11 +654,17 @@ const LIMIT: usize = 256 * 1024;
 // reject workflows even if a future schedule is opened by this version.
 fn setup(c: &Connection, execution: Execution, first: i64) -> Result<(), ApiError> {
     let Execution::Workflow {
-        revision, targets, ..
+        revision,
+        targets,
+        known,
+        ..
     } = &execution;
     if *revision != 1
         || targets.is_empty()
         || targets.len() > 64
+        || known.iter().any(|(k, v)| {
+            !targets.contains_key(k) || v.len() > 128 || v.iter().any(|s| !valid_seed(s))
+        })
         || targets.iter().any(|(k, t)| {
             *t == 0
                 || k.is_empty()
@@ -495,6 +745,7 @@ fn import_tx(tx: &Connection, id: &str, expected: Uuid, report: Report) -> Resul
     let cfg = read_schedule(tx, id)?;
     let Some(Execution::Workflow {
         targets,
+        known,
         notify,
         revision,
         ..
@@ -563,6 +814,7 @@ fn import_tx(tx: &Connection, id: &str, expected: Uuid, report: Report) -> Resul
             *ticket,
             items.remove(target),
             baseline.entry(target.clone()).or_default(),
+            known.get(target),
             slot,
         );
         if row.gaps.is_empty() {

@@ -67,3 +67,53 @@ class Reader(unittest.TestCase):
             run.return_value.stdout=b'{"errors":[{"message":"canary"}],"data":{"rateLimit":{"cost":3}}}'
             self.assertEqual(reader.read(request), dict(target='a',error='unavailable',graphql_cost=3))
             self.assertEqual(run.call_count,4)
+
+class ReviewPages(unittest.TestCase):
+    """#84 had a real approval and an unrelated, newer unsubmitted draft."""
+
+    @staticmethod
+    def review(i, state="COMMENTED"):
+        return dict(databaseId=i, state=state, author=dict(login="owner", __typename="User"),
+                    updatedAt="2026-12-16T13:14:12Z", submittedAt="2026-12-16T13:14:12Z",
+                    commit=dict(oid="c9843fe"))
+
+    def pages(self, fail=False, drift=False):
+        pr = snapshot()
+        pr["reviewDecision"] = "CHANGES_REQUESTED"
+        pr["reviews"] = dict(totalCount=113, nodes=[self.review(i) for i in range(1, 101)],
+                             pageInfo=dict(hasNextPage=True, endCursor="next"))
+        nodes = [self.review(i) for i in range(101, 112)]
+        nodes += [self.review(6371899698, "APPROVED"),
+                  dict(databaseId=6380404740, state="PENDING", submittedAt=None)]
+        second = dict(headRefOid="deadbee" if drift else pr["headRefOid"],
+                      reviews=dict(totalCount=113, nodes=nodes, pageInfo=dict(hasNextPage=False)))
+
+        def response(row):
+            from types import SimpleNamespace
+            return SimpleNamespace(returncode=0, stdout=json.dumps(dict(
+                data=dict(rateLimit=dict(cost=1), repository=dict(pullRequest=row)))).encode())
+
+        with patch.object(reader.subprocess, "run", side_effect=[
+                response(pr), TimeoutError() if fail else response(second)]) as run:
+            result = reader.read(dict(target="sample", repo="demo/repo", number=84))
+            self.assertEqual(run.call_count, 2)
+            payload = json.loads(run.call_args.kwargs["input"])
+            self.assertEqual(payload["variables"]["after"], "next")
+            self.assertNotIn("comments(", payload["query"])
+            return result
+
+    def test_draft_does_not_mask_approval_or_move_it_to_a_new_head(self):
+        row = self.pages()
+        self.assertEqual(row["graphql_cost"], 2)
+        self.assertEqual(row["review_decision"], "changes_requested")
+        self.assertEqual(len(row["reviews"]), 112)
+        self.assertEqual(row["reviews"][-1]["verdict"], "approved")
+        self.assertEqual(row["reviews"][-1]["head"], "c9843fe")
+        self.assertNotEqual(row["head"], row["reviews"][-1]["head"])
+        self.assertNotIn("6380404740", json.dumps(row))
+
+    def test_missing_and_mixed_pages(self):
+        row = self.pages(fail=True)
+        self.assertNotIn("reviews", row)
+        self.assertEqual(row["review_decision"], "changes_requested")
+        self.assertEqual(self.pages(drift=True), dict(target="sample", error="unavailable", graphql_cost=2))
