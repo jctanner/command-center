@@ -3,7 +3,7 @@ import {Gordon,newOrbit,projectOrbit,type Orbit} from './gordon';
 import type {QueueTarget} from './queue';
 import {Swarm} from './butterfly';
 
-type Agent={ticket?:number;name:string;machine:string;state:string;runtime?:number|null;fill?:number;target:QueueTarget};
+type Agent={schedule?:{id:string;title:string;due:number};members?:QueueTarget[];watch?:'paused'|'watched';ticket?:number;name:string;machine:string;state:string;runtime?:number|null;fill?:number;target:QueueTarget};
 type Host={id:string;connection_revision:string;error?:string;limited:boolean;items:{pane:string;attention?:{instance:string}}[]};
 
 type Flight={id:string;agent:Agent;button:HTMLButtonElement;phase:number;orbit:Orbit;shared?:{orbit:Orbit;runtime:number};time:number;pace:number;forecast:{x:number;y:number;z:number};swarm:Swarm};
@@ -32,7 +32,7 @@ export class CommandOrbit {
  private flights=new Map<string,Flight>();
  private coordinator?:{host:string;instance:string};
  private signals=new CommandSignals(target=>Array.from(this.flights.values()).find(f=>
-  f.agent.target.host===target.host&&f.agent.target.instance===target.instance)?.id);
+  (f.agent.members||[f.agent.target]).some(t=>t.host===target.host&&t.instance===target.instance))?.id);
  private holdUntil=0;
  private height=0;
  private mode='';
@@ -91,7 +91,7 @@ export class CommandOrbit {
     this.flights.set(id,flight);
     // Hold targets steady while aiming. A parked pointer must not stop the orbit.
     button.onpointermove=button.onpointerdown=()=>{this.holdUntil=performance.now()+1200};
-    button.onclick=()=>this.open(agent.target);
+    button.onclick=()=>this.open(this.flights.get(id)!.agent.target);
     this.field.append(button);
    }
    flight.agent=agent;
@@ -100,7 +100,9 @@ export class CommandOrbit {
    if(input)waiting++;
    if(unavailable)offline++;
    const status=input?'Needs input':agent.state==='rate_limited'?'Usage limited':agent.state[0].toUpperCase()+agent.state.slice(1);
-   b.title=[agent.name,agent.machine,status,agent.fill==null?'':Math.round(agent.fill*100)+'% context'].filter(Boolean).join(' · ');
+   b.dataset.watch=unavailable?'':agent.watch||'';
+   const watch=b.dataset.watch==='watched'?'Watched by coordinator':b.dataset.watch==='paused'?'Coordinator watch paused':'';
+   b.title=[agent.name,agent.machine,status,watch,agent.fill==null?'':Math.round(agent.fill*100)+'% context'].filter(Boolean).join(' · ');
    b.setAttribute('aria-label',b.title);b.dataset.name=agent.name;
    b.disabled=unavailable;b.dataset.waiting=String(input);b.dataset.state=agent.state;
    flight.swarm.update(unavailable?'offline':input?'waiting':agent.state==='working'?'working':'idle',agent.fill);

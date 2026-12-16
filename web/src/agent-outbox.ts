@@ -1,5 +1,6 @@
+import {automatedRow,type Origin} from './chat-origin';
 export class OutboxSendError extends Error {constructor(message:string,public uncertain:boolean){super(message);}}
-export type OutboxEntry = {
+export type OutboxEntry = Origin & {
  attachment?:{state:string;path:string;copied_at?:number;verified_at?:number;expires_at?:number;error?:string;manifest:{sha256:string;bytes:number}};
  id:string;host:string;session:string;window:string;pane:string;instance:string;conversation?:string;
  text:string;status:string;note:string;revision:number;created_at:number;updated_at:number;seen_message?:number;command_message?:number;local?:boolean;
@@ -121,7 +122,8 @@ export class AgentOutbox {
    return this.awaitingNative.has(r.id);
   }).map(r=>this.row(r,false,r.instance!==target.instance));
  }
- recallPending(target:OutboxTarget){return this.entries().filter(r=>this.matches(r,target)&&['queued','submitting','submitted'].includes(r.status)).slice(-50).map(r=>r.text);}
+ origin(target:OutboxTarget,id:string){return this.entries().find(r=>(r.wake||r.sender)&&this.matches(r,target)&&r.status==='seen'&&r.seen_message!=null&&String(r.seen_message)===id);}
+ recallPending(target:OutboxTarget){return this.entries().filter(r=>!r.sender&&!r.wake&&this.matches(r,target)&&['queued','submitting','submitted'].includes(r.status)).slice(-50).map(r=>r.text);}
  seen(target:OutboxTarget,messageId:string){return this.entries().some(r=>this.matches(r,target)&&r.status==='seen'&&String(r.seen_message)===messageId);}
  // Strip a provider paste envelope only when the original CC receipt proves
  // which text was submitted. Literal/ambiguous XML and native logs stay intact.
@@ -155,6 +157,7 @@ export class AgentOutbox {
    header.append(element('span',`You · ${labels[r.status]||r.status}${r.attachment?' · image '+r.attachment.state:''}${replaced?' · previous agent process':''}`));row.append(header);
    const text=element('div',r.text);text.className='outbox-text';row.append(text);
    const details=element('button','Message details');details.type='button';details.className='outbox-inline-details';details.onclick=()=>this.open();row.append(details);
+   if(r.wake||r.sender){automatedRow(row,r,r.text);row.append(element('small',labels[r.status]||r.status),details);}
    if(replaced||['uncertain','blocked','cancelled','command'].includes(r.status)){const warning=element('p',r.note);warning.className='outbox-inline-warning';row.append(warning);}
    return row;
   }

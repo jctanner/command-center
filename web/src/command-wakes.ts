@@ -1,14 +1,21 @@
 type Binding={key:string;name:string;host:string;pane:string;instance:string;conversation:string};
 type Target=Binding&{supported:boolean;transport:string;coordinator:boolean};
 type Snapshot={
- policy:{revision:number;owner:Binding|null;paused:boolean;workers:{worker:Binding}[];reason:string};
+ policy:{watch_all?:boolean;revision:number;owner:Binding|null;paused:boolean;workers:{worker:Binding}[];reason:string};
  count:number;last_wake:number|null;
+ hourly_cap:number;worker_attempts:number;cap_reached:boolean;next_wake_at:number|null;
+ batch_seconds:number;worker_batch_seconds:number;
  pending:{seq:number;kind:string;batch?:string;at:number;details:{worker?:Binding;summary?:string;decision?:string;revision?:number}}[];
  history:{id:string;at:number;target:Binding;status:string;count:number}[];
 };
 const url='/api/v1/command/wakes';
 const name=(v:Binding)=>[v.name,v.host,v.pane,v.instance.slice(0,8)].join(' · ');
 const stamp=(at:number)=>new Date(at*1000).toLocaleString();
+function capNotice(s:Snapshot){
+ if(s.policy.paused||!s.cap_reached||!s.next_wake_at)return '';
+ const time=new Date(s.next_wake_at*1000).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+ return 'Worker cap reached · '+s.count+' waiting · Next wake eligible at '+time+' if ready';
+}
 function el<K extends keyof HTMLElementTagNameMap>(tag:K,text=''){
  const node=document.createElement(tag);node.textContent=text;return node;
 }
@@ -27,29 +34,41 @@ export class CommandWakes {
  private notice=el('p');
  private busy=false;
  private request=0;
- constructor(){
+ constructor(private inline?:HTMLElement){
   this.dialog.className='cmd-wakes';this.dialog.setAttribute('aria-label','Coordinator wakes');
   this.notice.setAttribute('role','status');
   const header=el('header');
-  header.append(el('strong','Coordinator wakes'),button('Refresh',()=>void this.open()),button('Close',()=>this.dialog.close()));
-  this.dialog.append(header,this.notice,this.body);
+  header.append(el('strong','Coordinator wakes'),button('Refresh',()=>void this.open()));
+  if(!inline)header.append(button('Close',()=>this.dialog.close()));
+  else {inline.hidden=true;inline.className='cmd-wakes coordinator-settings';inline.setAttribute('aria-label','Coordinator wakes');}
+  (inline??this.dialog).append(header,this.notice,this.body);
   this.toggle.className='cmd-wake-toggle';
+ }
+ setVisible(show:boolean){
+  if(!this.inline||this.inline.hidden===!show)return;
+  this.inline.hidden=!show;
+  if(show)void this.open();
+  else ++this.request;
  }
  private badge(s:Snapshot){
   const status=!s.policy.owner?'Off':s.policy.paused?'Paused':'On';
-  this.toggle.textContent='Wakes · '+status+(s.count?' · '+s.count+' pending':'');
-  if(s.last_wake)this.toggle.append(el('small','Last '+new Date(s.last_wake*1000).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})));
-  this.toggle.title=(s.policy.owner?name(s.policy.owner):'No coordinator designated')+' · '+s.count+' pending · Last wake '+(s.last_wake?stamp(s.last_wake):'never');
+  const coverage=s.policy.owner?(s.policy.watch_all?'All agents':s.policy.workers.length+' selected'):'';
+  this.toggle.textContent='Wakes · '+s.count;
+  this.toggle.setAttribute('aria-label','Wakes · '+status+' · '+s.count+' pending');
+  this.toggle.title=[capNotice(s),status,coverage,s.policy.owner?name(s.policy.owner):'No coordinator designated',s.cap_reached?'':s.count+' pending','Last wake '+(s.last_wake?stamp(s.last_wake):'never')].filter(Boolean).join(' · ');
  }
  async refresh(){
   if(this.busy||this.dialog.open)return;
   const id=++this.request;
   try{const s=await get<Snapshot>(url);if(id===this.request)this.badge(s)}
-  catch{if(id===this.request)this.toggle.textContent='Wakes · ?'}
+  catch{if(id===this.request){
+   this.toggle.textContent='Wakes · ?';this.toggle.removeAttribute('aria-label');
+   this.toggle.title='Wake status unavailable';
+  }}
  }
  private async open(){
   if(this.busy)return;
-  if(!this.dialog.open)this.dialog.showModal();
+  if(!this.inline&&!this.dialog.open)this.dialog.showModal();
   const id=++this.request;
   this.notice.textContent='Checking wake settings…';this.body.replaceChildren();
   try{
@@ -67,7 +86,7 @@ export class CommandWakes {
    const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,revision,...fields}),signal:AbortSignal.timeout(35000)});
    if(!r.ok){this.notice.textContent=(await r.json()).error||'Refresh settings before making changes.';return}
    const s:Snapshot=await r.json();this.badge(s);
-   this.busy=false;this.body.inert=false;if(this.dialog.open)await this.open();
+   this.busy=false;this.body.inert=false;if(this.dialog.open||this.inline?.hidden===false)await this.open();
   }catch{this.body.replaceChildren();this.notice.textContent='Change unconfirmed. Refresh to inspect the saved state.'}
   finally{this.busy=false;this.body.inert=false}
  }
@@ -80,8 +99,30 @@ export class CommandWakes {
    controls.append(disable);
   }
   this.body.replaceChildren(el('strong',p.owner?(p.paused?'Paused · ':'On · ')+name(p.owner):'Wakes are off'),controls);
-  if(p.reason&&!p.paused)this.body.append(el('p',p.reason));
-  this.body.append(el('p','Decision answers, watched workers’ final replies and completion reports can start a review turn. CC waits for Ready, batches for 30 seconds and allows six attempts per hour. No new permissions. Pausing keeps pending work.'));
+  this.body.append(el('small',s.count+' pending · Last wake '+(s.last_wake?stamp(s.last_wake):'never')));
+  const hold=capNotice(s)||p.reason;
+  if(hold&&!p.paused)this.body.append(el('p',hold));
+  this.body.append(el('p','Decision answers bypass the worker limit. CC groups answers after '+(s.batch_seconds??30)+' seconds of quiet, waiting up to 90 seconds. Worker replies and reports batch for '+(s.worker_batch_seconds??90)+' seconds. Both wait for Ready and the previous review. Pausing keeps pending work.'));
+  if(p.owner&&s.hourly_cap!=null){
+   const form=el('form'),label=el('label','Worker wakes per hour '),limit=el('input');
+   form.className='wake-limit';limit.type='number';limit.min='1';limit.max='60';limit.required=true;
+   limit.value=String(s.hourly_cap);label.append(limit);
+   const save=el('button','Save limit');save.type='submit';save.disabled=true;
+   limit.oninput=()=>{save.disabled=!limit.validity.valid||limit.valueAsNumber===s.hourly_cap;};
+   form.onsubmit=event=>{
+    event.preventDefault();
+    if(!save.disabled)void this.change('set_limit',p.revision,{hourly_cap:limit.valueAsNumber});
+   };
+   form.append(label,save,el('small',s.worker_attempts+' of '+s.hourly_cap+' attempts in the last 60 minutes. Choose 1–60. Saving changes only the limit.'));
+   const batch=el('form'),seconds=el('input'),batchLabel=el('label','Worker batch (seconds) '),apply=el('button','Save batch');
+   batch.className='wake-limit';seconds.type='number';seconds.min='15';seconds.max='300';seconds.required=true;
+   seconds.value=String(s.worker_batch_seconds??90);batchLabel.append(seconds);
+   apply.type='submit';apply.disabled=true;
+   seconds.oninput=()=>{apply.disabled=!seconds.validity.valid||seconds.valueAsNumber===s.worker_batch_seconds};
+   batch.onsubmit=e=>{e.preventDefault();if(!apply.disabled)void this.change('set_batch',p.revision,{worker_batch_seconds:seconds.valueAsNumber})};
+   batch.append(batchLabel,apply,el('small','Choose 15–300 seconds. Decision timing stays the same.'));
+   this.body.append(form,batch);
+  }
   const settings=el('section');settings.className='wake-settings';
   settings.append(el('small','Checking process-linked agents…'));
   this.body.append(settings,el('h3','Inbox · '+s.count+' pending'));
@@ -98,7 +139,8 @@ export class CommandWakes {
    });
    this.body.append(dismiss,el('small','Review pending items before changing targets. Acknowledgements are independent of chat read status.'));
   }
-  this.body.append(el('h3','Activity · Last wake '+(s.last_wake?stamp(s.last_wake):'never')));
+  this.body.append(el('h3','Wake history'));
+  if(!s.history.length)this.body.append(el('small','No activity recorded.'));
   for(const entry of s.history){
    const row=el('article');
    row.append(el('strong',entry.status+(entry.count?' · '+entry.count+' events':'')),el('small',stamp(entry.at)+' · '+name(entry.target)+(entry.count?' · '+entry.id:'')));
@@ -108,7 +150,8 @@ export class CommandWakes {
  private options(s:Snapshot,targets:Target[]){
   const root=this.body.querySelector('.wake-settings')!;
   const {policy:p}=s;
-  const owner=el('select');owner.setAttribute('aria-label','Designated coordinator');
+  const ownerLabel=el('label','Designated coordinator');
+  const owner=el('select');ownerLabel.append(owner);ownerLabel.className='wake-owner';owner.setAttribute('aria-label','Designated coordinator');
   owner.append(new Option('Choose a coordinator…',''));
   for(const v of targets.filter(t=>t.coordinator)){
    const option=new Option(name(v)+' · '+v.transport+(v.supported?'':v.transport==='acp'?' · Upgrade broker first':' · Unsupported'),v.key);
@@ -116,22 +159,43 @@ export class CommandWakes {
   }
   owner.value=p.owner?.key||'';
   if(owner.selectedIndex<0)owner.selectedIndex=0;
+  const mode=el('label'),all=el('input');all.type='checkbox';all.checked=!!p.watch_all;
+  mode.append(all,document.createTextNode('Watch all agents'));
+  const note=el('small');
   const workers=el('fieldset');workers.append(el('legend','Watch workers'));
+  if(!targets.some(t=>!t.coordinator))workers.append(el('small','No linked workers available. Decision answers can still trigger reviews.'));
   for(const v of targets.filter(t=>!t.coordinator)){
    const label=el('label'),input=el('input');input.type='checkbox';input.value=v.key;
-   input.checked=p.workers.some(w=>w.worker.key===v.key);
+   input.defaultChecked=p.workers.some(w=>w.worker.key===v.key);input.dataset.instance=v.instance;
    label.append(input,document.createTextNode(name(v)));workers.append(label);
   }
-  for(const w of p.workers)if(!targets.some(t=>t.key===w.worker.key))workers.append(el('p','Unavailable · '+name(w.worker)));
+  if(!p.watch_all)for(const w of p.workers)if(!targets.some(t=>t.key===w.worker.key))workers.append(el('p','Unavailable · '+name(w.worker)));
   const save=button(p.owner?'Update and enable':'Enable wakes',()=>{
    const keys=Array.from(workers.querySelectorAll<HTMLInputElement>('input:checked'),v=>v.value);
-   void this.change('configure',p.revision,{owner:owner.value,workers:keys});
+   void this.change('configure',p.revision,all.checked?{owner:owner.value,workers:[],watch_all:true}:{owner:owner.value,workers:keys});
   });
-  const update=()=>{save.disabled=!!s.count||!owner.value||!!owner.selectedOptions[0]?.disabled};
+  const count=el('small');
+  const update=()=>{
+   const instance=targets.find(v=>v.key===owner.value)?.instance;
+   for(const input of workers.querySelectorAll('input')){
+    const self=input.dataset.instance===instance;
+    input.disabled=self||all.checked;
+    input.checked=!self&&(all.checked||input.defaultChecked);
+   }
+   note.textContent=all.checked?'Watches current and future linked workers on every machine, including restarts and resumes. Coordinators are excluded. Existing replies are skipped on discovery.':'Only checked workers are watched. Select replacements again after a restart.';
+   const n=workers.querySelectorAll('input:checked').length;
+   count.textContent=all.checked?n+' linked workers · automatic coverage':n+' of 256 workers selected';
+   save.disabled=!!s.count||!owner.value||!!owner.selectedOptions[0]?.disabled||(!all.checked&&n>256);
+  };
+  workers.onchange=event=>{
+   if(event.target instanceof HTMLInputElement)event.target.defaultChecked=event.target.checked;
+   update();
+  };
+  all.onchange=update;
   owner.onchange=update;update();
-  root.replaceChildren(owner,el('small','Only linked sessions appear. Restarted agents require a fresh selection. Saving replaces this watch list.'),workers,save);
-  if(targets.some(v=>v.coordinator&&v.transport==='acp'&&!v.supported)){
-   root.prepend(el('p','Older ACP coordinators require Restart and update in Agents before they can receive idle-only wakes.'));
+  root.replaceChildren(ownerLabel,el('small','Restarting the designated coordinator always requires a fresh selection.'),mode,note,workers,count,save);
+  for(const v of targets.filter(t=>t.coordinator&&t.transport==='acp'&&!t.supported)){
+   root.prepend(el('p',v.name+' needs an updated broker. In Agents, choose Restart and update for this coordinator when idle, then refresh here and select the new process.'));
   }
   if(!targets.some(v=>v.coordinator))root.prepend(el('p','No process-linked CC-coordinator found.'));
 

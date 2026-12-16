@@ -199,19 +199,38 @@ pub(crate) fn routes() -> Router<Arc<AppState>> {
 async fn list(
     State(s): State<Arc<AppState>>,
 ) -> Result<impl axum::response::IntoResponse, ApiError> {
-    let entries = s.board.with(|c| records(c, None)).await?;
-    let recent: HashSet<_> = entries
-        .iter()
-        .rev()
-        .filter(|r| !unresolved(r) && r.status != "archived")
-        .take(100)
-        .map(|r| r.id.as_str())
-        .collect();
-    let view: Vec<_> = entries
-        .iter()
-        .filter(|r| unresolved(r) || recent.contains(r.id.as_str()))
-        .map(public)
-        .collect();
+    let view = s
+        .board
+        .with(|c| {
+            let entries = records(c, None)?;
+            let recent: HashSet<_> = entries
+                .iter()
+                .rev()
+                .filter(|r| !unresolved(r) && r.status != "archived")
+                .take(100)
+                .map(|r| r.id.as_str())
+                .collect();
+            let view: Vec<_> = entries
+                .iter()
+                .filter(|r| unresolved(r) || recent.contains(r.id.as_str()))
+                .map(|r| {
+                    let mut v = public(r);
+                    crate::wakes::name_sender(c, &mut v["sender"]);
+                    if let Some(w) = crate::wakes::chat_wake(
+                        c,
+                        &r.id,
+                        &r.host,
+                        &r.instance,
+                        r.conversation.as_deref().unwrap_or_default(),
+                    )? {
+                        v["wake"] = w;
+                    }
+                    Ok(v)
+                })
+                .collect::<Result<Vec<_>, ApiError>>()?;
+            Ok(view)
+        })
+        .await?;
     Ok((
         [("Cache-Control", "private, no-store")],
         Json(json!({"entries":view})),

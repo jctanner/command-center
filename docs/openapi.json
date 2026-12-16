@@ -399,7 +399,9 @@
     "/command/events": {
       "get": {
         "operationId": "watchCommandEvents",
-        "tags": ["Agents"],
+        "tags": [
+          "Agents"
+        ],
         "summary": "Live coordinator communication evidence, starting at the current tail on every connection",
         "description": "SSE data frames carry arrays of up to 64 events. No historical replay, action or read acknowledgement. Sender is caller attribution only.",
         "responses": {
@@ -411,16 +413,51 @@
                   "type": "array",
                   "items": {
                     "type": "object",
-                    "required": ["seq","at","sender","host","instance","message","transport","phase"],
+                    "required": [
+                      "seq",
+                      "at",
+                      "sender",
+                      "host",
+                      "instance",
+                      "message",
+                      "transport",
+                      "phase"
+                    ],
                     "properties": {
-                      "seq": {"type":"integer"},
-                      "at": {"type":"integer","description":"Unix seconds"},
-                      "sender": {"$ref":"#/components/schemas/CommandSender"},
-                      "host": {"type":"string"},
-                      "instance": {"type":"string"},
-                      "message": {"type":"string","format":"uuid"},
-                      "transport": {"enum":["native","acp"]},
-                      "phase": {"enum":["send","received","reply","failed"]}
+                      "seq": {
+                        "type": "integer"
+                      },
+                      "at": {
+                        "type": "integer",
+                        "description": "Unix seconds"
+                      },
+                      "sender": {
+                        "$ref": "#/components/schemas/CommandSender"
+                      },
+                      "host": {
+                        "type": "string"
+                      },
+                      "instance": {
+                        "type": "string"
+                      },
+                      "message": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "transport": {
+                        "enum": [
+                          "native",
+                          "acp"
+                        ]
+                      },
+                      "phase": {
+                        "enum": [
+                          "send",
+                          "received",
+                          "reply",
+                          "failed"
+                        ]
+                      }
                     }
                   }
                 }
@@ -4861,7 +4898,16 @@
         ]
       },
       "post": {
-        "parameters": [{"name": "Origin", "in": "header", "required": true, "schema": {"type": "string"}}],
+        "parameters": [
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "operationId": "saveMemoryEntry",
         "tags": [
           "Memory"
@@ -6765,6 +6811,13 @@
       "QueueItem": {
         "type": "object",
         "properties": {
+          "wake_watch": {
+            "enum": [
+              "watched",
+              "paused"
+            ],
+            "description": "Current verified worker is covered by the coordinator policy. Omitted for unlinked, unavailable or excluded agents."
+          },
           "ticket_number": {
             "type": "integer",
             "minimum": 1,
@@ -8694,7 +8747,19 @@
       },
       "GraphColor": {
         "type": "string",
-        "enum": ["ink","accent","blue","magenta","yellow","red","orange","green","teal","purple","gray"],
+        "enum": [
+          "ink",
+          "accent",
+          "blue",
+          "magenta",
+          "yellow",
+          "red",
+          "orange",
+          "green",
+          "teal",
+          "purple",
+          "gray"
+        ],
         "default": "magenta"
       },
       "WhiteboardGraph": {
@@ -8718,8 +8783,15 @@
               "type": "object",
               "additionalProperties": false,
               "properties": {
-                "color": {"$ref": "#/components/schemas/GraphColor"},
-                "fill": {"enum": ["soft", "none"]},
+                "color": {
+                  "$ref": "#/components/schemas/GraphColor"
+                },
+                "fill": {
+                  "enum": [
+                    "soft",
+                    "none"
+                  ]
+                },
                 "id": {
                   "$ref": "#/components/schemas/UUID"
                 },
@@ -8754,8 +8826,15 @@
               "type": "object",
               "additionalProperties": false,
               "properties": {
-                "color": {"$ref": "#/components/schemas/GraphColor"},
-                "fill": {"enum": ["soft", "none"]},
+                "color": {
+                  "$ref": "#/components/schemas/GraphColor"
+                },
+                "fill": {
+                  "enum": [
+                    "soft",
+                    "none"
+                  ]
+                },
                 "id": {
                   "$ref": "#/components/schemas/UUID"
                 },
@@ -8822,8 +8901,15 @@
                 "members"
               ],
               "properties": {
-                "color": {"$ref": "#/components/schemas/GraphColor"},
-                "fill": {"enum": ["soft", "none"]},
+                "color": {
+                  "$ref": "#/components/schemas/GraphColor"
+                },
+                "fill": {
+                  "enum": [
+                    "soft",
+                    "none"
+                  ]
+                },
                 "id": {
                   "$ref": "#/components/schemas/UUID"
                 },
@@ -9445,6 +9531,53 @@
         "oneOf": [
           {
             "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "action",
+              "revision",
+              "worker_batch_seconds"
+            ],
+            "properties": {
+              "action": {
+                "const": "set_batch"
+              },
+              "revision": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "worker_batch_seconds": {
+                "type": "integer",
+                "minimum": 15,
+                "maximum": 300
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "action",
+              "revision",
+              "hourly_cap"
+            ],
+            "description": "Change the worker-only attempt limit on an existing policy, including while paused or pending.",
+            "properties": {
+              "action": {
+                "const": "set_limit"
+              },
+              "revision": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "hourly_cap": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 60
+              }
+            }
+          },
+          {
+            "type": "object",
             "required": [
               "action",
               "revision",
@@ -9463,13 +9596,18 @@
                 "type": "string",
                 "pattern": "^[a-f0-9]{64}$"
               },
+              "watch_all": {
+                "type": "boolean",
+                "default": false,
+                "description": "Watch every verified non-coordinator worker, including future processes. Send workers as an empty array in this mode."
+              },
               "workers": {
                 "type": "array",
                 "items": {
                   "type": "string",
                   "pattern": "^[a-f0-9]{64}$"
                 },
-                "maxItems": 32,
+                "maxItems": 256,
                 "uniqueItems": true
               }
             },
@@ -9584,6 +9722,10 @@
           "policy",
           "count",
           "last_wake",
+          "worker_attempts",
+          "cap_reached",
+          "next_wake_at",
+          "worker_batch_seconds",
           "hourly_cap",
           "batch_seconds",
           "pending",
@@ -9609,6 +9751,21 @@
                     "type": "null"
                   }
                 ]
+              },
+              "worker_batch_seconds": {
+                "type": "integer",
+                "minimum": 15,
+                "maximum": 300
+              },
+              "worker_cap": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 60,
+                "description": "Optional worker limit override."
+              },
+              "watch_all": {
+                "type": "boolean",
+                "description": "Automatic coverage. Workers lists the last reconciled live bindings."
               },
               "workers": {
                 "type": "array",
@@ -9657,7 +9814,31 @@
           },
           "hourly_cap": {
             "type": "integer",
+            "minimum": 1,
+            "maximum": 60,
+            "default": 12,
+            "description": "Worker attempts per rolling hour. Decisions do not consume this budget."
+          },
+          "worker_attempts": {
+            "type": "integer",
             "minimum": 0
+          },
+          "worker_batch_seconds": {
+            "type": "integer",
+            "minimum": 15,
+            "maximum": 300,
+            "default": 90
+          },
+          "cap_reached": {
+            "type": "boolean",
+            "description": "Pending workers are held by the hourly cap. Decisions take priority."
+          },
+          "next_wake_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Earliest eligibility in Unix seconds before readiness checks. Null when paused, outstanding or empty."
           },
           "batch_seconds": {
             "type": "integer",
@@ -9683,6 +9864,7 @@
                   "enum": [
                     "worker.completed",
                     "worker.reply",
+                    "approval.requested",
                     "decision.answered"
                   ]
                 },
@@ -9715,6 +9897,24 @@
                         },
                         "summary": {
                           "type": "string"
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "required": [
+                        "worker",
+                        "approval_revision"
+                      ],
+                      "properties": {
+                        "worker": {
+                          "$ref": "#/components/schemas/WakeBinding"
+                        },
+                        "approval_revision": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "description": "Read-only observation of a watched approval or pi input dialog. No authority to respond."
                         }
                       },
                       "additionalProperties": false
@@ -9800,17 +10000,29 @@
         "type": "object",
         "description": "Optional self-reported sender host ID and queue attention.instance. Never authorizes input.",
         "additionalProperties": false,
-        "required": ["host","instance"],
+        "required": [
+          "host",
+          "instance"
+        ],
         "properties": {
-          "host": {"type":"string","minLength":1,"maxLength":128},
-          "instance": {"type":"string","pattern":"^[a-f0-9]{64}$"}
+          "host": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "instance": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          }
         }
       },
       "AgentMessage": {
         "type": "object",
         "additionalProperties": false,
         "properties": {
-          "sender": {"$ref":"#/components/schemas/CommandSender"},
+          "sender": {
+            "$ref": "#/components/schemas/CommandSender"
+          },
           "id": {
             "$ref": "#/components/schemas/UUID"
           },
@@ -9921,6 +10133,17 @@
                 "type": "null"
               }
             ]
+          },
+          "sender": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Declared agent sender host and instance, with coordinator name when matched."
+          },
+          "wake": {
+            "type": "object",
+            "description": "Delivery-matched wake events and acknowledgement in outbox listings."
           }
         },
         "required": [
@@ -10528,7 +10751,9 @@
             "type": "object",
             "additionalProperties": false,
             "properties": {
-              "sender": {"$ref":"#/components/schemas/CommandSender"},
+              "sender": {
+                "$ref": "#/components/schemas/CommandSender"
+              },
               "connection_revision": {
                 "type": "string"
               },

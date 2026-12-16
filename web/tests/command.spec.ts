@@ -158,7 +158,10 @@ test('Command hosts native and ACP chats, keeps worker drafts and refuses replac
   const n=new URL(r.request().url()).searchParams.get('pane')?.slice(1);
   return r.fulfill({json:{instance:items.find(item=>item.pane==='%'+n)?.attention.instance,provider:'pi',project:'/fixture',context:'',conversations:[],messages:[{id:'message'+n,role:'assistant',text:n==='2'?'I reviewed the release checklist.':'Worker conversation',timestamp:'2026-12-14T12:00:00Z'}],association:'none',send_available:true,message_token:'token-'+n,attention:false}});
  });
- await page.route('**/acp/broker?*',r=>r.fulfill({json:{state:'ready',instance:'broker-instance',messages:Array.from({length:45},(_,i)=>({id:'a'+i,role:'assistant',text:'Claude report '+i})),tools:[],receipts:[],permissions:[],activity:claude.activity,read_state:claude.attention}}));
+ await page.route('**/acp/broker?*',r=>r.fulfill({json:{state:'ready',instance:'broker-instance',messages:[...Array.from({length:45},(_,i)=>({id:'a'+i,role:'assistant',text:'Claude report '+i})),
+ {id:'human',role:'user',text:'Command Center wake test'},
+ {id:'from',role:'user',text:'Review that file',origin:{sender:{name:'CC-coordinator.pi',host:'local',instance:'abcd'}}},
+ {id:'batch',role:'user',text:'Command Center wake test',origin:{wake:{acknowledged:true,events:[{kind:'worker.reply',worker:'CC-73',schedule_id:'watch',scheduled_launch:'run',reply_cursor:'reply'},{kind:'approval.requested',worker:'CC-139'},{kind:'decision.answered',decision:'release.cut'}]}}}],tools:[],receipts:[],permissions:[],activity:claude.activity,read_state:claude.attention}}));
  // Keep the stream pending. EOF correctly disconnects the selected coordinator.
  await page.route('**/acp/broker/events?*',()=>{});
  const sends:{token:string;text:string}[]=[];
@@ -209,6 +212,14 @@ test('Command hosts native and ACP chats, keeps worker drafts and refuses replac
  const scrollback=pane.locator('.agent-history');
  for(const [width,height,min,max] of [[1440,900,120,140],[3840,2160,650,850],[2560,1440,350,450],[393,852,120,140]]){
   await page.setViewportSize({width,height});
+  const wake=scrollback.locator('[data-message-id=batch]');
+  await expect(wake.locator(':scope > details > summary')).toContainText('3 events · CC-73 replied, CC-139 needs approval, release.cut answered · Acknowledged');
+  await expect(scrollback.locator('.agent-message.user[data-message-id=human]')).toHaveCount(1);
+  await expect(scrollback.locator('[data-message-id=from] summary')).toContainText('CC-coordinator.pi');
+  await expect(wake.locator('details>div')).toBeHidden();
+  await wake.locator(':scope > details > summary').click();await expect(wake.locator('details>div')).toHaveText('Command Center wake test');
+  await wake.locator(':scope > details > summary').click();
+  expect(await wake.evaluate(e=>e.scrollWidth<=e.clientWidth)).toBe(true);
   const visible=await scrollback.evaluate(el=>el.clientHeight);
   expect(visible).toBeGreaterThanOrEqual(min);
   expect(visible).toBeLessThanOrEqual(max);
@@ -446,7 +457,21 @@ test('Command wake controls require selection, show pending review and keep paus
   return r.fulfill({json:{policy,pending,count:pending.length,last_wake:policy.owner?1234567890:null,history:[]}});
  });
  await page.goto(base+'/#/command');
- await page.getByText('Wakes · Off').click();
+ const assertToolbar=async()=>{
+  const sizes=await page.locator('.cmd-bar button:visible').evaluateAll(buttons=>buttons.slice(0,4).map(b=>{
+   const style=getComputedStyle(b);
+   return [b.getBoundingClientRect().height,style.padding,style.fontSize];
+  }));
+  expect(sizes).toHaveLength(4);
+  expect(sizes[0][0]).toBe(36);
+  expect(sizes[3]).toEqual(sizes[0]);
+  expect(await page.locator('.cmd-bar select').evaluate(s=>s.clientWidth)).toBeGreaterThanOrEqual(118);
+  expect(await page.locator('.cmd-bar').evaluate(bar=>bar.scrollWidth<=bar.clientWidth)).toBe(true);
+ };
+ const wakeButton=page.getByRole('button',{name:/Wakes · Off · 0 pending/});
+ await expect(wakeButton).toBeVisible();
+ await assertToolbar();
+ await wakeButton.click();
  const modal=page.getByRole('dialog',{name:'Coordinator wakes'});
  await expect(modal.getByText('Enable wakes')).toBeDisabled();
  await modal.getByLabel('Designated coordinator').selectOption(coord.key);
@@ -460,9 +485,30 @@ test('Command wake controls require selection, show pending review and keep paus
  expect(await modal.evaluate(d=>d.scrollWidth<=d.clientWidth)).toBe(true);
  await page.screenshot({path:'/tmp/cc233-wakes-phone.png'});
  await modal.getByText('Close',{exact:true}).click();
- await expect(page.locator('.cmd-wake-toggle')).toContainText('Paused · 1 pending');
- await expect(page.locator('.cmd-wake-toggle small')).toContainText('Last');
- expect(sent).toEqual([{action:'configure',owner:coord.key,workers:[worker.key],revision:0},{action:'pause',revision:1}]);
+ await expect(page.locator('.cmd-wake-toggle')).toHaveText('Wakes · 1');
+ await expect(page.locator('.cmd-wake-toggle')).toHaveAccessibleName('Wakes · Paused · 1 pending');
+ await expect(page.locator('.cmd-wake-toggle')).toHaveAttribute('title',/Paused · 1 selected .*Last wake/);
+ await expect(page.locator('.cmd-bar')).not.toContainText('Last wake');
+ await assertToolbar();
+ await page.setViewportSize({width:1920,height:2160});
+ await expect(page.locator('.cmd-bar')).not.toContainText('Last wake');
+ await assertToolbar();
+ await page.goto(base+'/#/settings');
+ await page.getByRole('button',{name:'Coordinator',exact:true}).click();
+ const settings=page.locator('.coordinator-settings');
+ await expect(settings.getByLabel('Designated coordinator')).toHaveValue(coord.key);
+ await expect(settings.getByRole('checkbox',{name:/Demo worker/})).toBeChecked();
+ await expect(settings.getByText(/1 pending · Last wake/)).toBeVisible();
+ await expect(settings.getByText('Wake history')).toBeVisible();
+ await expect(settings.getByText('<script>cut ready</script>')).toBeVisible();
+ await expect(settings.getByText('Update and enable')).toBeDisabled();
+ await expect(settings.getByRole('button',{name:'Resume wakes'})).toBeVisible();
+ expect(await settings.evaluate(e=>e.scrollWidth<=e.clientWidth)).toBe(true);
+ await settings.getByText('Resume wakes').click();
+ await expect(settings.getByText('Pause wakes')).toBeVisible();
+ await page.getByRole('button',{name:'Machines',exact:true}).click();
+ await expect(settings).toBeHidden();
+ expect(sent).toEqual([{action:'configure',owner:coord.key,workers:[worker.key],revision:0},{action:'pause',revision:1},{action:'resume',revision:2}]);
 });
 
 test('a human answer enters only the opted-in wake inbox and stays pending while paused',async({request})=>{
@@ -501,4 +547,101 @@ test('thin briefs fail before publication and on direct writes, including revise
  expect((await write({...create,brief:full})).ok()).toBe(true);
  expect((await write({id,revision:1,action:'revise',brief:{...full,consequences:[]}})).status()).toBe(400);
  expect(cli('history',id)).toHaveLength(1);
+});
+
+test('Settings lets a human designate a supported live coordinator and review audit events',async({page})=>{
+ const owner={key:'c'.repeat(64),name:'CC-coordinator.pi',host:'local',pane:'%99',instance:'test-1',conversation:'abc',transport:'native',coordinator:true,supported:true};
+ const old={...owner,key:'d'.repeat(64),name:'CC-coordinator.claude',supported:false,transport:'acp'};
+ const worker={...owner,key:'e'.repeat(64),name:'Worker',coordinator:false,instance:'test-2'};
+ const writes:unknown[]=[];
+ await page.route('**/api/v1/command/wakes/targets',r=>r.fulfill({json:[owner,old,worker]}));
+ await page.route('**/api/v1/command/wakes',r=>{
+  if(r.request().method()==='POST')writes.push(r.request().postDataJSON());
+  const active=writes.length>0;
+  return r.fulfill({json:{policy:{revision:writes.length,owner:active?owner:null,workers:active?[{worker}]:[],paused:false},count:0,pending:[],last_wake:null,history:active?[{id:'sample',status:'enabled',target:owner,at:1234567890,count:0}]:[]}});
+ });
+ await page.goto(base+'/#/settings');
+ await page.getByRole('button',{name:'Coordinator',exact:true}).click();
+ const section=page.locator('.coordinator-settings');
+ await expect(section.getByText(/needs an updated broker/)).toBeVisible();
+ await expect(section.locator('option[value="'+old.key+'"]')).toHaveJSProperty('disabled',true);
+ await section.getByLabel('Designated coordinator').selectOption(owner.key);
+ await section.getByRole('checkbox',{name:/Worker/}).check();
+ expect(writes).toEqual([]);
+ await section.getByRole('button',{name:'Enable wakes'}).click();
+ await expect(section.locator('article')).toContainText('enabled');
+ expect(writes).toEqual([{action:'configure',owner:owner.key,workers:[worker.key],revision:0}]);
+});
+
+test('Watch all agents covers new workers, preserves manual drafts and labels watched cards and swarms',async({page})=>{
+ const owner={key:'a'.repeat(64),name:'CC-coordinator',host:'local',pane:'%99',instance:'coordinator',conversation:'abc',transport:'native',coordinator:true,supported:true};
+ const worker={...owner,key:'b'.repeat(64),name:'Studio',coordinator:false,instance:'studio',pane:'%1'};
+ const other={...worker,key:'c'.repeat(64),instance:'other',name:'Other',pane:'%2'};
+ const policy={owner,revision:3,paused:false,workers:[{worker}],watch_all:false};
+ const targets=[owner,worker,other],writes:unknown[]=[];
+ await page.route('**/api/v1/command/wakes/targets',r=>r.fulfill({json:targets}));
+ await page.route('**/api/v1/command/wakes',r=>{
+  if(r.request().method()==='POST'){
+   const body=r.request().postDataJSON();writes.push(body);policy.watch_all=body.watch_all;policy.revision++;
+  }
+  return r.fulfill({json:{policy,pending:[],count:0,last_wake:null,history:[]}});
+ });
+ const item={id:'worker',session:'$1',session_name:'work',window:'@1',window_name:'Studio',pane:'%1',project:'/fixture',agent:'pi',prompt:'Live agent',context:'',status:'live',attention:{instance:'studio'},wake_watch:'watched',activity:{state:'ready',source:'pi_bridge',observed_at:Date.now()/1000}};
+ await page.route('**/api/v1/queue',r=>r.fulfill({json:{checked_at:Date.now()/1000,hosts:[{id:'local',name:'Machine',connection_revision:'rev',items:[item]}]}}));
+ await page.goto(base+'/#/settings');
+ await page.locator('#settings-coordinator-tab').click();
+ const settings=page.locator('.coordinator-settings'),all=settings.getByLabel('Watch all agents'),second=settings.getByLabel(/Other/);
+ await expect(second).not.toBeChecked();
+ await all.check();await expect(second).toBeChecked();await expect(second).toBeDisabled();
+ await all.uncheck();await expect(second).not.toBeChecked();await second.check();
+ await all.check();await all.uncheck();await expect(second).toBeChecked();await all.check();
+ expect(writes).toEqual([]);
+ await settings.getByText('Update and enable').click();
+ await expect(settings.getByText(/2 linked workers/)).toBeVisible();
+ expect(writes).toEqual([{action:'configure',owner:owner.key,workers:[],watch_all:true,revision:3}]);
+ targets.push({...worker,name:'Future',instance:'new',key:'f'.repeat(64)});
+ await page.goto(base+'/#/command');
+ await expect(page.locator('.cmd-butterfly[data-name=Studio]')).toHaveAttribute('aria-label',/Watched by coordinator/);
+ await page.locator('.cmd-wake-toggle').click();
+ await expect(page.locator('dialog.cmd-wakes').getByLabel(/Future/)).toBeChecked();
+ await page.keyboard.press('Escape');
+ await page.goto(base+'/#/queue');
+ await expect(page.locator('.queue-card').getByRole('img',{name:'Watched by coordinator'})).toBeVisible();
+ await page.setViewportSize({width:390,height:840});
+ await expect(page.locator('.queue-card').getByRole('img',{name:'Watched by coordinator'})).toBeVisible();
+});
+
+test('worker cap shows local eligibility and can change independently of watches',async({page})=>{
+ const owner={key:'a'.repeat(64),host:'local',name:'CC-coordinator',pane:'%1',instance:'aa11',conversation:'chat',coordinator:true,transport:'native',supported:true};
+ const writes:unknown[]=[];
+ let cap=12;
+ const next=await page.evaluate(()=>new Date(2026,11,15,14,35).getTime()/1000);
+ await page.route('**/api/v1/command/wakes/targets',r=>r.fulfill({json:[owner]}));
+ await page.route('**/api/v1/command/wakes',r=>{
+  if(r.request().method()==='POST'){
+   const body=r.request().postDataJSON();writes.push(body);cap=body.hourly_cap??cap;
+  }
+  return r.fulfill({json:{policy:{owner,workers:[],watch_all:true,paused:false,revision:4+writes.length,reason:cap===12?'Hourly cap reached':''},count:2,pending:[],last_wake:null,history:[],hourly_cap:cap,worker_attempts:12,cap_reached:cap===12,next_wake_at:next,batch_seconds:30,worker_batch_seconds:90}});
+ });
+ await page.goto(base+'/#/command');
+ const toggle=page.locator('.cmd-wake-toggle');
+ await expect(toggle).toHaveAttribute('title',/cap reached · 2 waiting · Next wake eligible at 14:35/);
+ await expect(toggle).toHaveText('Wakes · 2');
+ await page.goto(base+'/#/settings');
+ await page.getByRole('button',{name:'Coordinator',exact:true}).click();
+ const settings=page.locator('.coordinator-settings');
+ const input=settings.getByRole('spinbutton',{name:'Worker wakes per hour'});
+ await expect(input).toHaveValue('12');
+ const save=settings.getByRole('button',{name:'Save limit'});
+ for(const value of ['0','61','2.5']){
+  await input.fill(value);
+  await expect(save).toBeDisabled();
+ }
+ await input.fill('20');
+ await save.click();
+ await expect(settings.getByText(/12 of 20 attempts/)).toBeVisible();
+ const batch=settings.getByLabel('Worker batch (seconds)');
+ await batch.fill('14');await expect(settings.getByText('Save batch')).toBeDisabled();
+ await batch.fill('15');await settings.getByText('Save batch').click();
+ await expect.poll(()=>writes).toEqual([{action:'set_limit',revision:4,hourly_cap:20},{action:'set_batch',revision:5,worker_batch_seconds:15}]);
 });

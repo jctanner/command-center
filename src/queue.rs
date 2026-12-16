@@ -87,7 +87,7 @@ impl Activity {
             .unwrap_or_else(|_| Self::unknown("Provider status unavailable"));
         if !matches!(
             activity.source.as_str(),
-            "pi_bridge" | "terminal_question" | "claude_input" | "folder_trust"
+            "pi_bridge" | "terminal_question" | "claude_input" | "folder_trust" | "terminal_prompt"
         ) && prompt(context).is_some()
         {
             activity = Self {
@@ -104,6 +104,8 @@ impl Activity {
 }
 #[derive(Clone, Serialize)]
 struct Item {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    wake_watch: Option<&'static str>,
     #[serde(skip)]
     linked: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -203,7 +205,21 @@ pub(crate) fn prompt(text: &str) -> Option<String> {
 async fn hydrate(state: &AppState, mut snapshot: Snapshot) -> Snapshot {
     for host in &mut snapshot.hosts {
         for item in &mut host.items {
-            item.attention = state.attention.view(&item.attention.key).await;
+            let current = state.attention.view(&item.attention.key).await;
+            // Detail reads can observe a replacement or a new prompt before the
+            // four-second queue cache expires. Never combine the two identities.
+            if current.instance != item.attention.instance
+                || (item.activity.state == AgentState::Approval
+                    && current.open_approval_revision != item.attention.open_approval_revision)
+            {
+                item.linked = false;
+                item.status = "disconnected".into();
+                item.activity.state = AgentState::Disconnected;
+                item.activity.reason = "Agent or request changed. Refreshing inventory.".into();
+                state.queue.invalidate();
+                continue;
+            }
+            item.attention = current;
             item.attention.needs_attention = matches!(
                 item.activity.state,
                 AgentState::Approval | AgentState::AwaitingTrust
@@ -229,11 +245,24 @@ async fn hydrate(state: &AppState, mut snapshot: Snapshot) -> Snapshot {
             item.card = card;
         }
     }
-    snapshot.layout = state
+    if let Ok((layout, policy)) = state
         .board
-        .with(|c| crate::agent_layout::read(c))
+        .with(move |c| {
+            Ok((
+                crate::agent_layout::read(c).ok(),
+                crate::wakes::policy(c).ok(),
+            ))
+        })
         .await
-        .ok();
+    {
+        snapshot.layout = layout;
+        if let Some(policy) = policy.filter(|p| p.enabled()) {
+            let coverage = policy.coverage(&snapshot.wake_targets());
+            for item in snapshot.hosts.iter_mut().flat_map(|h| &mut h.items) {
+                item.wake_watch = coverage.get(&item.id).copied();
+            }
+        }
+    }
     snapshot
 }
 pub(crate) async fn snapshot(State(state): State<Arc<AppState>>) -> Json<Snapshot> {
@@ -285,7 +314,7 @@ pub(crate) async fn snapshot(State(state): State<Arc<AppState>>) -> Json<Snapsho
                 let mut acp_panes=HashSet::new();
                 if let Ok(value)=machine.transport.acp_request(json!({"action":"inventory"})).await {
                     result.limited|=value["ok"]["limited"]==true;
-                    if let Some(agents)=value["ok"]["agents"].as_array(){for agent in agents.iter().take(32){
+                    if let Some(agents)=value["ok"]["agents"].as_array(){for agent in agents.iter().take(64){
                         let target=&agent["target"];
                         let Some((session,window,pane))=inventory.sessions.iter().find_map(|s|s.windows.iter().find_map(|w|w.panes.iter().find(|p|target["session"]==s.id&&target["window"]==w.id&&target["pane"]==p.id).map(|p|(s,w,p)))) else {continue};
                         let Ok(observed)=crate::acp::enrich(&state,&machine.config,agent).await else{result.limited=true;continue};
@@ -293,7 +322,7 @@ pub(crate) async fn snapshot(State(state): State<Arc<AppState>>) -> Json<Snapsho
                         let activity=Activity::from_value(&observed["activity"],"");
                         let attention=serde_json::from_value(observed["read_state"].clone()).unwrap_or_default();
                         let ticket_number=tickets.lookup(&crate::attention::scope(&machine.config,"","","").0,agent["provider"].as_str().unwrap_or(""),agent["session_id"].as_str(),"",None);
-                        result.items.push(Item{linked:agent["session_id"].is_string(),ticket_number,acp:Some(json!({"wake_ready":agent["wake_ready"],"command_running":agent["command_running"]==true,"broker":agent["broker"],"instance":agent["instance"],"conversation":agent["session_id"],"endpoint":crate::attention::scope(&machine.config,"","","").0})),id:format!("{}/{}/{}/{}/{}",host.id,host.connection_revision,session.id,window.id,pane.id),session:session.id.clone(),session_name:session.name.clone(),window:window.id.clone(),window_name:window.name.clone(),pane:pane.id.clone(),project:agent["path"].as_str().unwrap_or("").into(),agent:agent["provider"].as_str().unwrap_or("claude").into(),prompt:agent["permission_title"].as_str().unwrap_or("ACP agent").into(),context:String::new(),status:if activity.state==AgentState::Approval{"attention"}else if activity.state==AgentState::Disconnected{"disconnected"}else{"live"}.into(),activity,last_seen:now(),runtime_seconds:agent["runtime_seconds"].as_u64(),attention,card:Default::default(),background_tasks:Value::Null,folder_trust:Value::Null,token_metrics:observed["token_metrics"].clone()});
+                        result.items.push(Item{wake_watch:None,linked:agent["session_id"].is_string(),ticket_number,acp:Some(json!({"wake_ready":agent["wake_ready"],"command_running":agent["command_running"]==true,"broker":agent["broker"],"instance":agent["instance"],"conversation":agent["session_id"],"endpoint":crate::attention::scope(&machine.config,"","","").0})),id:format!("{}/{}/{}/{}/{}",host.id,host.connection_revision,session.id,window.id,pane.id),session:session.id.clone(),session_name:session.name.clone(),window:window.id.clone(),window_name:window.name.clone(),pane:pane.id.clone(),project:agent["path"].as_str().unwrap_or("").into(),agent:agent["provider"].as_str().unwrap_or("claude").into(),prompt:agent["permission_title"].as_str().unwrap_or("ACP agent").into(),context:String::new(),status:if activity.state==AgentState::Approval{"attention"}else if activity.state==AgentState::Disconnected{"disconnected"}else{"live"}.into(),activity,last_seen:now(),runtime_seconds:agent["runtime_seconds"].as_u64(),attention,card:Default::default(),background_tasks:Value::Null,folder_trust:Value::Null,token_metrics:observed["token_metrics"].clone()});
                     }} else { result.limited=true; }
                 } else { result.limited=true; }
                 let discovery=machine.transport.agent_request(json!({"action":"discover_agents"})).await;
@@ -317,7 +346,7 @@ pub(crate) async fn snapshot(State(state): State<Arc<AppState>>) -> Json<Snapsho
                             let provider=providers.get(&pane.id).cloned().or_else(||hinted.map(str::to_owned));
                             let Some(provider)=provider else {continue;};
                             if !seen.insert(pane.id.clone()) { continue; }
-                            if seen.len() > 32 { result.limited = true; continue; }
+                            if seen.len() > 256 { result.limited = true; continue; }
                             let (endpoint,attention_key)=crate::attention::scope(&machine.config,&session.id,&window.id,&pane.id);
                             let (watch,version)=state.attention.observation_args(&attention_key).await;
                             let observation = state.token_metrics.observe(&machine.connection_revision,&machine.transport,json!({"action":"status", "session":session.id,"window":window.id,"pane":pane.id,"conversation":watch,"known_reply_version":version})).await;
@@ -353,7 +382,7 @@ pub(crate) async fn snapshot(State(state): State<Arc<AppState>>) -> Json<Snapsho
                             };
                             let detected = if activity.source=="terminal_question" {Some(activity.reason.chars().take(240).collect())} else {prompt(&context)};
                             result.items.push(Item {
-                                linked,ticket_number,
+                                wake_watch:None,linked,ticket_number,
                                 id:format!("{}/{}/{}/{}/{}",host.id,host.connection_revision,session.id,window.id,pane.id),
                                 session:session.id.clone(), session_name:session.name.clone(), window:window.id.clone(), window_name:window.name.clone(),
                                 pane:pane.id, project:pane.cwd, agent:provider,
@@ -448,6 +477,11 @@ impl Snapshot {
                 if item.acp.is_none() && !matches!(item.agent.as_str(), "pi" | "claude" | "codex") {
                     live.supported = false;
                 }
+                if item.activity.state == AgentState::Approval
+                    && item.activity.source != "terminal_question"
+                {
+                    live.approval = item.attention.open_approval_revision;
+                }
                 targets.push(live);
             }
         }
@@ -460,6 +494,7 @@ mod tests {
     #[test]
     fn disconnection_keeps_last_seen_and_expires_without_refreshing_it() {
         let item = Item {
+            wake_watch: None,
             ticket_number: None,
             id: "target".into(),
             session: "$0".into(),
@@ -504,6 +539,7 @@ mod tests {
     #[test]
     fn confirmed_deleted_targets_are_not_retained_but_probe_failures_are() {
         let old = Item {
+            wake_watch: None,
             ticket_number: None,
             id: "old".into(),
             session: "$1".into(),
@@ -571,6 +607,14 @@ mod tests {
             assert_eq!(activity.transition.as_deref(), Some("question"));
             assert_eq!(activity.state, AgentState::Approval);
         }
+    }
+    #[test]
+    fn recognized_menu_keeps_its_exact_transition_when_terminal_heuristics_also_match() {
+        let activity = Activity::from_value(
+            &json!({"state":"approval","source":"terminal_prompt","reason":"Recognized","observed_at":1,"transition":"menu-id"}),
+            "Would you like to run this command?\n❯ 1. Yes\n  2. No\nEsc to cancel",
+        );
+        assert_eq!(activity.transition.as_deref(), Some("menu-id"));
     }
     #[test]
     fn requires_choices_and_live_footer() {

@@ -345,7 +345,7 @@ def main(request):
         items=main(dict(request,action='list'));out=[];started=time.monotonic();limited=False
         for item in items:
             if item.get('state')!='running':continue
-            if len(out)>=32 or time.monotonic()-started>2:limited=True;break
+            if len(out)>=64 or time.monotonic()-started>2:limited=True;break
             try:
                 value=call(dict(request,action='call',broker=item['broker'],_timeout=.4))
                 summary={k:value.get(k) for k in ('broker','instance','provider','path','state','session_id','target','wake_ready','_signals','reply_cursor','reply_position','approval_cursor','sequence','usage','command_running','rate_limit')}

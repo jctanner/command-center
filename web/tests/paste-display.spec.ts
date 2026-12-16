@@ -13,6 +13,8 @@ for(const provider of ['claude','codex','pi'])test(`${provider} paste envelope d
  const target={host:'local',session:'$0',window:'@0',pane:'%0',instance:'process',conversation:'conversation'};
  const receipt=(index:number,text:string,extra={})=>({...target,id:`receipt-${index}`,text,status:'seen',note:'Seen in conversation.',revision:4,created_at:1,updated_at:2,seen_message:10+index,...extra});
  const receipts=[receipt(0,original),receipt(1,texts[1]),receipt(2,'Different closing ID'),receipt(3,'Embedded'),receipt(4,wrap('Nested')),receipt(5,'Wrong process',{instance:'other'}),receipt(6,'Wrong conversation',{conversation:'other'})];
+ messages.push({id:'101',role:'user',text:'Automated instruction',timestamp:''},{id:'102',role:'user',text:'Coordinator follow-up',timestamp:''});
+ receipts.push(receipt(91,'Automated instruction',{wake:{acknowledged:true,events:[{kind:'worker.reply',worker:'CC-73'}]}}),receipt(92,'Coordinator follow-up',{sender:{name:'CC-coordinator.pi',instance:'test',host:'local'}}));
  const activity={state:'ready',source:provider+'_events',reason:'Turn finished',observed_at:now,evidence_at:now};
  page.on('request',r=>{if(r.method()==='POST'&&r.url().includes('/agents/'))posts++;if(r.url().includes('paste-spy.invalid'))spies++;});
  await page.route('**/api/v1/agents/outbox',r=>{if(available)receiptReads++;return r.fulfill({json:{entries:available?receipts:[]}});});
@@ -25,6 +27,8 @@ for(const provider of ['claude','codex','pi'])test(`${provider} paste envelope d
  expect(await native.textContent()).toBe(provider==='claude'?original:wrapped);
  for(let i=1;i<texts.length;i++)expect(await page.locator(`.agent-message.user[data-message-id="${10+i}"] .agent-user-text`).textContent()).toBe(texts[i]);
  expect(await page.locator('.agent-history img').count()).toBe(0);expect(spies).toBe(0);expect(posts).toBe(0);
+ await expect(page.locator('.automated-turn[data-message-id="101"] summary')).toContainText('CC-73 replied');
+ await expect(page.locator('.automated-turn[data-message-id="102"] summary')).toContainText('CC-coordinator.pi');
  // API fixture/native records were never rewritten by the presentation cleanup.
  expect(messages[0].text).toBe(wrapped);
 });
@@ -38,5 +42,5 @@ test('pi shell input outcome stays distinct from Seen and new bang chat keeps it
  page.on('request',r=>{if(r.method()==='POST'&&r.url().endsWith('/agents/message'))sends++;});
  await page.goto(base+'/#/queue');await page.locator('.queue-card').click();const bubble=page.locator('.agent-history .agent-outbox-message');await expect(bubble).toContainText('Interpreted as CLI command');await expect(bubble).toContainText('not a user chat message');await expect(bubble.locator('.outbox-spinner')).toHaveCount(0);
  const composer=page.getByRole('textbox',{name:'Message to agent',exact:true});await composer.fill('!12 was merged');await composer.press('Enter');await expect(page.getByText('Pi treats leading ! as shell input. Start with FYI: to send it as chat. Your draft was kept.',{exact:true})).toBeVisible();await expect(composer).toHaveValue('!12 was merged');expect(sends).toBe(0);
- await bubble.getByRole('button',{name:'Message details',exact:true}).click();const dialog=page.getByRole('dialog',{name:'Agent outbox'});await expect(dialog.getByRole('button',{name:'Submit now',exact:true})).toHaveCount(0);await expect(dialog.getByRole('button',{name:'Archive receipt',exact:true})).toHaveCount(1);
+ await bubble.getByRole('button',{name:'Message details',exact:true}).click();const dialog=page.getByRole('dialog',{name:'All outboxes'});await expect(dialog.getByRole('button',{name:'Submit now',exact:true})).toHaveCount(0);await expect(dialog.getByRole('button',{name:'Archive receipt',exact:true})).toHaveCount(1);
 });

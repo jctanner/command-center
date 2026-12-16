@@ -31,15 +31,104 @@ fn now() -> u64 {
         .unwrap_or_default()
         .as_secs()
 }
-const CAP: u64 = 6;
+const CAP: u64 = 12;
+const WORKER_BATCH: u64 = 90;
+const DECISION_MAX_WAIT: u64 = 90;
 const BATCH: u64 = 30;
 pub fn init(c: &Connection) -> rusqlite::Result<()> {
     c.execute_batch("CREATE TABLE IF NOT EXISTS wake_policy(id INTEGER PRIMARY KEY,data TEXT);
  CREATE TABLE IF NOT EXISTS wake_inbox(seq INTEGER PRIMARY KEY,source TEXT UNIQUE,kind TEXT,at INTEGER,details TEXT,batch TEXT,ack INTEGER);
- CREATE INDEX IF NOT EXISTS wake_pending ON wake_inbox(ack,batch,seq);
+ CREATE INDEX IF NOT EXISTS wake_batch ON wake_inbox(batch,seq); CREATE INDEX IF NOT EXISTS wake_pending ON wake_inbox(ack,batch,seq);
  CREATE TABLE IF NOT EXISTS wake_audit(id TEXT PRIMARY KEY,at INTEGER,target TEXT,status TEXT,n INTEGER);
- UPDATE wake_audit SET status='uncertain' WHERE status='dispatching';")
+ CREATE INDEX IF NOT EXISTS wake_status ON wake_audit(status);
+ UPDATE wake_audit SET status='uncertain' WHERE status='dispatching';")?;
+    // Keep the attempt class even when a proven not-sent batch is released.
+    // Separate metadata keeps old audit writers compatible on rollback.
+    c.execute_batch("CREATE TABLE IF NOT EXISTS wake_decision_batches(id TEXT PRIMARY KEY);
+        INSERT OR IGNORE INTO wake_decision_batches
+        SELECT batch FROM wake_inbox WHERE batch IS NOT NULL AND batch IN (SELECT id FROM wake_audit)
+        GROUP BY batch HAVING min(kind='decision.answered')=1 AND count(*)=(SELECT n FROM wake_audit WHERE id=batch);")?;
+    Ok(())
 }
+// Delivery provenance only. Never infer a sender from the content of a message.
+pub(crate) fn chat_wake(
+    c: &Connection,
+    id: &str,
+    host: &str,
+    instance: &str,
+    conversation: &str,
+) -> Result<Option<Value>> {
+    let matched:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM wake_audit WHERE id=? AND n>0 AND status!='not_sent' AND json_extract(target,'$.host')=? AND json_extract(target,'$.instance')=? AND json_extract(target,'$.conversation')=?)",params![id,host,instance,conversation],|r|r.get(0)).map_err(db)?;
+    if !matched {
+        return Ok(None);
+    }
+    let mut stmt=c.prepare_cached("SELECT kind,json_extract(details,'$.worker.name'),coalesce(d.topic,json_extract(details,'$.decision')),json_extract(details,'$.schedule_id'),json_extract(details,'$.scheduled_launch'),json_extract(details,'$.reply_cursor') FROM wake_inbox LEFT JOIN command_decisions d ON d.id=json_extract(details,'$.decision') WHERE batch=? ORDER BY seq LIMIT 64").map_err(db)?;
+    let events=stmt.query_map([id],|r|Ok(json!({"kind":r.get::<_,String>(0)?,"worker":r.get::<_,Option<String>>(1)?,"decision":r.get::<_,Option<String>>(2)?,"schedule_id":r.get::<_,Option<String>>(3)?,"scheduled_launch":r.get::<_,Option<String>>(4)?,"reply_cursor":r.get::<_,Option<String>>(5)?}))).map_err(db)?.collect::<rusqlite::Result<Vec<_>>>().map_err(db)?;
+    let ack: bool = c
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM wake_audit WHERE status='ack '||?)",
+            [id],
+            |r| r.get(0),
+        )
+        .map_err(db)?;
+    Ok(Some(json!({"events":events,"acknowledged":ack})))
+}
+pub(crate) fn name_sender(c: &Connection, sender: &mut Value) {
+    if !sender.is_object() {
+        return;
+    }
+    if let Ok(Some(owner)) = policy(c).map(|p| p.owner)
+        && sender["host"] == owner.host
+        && sender["instance"] == owner.instance
+    {
+        sender["name"] = json!(owner.name);
+    }
+}
+pub(crate) async fn annotate_acp(
+    state: &AppState,
+    host: &str,
+    instance: &str,
+    conversation: &str,
+    messages: &mut [Value],
+) {
+    let ids: Vec<_> = messages
+        .iter()
+        .filter(|m| m["role"] == "user")
+        .filter_map(|m| m["id"].as_str().map(str::to_owned))
+        .collect();
+    if ids.is_empty() {
+        return;
+    }
+    let (host, instance, conversation) = (
+        host.to_owned(),
+        instance.to_owned(),
+        conversation.to_owned(),
+    );
+    let rows=state.board.with(move |c|{
+ let mut rows=serde_json::Map::new();
+ let mut stmt=c.prepare_cached("SELECT sender FROM command_events WHERE transport='acp' AND host=? AND instance=? AND message=? AND phase='send'").map_err(db)?;
+ for id in ids{
+ if let Some(wake)=chat_wake(c,&id,&host,&instance,&conversation)?{rows.insert(id,json!({"wake":wake}));}
+ else if let Some(sender)=stmt.query_row(params![host,instance,id],|r|r.get::<_,String>(0)).optional().map_err(db)?{
+ let mut sender=serde_json::from_str::<Value>(&sender).map_err(db)?;name_sender(c,&mut sender);rows.insert(id,json!({"sender":sender}));
+ }
+ }
+ Ok(rows)
+ }).await;
+    for m in messages {
+        if let Some(o) = m.as_object_mut() {
+            o.remove("origin");
+            if let Some(origin) = o
+                .get("id")
+                .and_then(Value::as_str)
+                .and_then(|id| rows.as_ref().ok()?.get(id))
+            {
+                o.insert("origin".into(), origin.clone());
+            }
+        }
+    }
+}
+
 pub fn routes() -> Router<Arc<AppState>> {
     Router::new()
         .route("/api/v1/command/wakes", get(status).post(control))
@@ -63,6 +152,8 @@ pub(crate) struct Live {
     ready: bool,
     transport: &'static str,
     pub(crate) supported: bool,
+    #[serde(skip)]
+    pub(crate) approval: Option<u64>,
     #[serde(skip)]
     cursor: Option<String>,
     #[serde(skip)]
@@ -102,6 +193,7 @@ impl Live {
             ready,
             supported: acp.as_ref().is_none_or(|a| a["wake_ready"].is_boolean()),
             transport: if acp.is_some() { "acp" } else { "native" },
+            approval: None,
             cursor: attention.reply_cursor.clone(),
             acp,
             target,
@@ -109,7 +201,13 @@ impl Live {
     }
 }
 #[derive(Default, Serialize, Deserialize)]
-struct Policy {
+pub(crate) struct Policy {
+    #[serde(default)]
+    watch_all: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    worker_cap: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    worker_batch_seconds: Option<u64>,
     revision: u64,
     paused: bool,
     owner: Option<Binding>,
@@ -121,7 +219,7 @@ struct Watch {
     worker: Binding,
     cursor: Option<String>,
 }
-fn policy(c: &Connection) -> Result<Policy> {
+pub(crate) fn policy(c: &Connection) -> Result<Policy> {
     let data: Option<String> = c
         .query_row("SELECT data FROM wake_policy WHERE id=1", [], |r| r.get(0))
         .optional()
@@ -151,6 +249,11 @@ fn audit(
     )
     .map_err(db)?;
     c.execute("DELETE FROM wake_audit WHERE rowid IN (SELECT rowid FROM wake_audit ORDER BY rowid DESC LIMIT -1 OFFSET 512) AND at<? AND id NOT IN (SELECT batch FROM wake_inbox WHERE ack IS NULL AND batch IS NOT NULL)",[time.saturating_sub(3600)]).map_err(db)?;
+    c.execute(
+        "DELETE FROM wake_decision_batches WHERE id NOT IN (SELECT id FROM wake_audit)",
+        [],
+    )
+    .map_err(db)?;
     Ok(())
 }
 fn event(
@@ -196,20 +299,105 @@ pub fn answer(c: &Connection, id: &str, revision: u64, time: u64) -> Result<()> 
     }
     Ok(())
 }
+impl Policy {
+    fn eligible(&self, v: &Live) -> bool {
+        self.owner
+            .as_ref()
+            .is_some_and(|owner| !v.coordinator && v.binding.instance != owner.instance)
+    }
+    fn watches(&self, v: &Live) -> bool {
+        self.eligible(v)
+            && (self.watch_all || self.workers.iter().any(|w| w.worker.key == v.binding.key))
+    }
+    pub(crate) fn coverage(
+        &self,
+        live: &[Live],
+    ) -> std::collections::HashMap<String, &'static str> {
+        live.iter()
+            .filter(|v| self.watches(v))
+            .map(|v| {
+                (
+                    format!(
+                        "{}/{}/{}/{}/{}",
+                        v.binding.host,
+                        v.target.connection_revision,
+                        v.target.session,
+                        v.target.window,
+                        v.target.pane
+                    ),
+                    if self.paused { "paused" } else { "watched" },
+                )
+            })
+            .collect()
+    }
+    pub(crate) fn enabled(&self) -> bool {
+        self.owner.is_some()
+    }
+
+    // Keep cursors only for exact process/conversation keys. New identities
+    // start at the observed tail, even if the pane or title is reused.
+    fn reconcile(&mut self, live: &[Live]) -> bool {
+        if !self.watch_all {
+            return false;
+        }
+        let mut workers = std::collections::BTreeMap::new();
+        for v in live.iter().filter(|v| self.eligible(v)) {
+            workers.insert(v.binding.key.clone(), v);
+        }
+        if workers.len() == self.workers.len()
+            && workers
+                .values()
+                .zip(&self.workers)
+                .all(|(v, w)| v.binding.key == w.worker.key && v.binding.name == w.worker.name)
+        {
+            return false;
+        }
+        let mut previous: std::collections::HashMap<_, _> = std::mem::take(&mut self.workers)
+            .into_iter()
+            .map(|w| (w.worker.key, w.cursor))
+            .collect();
+        self.workers = workers
+            .into_iter()
+            .map(|(key, v)| Watch {
+                worker: v.binding.clone(),
+                cursor: previous.remove(&key).unwrap_or_else(|| v.cursor.clone()),
+            })
+            .collect();
+        true
+    }
+}
 fn observe(c: &Connection, p: &mut Policy, live: &[Live], time: u64) -> Result<()> {
+    let mut changed = p.reconcile(live);
     let Some(owner) = &p.owner else { return Ok(()) };
-    let mut changed = false;
+    // A read-only observation. Never persist a prompt, grant or response option here.
+    for worker in live.iter().filter(|v| p.watches(v)) {
+        if let Some(revision) = worker.approval {
+            event(
+                c,
+                owner,
+                &format!("approval/{}/{revision}", worker.binding.key),
+                "approval.requested",
+                json!({"worker":worker.binding,"approval_revision":revision}),
+                time,
+            )?;
+        }
+    }
+    let ready: std::collections::HashMap<_, _> = live
+        .iter()
+        .filter(|v| !v.coordinator && v.ready)
+        .map(|v| (&v.binding.key, v))
+        .collect();
     for w in &mut p.workers {
-        let Some(worker) = live
-            .iter()
-            .find(|v| v.binding.key == w.worker.key && !v.coordinator && v.ready)
-        else {
+        let Some(worker) = ready.get(&w.worker.key) else {
             continue;
         };
         let Some(cursor) = &worker.cursor else {
             continue;
         };
-        if w.cursor.as_ref() == Some(cursor) || worker.binding.instance == owner.instance {
+        if worker.binding.instance == owner.instance
+            || cursor.is_empty()
+            || w.cursor.as_ref() == Some(cursor)
+        {
             continue;
         }
         event(
@@ -229,7 +417,7 @@ fn observe(c: &Connection, p: &mut Policy, live: &[Live], time: u64) -> Result<(
     Ok(())
 }
 fn read(c: &Connection) -> Result<Value> {
-    let mut stmt=c.prepare("SELECT seq,kind,at,details,batch FROM wake_inbox WHERE ack IS NULL ORDER BY seq LIMIT 64").map_err(db)?;
+    let mut stmt=c.prepare("SELECT seq,kind,at,details,batch FROM wake_inbox WHERE ack IS NULL ORDER BY batch IS NULL, kind!='decision.answered', seq LIMIT 64").map_err(db)?;
     let pending = stmt
         .query_map([], |r| {
             let text: String = r.get(3)?;
@@ -271,8 +459,25 @@ fn read(c: &Connection) -> Result<Value> {
             |r| r.get(0),
         )
         .map_err(db)?;
+    let mut p = policy(c)?;
+    let cap = p.worker_cap.unwrap_or(CAP);
+    let schedule = schedule(
+        c,
+        now(),
+        cap,
+        p.worker_batch_seconds.unwrap_or(WORKER_BATCH),
+    )?;
+    if p.reason == "Hourly cap reached" && !schedule.capped {
+        p.reason.clear();
+    }
+    if schedule.capped {
+        p.reason = "Hourly cap reached".into();
+    }
     Ok(
-        json!({"policy":policy(c)?,"pending":pending,"count":count,"last_wake":last,"history":history,"hourly_cap":CAP,"batch_seconds":BATCH}),
+        json!({"policy":p,"pending":pending,"count":count,"last_wake":last,"history":history,
+        "hourly_cap":cap,"worker_attempts":schedule.attempts,"batch_seconds":BATCH,
+        "worker_batch_seconds":p.worker_batch_seconds.unwrap_or(WORKER_BATCH),"cap_reached":schedule.capped,
+        "next_wake_at":if p.paused {None} else {schedule.at}}),
     )
 }
 async fn status(State(s): State<Arc<AppState>>) -> Result<Json<Value>> {
@@ -287,7 +492,17 @@ enum Control {
     Configure {
         revision: u64,
         owner: String,
+        #[serde(default)]
+        watch_all: bool,
         workers: Vec<String>,
+    },
+    SetBatch {
+        revision: u64,
+        worker_batch_seconds: u64,
+    },
+    SetLimit {
+        revision: u64,
+        hourly_cap: u64,
     },
     Pause {
         revision: u64,
@@ -311,6 +526,8 @@ fn apply(c: &Connection, op: Control, live: &[Live], time: u64) -> Result<()> {
     let mut p = policy(c)?;
     let revision = match &op {
         Control::Configure { revision, .. }
+        | Control::SetBatch { revision, .. }
+        | Control::SetLimit { revision, .. }
         | Control::Pause { revision }
         | Control::Resume { revision }
         | Control::Disable { revision }
@@ -329,7 +546,12 @@ fn apply(c: &Connection, op: Control, live: &[Live], time: u64) -> Result<()> {
         .map_err(db)?;
     let mut previous = p.owner.clone();
     let action = match op {
-        Control::Configure { owner, workers, .. } => {
+        Control::Configure {
+            owner,
+            workers,
+            watch_all,
+            ..
+        } => {
             if count > 0 {
                 return Err(conflict(
                     "Review and acknowledge pending items before changing targets.",
@@ -341,8 +563,13 @@ fn apply(c: &Connection, op: Control, live: &[Live], time: u64) -> Result<()> {
                 .ok_or_else(|| {
                     conflict("Choose a live, process-linked coordinator with current wake support.")
                 })?;
-            if workers.len() > 32 {
-                return Err(conflict("Watch at most 32 workers."));
+            if watch_all && !workers.is_empty() {
+                return Err(conflict("Use an empty worker list with watch_all."));
+            }
+            if workers.len() > 256 {
+                return Err(conflict(
+                    "Select up to 256 workers or use Watch all agents.",
+                ));
             }
             p.workers.clear();
             for key in workers {
@@ -358,14 +585,33 @@ fn apply(c: &Connection, op: Control, live: &[Live], time: u64) -> Result<()> {
                     return Err(conflict("Duplicate worker."));
                 }
                 p.workers.push(Watch {
-                    worker: v.binding.clone(),
                     cursor: v.cursor.clone(),
+                    worker: v.binding.clone(),
                 });
             }
             p.owner = Some(selected.binding.clone());
+            p.watch_all = watch_all;
+            p.reconcile(live);
             p.paused = false;
             previous = p.owner.clone();
-            "enabled"
+            if watch_all { "enabled_all" } else { "enabled" }
+        }
+        Control::SetBatch {
+            worker_batch_seconds,
+            ..
+        } => {
+            if !(15..=300).contains(&worker_batch_seconds) {
+                return Err(conflict("Choose 15 to 300 seconds for worker batching."));
+            }
+            p.worker_batch_seconds = Some(worker_batch_seconds);
+            "worker_batch_updated"
+        }
+        Control::SetLimit { hourly_cap, .. } => {
+            if !(1..=60).contains(&hourly_cap) {
+                return Err(conflict("Choose 1 to 60 worker wakes per hour."));
+            }
+            p.worker_cap = Some(hourly_cap);
+            "worker_limit_updated"
         }
         Control::Pause { .. } => {
             p.paused = true;
@@ -391,6 +637,7 @@ fn apply(c: &Connection, op: Control, live: &[Live], time: u64) -> Result<()> {
                 ));
             }
             p.owner = None;
+            p.watch_all = false;
             p.workers.clear();
             p.paused = false;
             "disabled"
@@ -401,7 +648,7 @@ fn apply(c: &Connection, op: Control, live: &[Live], time: u64) -> Result<()> {
                 .as_ref()
                 .filter(|o| o.key == owner)
                 .ok_or_else(|| conflict("Wrong coordinator."))?;
-            let changed=c.execute("UPDATE wake_inbox SET ack=? WHERE ack IS NULL AND batch=? AND EXISTS(SELECT 1 FROM wake_audit WHERE id=?2 AND status IN ('submitted','completed'))",params![time,batch.to_string()]).map_err(db)?;
+            let changed=c.execute("UPDATE wake_inbox SET ack=?,details=CASE WHEN json_extract(details,'$.scheduled_launch') IS NOT NULL THEN json_set(details,'$.reviewed_by',?3) ELSE details END WHERE ack IS NULL AND batch=?2 AND EXISTS(SELECT 1 FROM wake_audit WHERE id=?2 AND status IN ('submitted','completed'))",params![time,batch.to_string(),owner]).map_err(db)?;
             if changed == 0 {
                 return Err(conflict(
                     "Batch is stale, uncertain or already acknowledged.",
@@ -495,20 +742,22 @@ async fn report(State(s): State<Arc<AppState>>, Json(r): Json<Report>) -> Result
 }
 fn complete(c: &Connection, r: &Report, live: &[Live], time: u64) -> Result<Value> {
     let p = policy(c)?;
-    let owner = p.owner.ok_or_else(|| conflict("Wake inbox is off."))?;
-    let worker = p
+    let owner = p
+        .owner
+        .as_ref()
+        .ok_or_else(|| conflict("Wake inbox is off."))?;
+    let worker = live
+        .iter()
+        .find(|v| v.binding.key == r.worker && p.watches(v))
+        .ok_or_else(|| conflict("Worker is not watched or no longer linked."))?;
+    let binding = p
         .workers
         .iter()
-        .find(|w| {
-            w.worker.key == r.worker
-                && w.worker.instance != owner.instance
-                && live
-                    .iter()
-                    .any(|v| !v.coordinator && v.binding.key == r.worker)
-        })
-        .ok_or_else(|| conflict("Worker is not watched or no longer linked."))?;
+        .find(|w| w.worker.key == r.worker)
+        .map(|w| &w.worker)
+        .unwrap_or(&worker.binding);
     let source = format!("completion/{}", r.id);
-    let details = json!({"id":r.id,"worker":worker.worker,"summary":r.summary});
+    let details = json!({"id":r.id,"worker":binding,"summary":r.summary});
     let old: Option<String> = c
         .query_row(
             "SELECT details FROM wake_inbox WHERE source=?",
@@ -532,50 +781,94 @@ fn complete(c: &Connection, r: &Report, live: &[Live], time: u64) -> Result<Valu
         if n >= 128 {
             return Err(conflict("Review pending reports first."));
         }
-        event(c, &owner, &source, "worker.completed", details, time)?;
+        event(c, owner, &source, "worker.completed", details, time)?;
     }
     Ok(json!({"id":r.id,"recorded":true}))
 }
 
-fn due(c: &Connection, time: u64) -> Result<std::result::Result<(), &'static str>> {
-    let (oldest, claimed): (Option<u64>, u64) = c
-        .query_row(
-            "SELECT min(at),count(batch) FROM wake_inbox WHERE ack IS NULL",
-            [],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .map_err(db)?;
-    if claimed > 0 {
+struct Schedule {
+    at: Option<u64>,
+    decision: bool,
+    claimed: bool,
+    capped: bool,
+    attempts: u64,
+}
+fn schedule(c: &Connection, time: u64, cap: u64, worker_batch: u64) -> Result<Schedule> {
+    let (first,first_answer,last_answer,claimed):(Option<u64>,Option<u64>,Option<u64>,u64)=c.query_row(
+        "SELECT min(at),min(at) FILTER(WHERE kind='decision.answered'),max(at) FILTER(WHERE kind='decision.answered'),count(batch)
+         FROM wake_inbox WHERE ack IS NULL", [],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).map_err(db)?;
+    let since = time.saturating_sub(3600);
+    let (attempts,last_worker,last_decision):(u64,Option<u64>,Option<u64>)=c.query_row(
+        "SELECT count(*) FILTER(WHERE decision=0),max(at) FILTER(WHERE decision=0),max(at) FILTER(WHERE decision=1)
+         FROM (SELECT at,id IN (SELECT id FROM wake_decision_batches) AS decision FROM wake_audit WHERE n>0 AND at>?)",[since],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).map_err(db)?;
+    let decision = first_answer.is_some();
+    let mut capped = false;
+    let at = if claimed > 0 {
+        None
+    } else if let (Some(start), Some(last)) = (first_answer, last_answer) {
+        // Wait for a quiet spell, but never let a steady stream postpone review forever.
+        let quiet = (last + BATCH).min(start + DECISION_MAX_WAIT);
+        Some(quiet.max(last_decision.map_or(0, |t| t + BATCH)))
+    } else if let Some(start) = first {
+        let batch = start.max(last_worker.unwrap_or(0)) + worker_batch;
+        if attempts >= cap {
+            // A newly reduced limit may require several prior attempts to expire.
+            let slot:u64=c.query_row("SELECT at FROM wake_audit WHERE n>0 AND id NOT IN (SELECT id FROM wake_decision_batches) AND at>? ORDER BY at DESC LIMIT 1 OFFSET ?",params![since,cap-1],|r|r.get(0)).map_err(db)?;
+            capped = true;
+            Some(batch.max(slot + 3600))
+        } else {
+            Some(batch)
+        }
+    } else {
+        None
+    };
+    Ok(Schedule {
+        at,
+        decision,
+        claimed: claimed > 0,
+        capped,
+        attempts,
+    })
+}
+fn due(c: &Connection, time: u64) -> Result<std::result::Result<bool, &'static str>> {
+    let p = policy(c)?;
+    let plan = schedule(
+        c,
+        time,
+        p.worker_cap.unwrap_or(CAP),
+        p.worker_batch_seconds.unwrap_or(WORKER_BATCH),
+    )?;
+    if plan.claimed {
         return Ok(Err("Review or acknowledge the previous batch"));
     }
-    let Some(first) = oldest else {
-        return Ok(Err(""));
-    };
-    let (n, last): (u64, Option<u64>) = c
-        .query_row(
-            "SELECT count(*),max(at) FROM wake_audit WHERE n>0 AND at>?",
-            [time.saturating_sub(3600)],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .map_err(db)?;
-    if n >= CAP {
+    if plan.capped {
         return Ok(Err("Hourly cap reached"));
     }
-    if time.saturating_sub(first.max(last.unwrap_or_default())) < BATCH {
-        return Ok(Err("Batching for 30 seconds"));
+    let Some(at) = plan.at else {
+        return Ok(Err(""));
+    };
+    if time < at {
+        return Ok(Err(if plan.decision {
+            "Batching decision answers"
+        } else {
+            "Batching worker events"
+        }));
     }
-    Ok(Ok(()))
+    Ok(Ok(plan.decision))
 }
 fn claim(c: &Connection, time: u64, owner: &Binding) -> Result<(String, usize)> {
-    if let Err(reason) = due(c, time)? {
-        return Err(conflict(reason));
-    }
+    let decision = due(c, time)?.map_err(conflict)?;
     let id = Uuid::new_v4().to_string();
-    let n=c.execute("UPDATE wake_inbox SET batch=? WHERE seq IN (SELECT seq FROM wake_inbox WHERE ack IS NULL AND batch IS NULL ORDER BY seq LIMIT 32)",[&id]).map_err(db)?;
+    let n=c.execute("UPDATE wake_inbox SET batch=? WHERE seq IN
+        (SELECT seq FROM wake_inbox WHERE ack IS NULL AND batch IS NULL AND (kind='decision.answered')=? ORDER BY seq LIMIT 32)",params![id,decision]).map_err(db)?;
     if n == 0 {
         return Err(conflict("No pending events."));
     }
     audit(c, &id, time, owner, "dispatching", n as u64)?;
+    if decision {
+        c.execute("INSERT INTO wake_decision_batches(id) VALUES(?)", [&id])
+            .map_err(db)?;
+    }
     Ok((id, n))
 }
 fn prompt(id: &str, n: usize) -> String {
@@ -588,7 +881,8 @@ async fn tick(s: &Arc<AppState>) -> Result<()> {
     if p.paused || p.owner.is_none() {
         return Ok(());
     }
-    if p.workers.is_empty()
+    if !p.watch_all
+        && p.workers.is_empty()
         && !s
             .board
             .with(|c| {
@@ -622,7 +916,7 @@ async fn tick(s: &Arc<AppState>) -> Result<()> {
                 .find(|v| v.binding.key == owner.key && v.coordinator);
             let reason = match due(&tx, time)? {
                 Err(reason) => reason,
-                Ok(()) => match selected {
+                Ok(_) => match selected {
                     None => "Original coordinator unavailable or changed",
                     Some(ref v) if !v.supported => "Coordinator requires an idle-only transport",
                     Some(ref v)
@@ -765,7 +1059,7 @@ mod tests {
     fn fixture() -> (Connection, Vec<Live>) {
         let c = Connection::open_in_memory().unwrap();
         crate::signals::init(&c).unwrap();
-        init(&c).unwrap();
+        crate::decisions::init(&c).unwrap();
         let live = vec![
             agent("CC-coordinator.pi", "coordinator"),
             agent("Cut", "worker"),
@@ -775,6 +1069,7 @@ mod tests {
         apply(
             &c,
             Control::Configure {
+                watch_all: false,
                 revision: 0,
                 owner: live[0].binding.key.clone(),
                 workers: vec![live[1].binding.key.clone()],
@@ -784,6 +1079,74 @@ mod tests {
         )
         .unwrap();
         (c, live)
+    }
+    #[test]
+    fn watched_approval_notice_is_read_only_and_deduplicated() {
+        let (c, mut live) = fixture();
+        let mut other = agent("Other", "ignored");
+        other.approval = Some(3);
+        live.push(other);
+        live[0].approval = Some(2);
+        live[1].ready = false;
+        live[1].approval = Some(8);
+        let mut p = policy(&c).unwrap();
+        observe(&c, &mut p, &live, 110).unwrap();
+        observe(&c, &mut p, &live, 120).unwrap();
+        let inbox = read(&c).unwrap();
+        assert_eq!(inbox["count"], 1);
+        assert_eq!(inbox["pending"][0]["kind"], "approval.requested");
+        assert_eq!(
+            inbox["pending"][0]["details"],
+            json!({"worker":live[1].binding,"approval_revision":8})
+        );
+        let (id, _) = claim(&c, 201, &live[0].binding).unwrap();
+        c.execute("UPDATE wake_inbox SET ack=202 WHERE batch=?", [id])
+            .unwrap();
+        observe(&c, &mut p, &live, 203).unwrap();
+        assert_eq!(read(&c).unwrap()["count"], 0);
+        live[1].approval = Some(9);
+        observe(&c, &mut p, &live, 204).unwrap();
+        assert_eq!(read(&c).unwrap()["count"], 1);
+    }
+    #[test]
+    fn all_workers_follow_exact_live_identities_and_baseline_history() {
+        let (c, mut live) = fixture();
+        live.truncate(1);
+        let configure = |workers| Control::Configure {
+            watch_all: true,
+            workers,
+            revision: 1,
+            owner: live[0].binding.key.clone(),
+        };
+        assert!(apply(&c, configure(vec!["any".into()]), &live, 100).is_err());
+        apply(&c, configure(vec![]), &live, 101).unwrap();
+        let mut p = policy(&c).unwrap();
+        assert!(p.watch_all && p.workers.is_empty());
+        live.push(agent("CC-coordinator.claude", "other"));
+        live.push(agent("Renamed", "coordinator"));
+        for n in 0..70 {
+            live.push(agent("Worker", &format!("worker-{n}")));
+        }
+        let report = Report {
+            id: Uuid::new_v4(),
+            worker: live[3].binding.key.clone(),
+            summary: "Done".into(),
+        };
+        complete(&c, &report, &live, 102).unwrap();
+        observe(&c, &mut p, &live, 103).unwrap();
+        assert_eq!(policy(&c).unwrap().workers.len(), 70);
+        assert_eq!(read(&c).unwrap()["count"], 1);
+        live[4].cursor = Some("next".into());
+        live[3] = agent("Worker", "restarted");
+        live.pop();
+        live.reverse();
+        observe(&c, &mut p, &live, 104).unwrap();
+        assert_eq!(p.workers.len(), 69);
+        assert!(!p.workers.iter().any(|w| w.worker.key == report.worker));
+        assert!(complete(&c, &report, &live, 105).is_err());
+        assert_eq!(read(&c).unwrap()["count"], 2);
+        assert_eq!(p.revision, 2);
+        assert_eq!(p.owner.unwrap().instance, "coordinator");
     }
     #[test]
     fn only_new_watched_final_replies_and_idempotent_reports() {
@@ -818,15 +1181,24 @@ mod tests {
         assert!(!prompt("id", 2).contains("untrusted cut"));
     }
     #[test]
-    fn exact_batch_ack_preserves_later_events_and_caps_attempts() {
+    fn exact_batch_ack_preserves_later_decisions_without_charging_workers() {
         let (c, live) = fixture();
         let owner = &live[0].binding;
-        for i in 0..CAP {
+        for i in 0..=CAP {
             let time = 4000 + i * 60;
             answer(&c, "decision", i, time).unwrap();
             assert!(claim(&c, time + 29, owner).is_err());
             let (id, _) = claim(&c, time + 30, owner).unwrap();
             let batch = Uuid::parse_str(&id).unwrap();
+            let summary = chat_wake(&c, &id, &owner.host, &owner.instance, &owner.conversation)
+                .unwrap()
+                .unwrap();
+            assert_eq!(summary["events"][0]["decision"], "decision");
+            assert!(
+                chat_wake(&c, &id, &owner.host, "other", &owner.conversation)
+                    .unwrap()
+                    .is_none()
+            );
             answer(&c, "decision", i + 1, time + 60).unwrap();
             assert!(claim(&c, time + 120, owner).is_err());
             assert!(
@@ -865,10 +1237,156 @@ mod tests {
                 time + 31,
             )
             .unwrap();
+            assert_eq!(
+                chat_wake(&c, &id, &owner.host, &owner.instance, &owner.conversation)
+                    .unwrap()
+                    .unwrap()["acknowledged"],
+                true
+            );
             assert_eq!(read(&c).unwrap()["count"], 1);
         }
-        assert_eq!(due(&c, 4500).unwrap(), Err("Hourly cap reached"));
-        assert!(due(&c, 7630).unwrap().is_ok());
+        assert_eq!(due(&c, 5000).unwrap(), Ok(true));
+        assert_eq!(schedule(&c, 5000, CAP, WORKER_BATCH).unwrap().attempts, 0);
+    }
+    #[test]
+    fn capped_worker_backlog_never_buries_a_human_batch() {
+        let (c, live) = fixture();
+        let owner = &live[0].binding;
+        for i in 0..3 {
+            audit(
+                &c,
+                &format!("worker{i}"),
+                4000 + i * 100,
+                owner,
+                "submitted",
+                1,
+            )
+            .unwrap();
+        }
+        for i in 0..70 {
+            event(
+                &c,
+                owner,
+                &format!("work{i}"),
+                "worker.reply",
+                json!({}),
+                4400,
+            )
+            .unwrap();
+        }
+        assert!(
+            apply(
+                &c,
+                Control::SetLimit {
+                    revision: 1,
+                    hourly_cap: 0
+                },
+                &live,
+                4500
+            )
+            .is_err()
+        );
+        apply(
+            &c,
+            Control::SetLimit {
+                revision: 1,
+                hourly_cap: 2,
+            },
+            &live,
+            4500,
+        )
+        .unwrap();
+        assert!(
+            apply(
+                &c,
+                Control::SetLimit {
+                    revision: 1,
+                    hourly_cap: 20
+                },
+                &live,
+                4500
+            )
+            .is_err()
+        );
+        assert_eq!(schedule(&c, 4500, 2, WORKER_BATCH).unwrap().at, Some(7700));
+        assert_eq!(due(&c, 7699).unwrap(), Err("Hourly cap reached"));
+        assert_eq!(due(&c, 7700).unwrap(), Ok(false));
+        for i in 0..6 {
+            answer(&c, "demo", i, 4500 + i * 5).unwrap();
+        }
+        assert!(claim(&c, 4554, owner).is_err());
+        let (id, n) = claim(&c, 4555, owner).unwrap();
+        assert_eq!(n, 6);
+        let state = read(&c).unwrap();
+        assert_eq!(state["hourly_cap"], 2);
+        assert!(
+            state["pending"].as_array().unwrap()[..6]
+                .iter()
+                .all(|v| v["batch"] == id && v["kind"] == "decision.answered")
+        );
+        assert!(claim(&c, 8000, owner).is_err());
+        c.execute("UPDATE wake_audit SET status='submitted' WHERE id=?", [&id])
+            .unwrap();
+        apply(
+            &c,
+            Control::Ack {
+                batch: Uuid::parse_str(&id).unwrap(),
+                owner: owner.key.clone(),
+            },
+            &live,
+            4560,
+        )
+        .unwrap();
+        assert_eq!(schedule(&c, 4560, 2, WORKER_BATCH).unwrap().attempts, 3);
+        assert_eq!(due(&c, 4560).unwrap(), Err("Hourly cap reached"));
+        assert_eq!(claim(&c, 7700, owner).unwrap().1, 32);
+    }
+    #[test]
+    fn continuous_decisions_have_a_bounded_wait_and_worker_batches_wait_longer() {
+        let (c, live) = fixture();
+        event(
+            &c,
+            &live[0].binding,
+            "work",
+            "worker.reply",
+            json!({}),
+            4000,
+        )
+        .unwrap();
+        assert!(due(&c, 4089).unwrap().is_err());
+        assert_eq!(due(&c, 4090).unwrap(), Ok(false));
+        for seconds in [14, 301] {
+            assert!(
+                apply(
+                    &c,
+                    Control::SetBatch {
+                        revision: 1,
+                        worker_batch_seconds: seconds
+                    },
+                    &live,
+                    4001
+                )
+                .is_err()
+            );
+        }
+        apply(
+            &c,
+            Control::SetBatch {
+                revision: 1,
+                worker_batch_seconds: 15,
+            },
+            &live,
+            4002,
+        )
+        .unwrap();
+        assert_eq!(read(&c).unwrap()["worker_batch_seconds"], 15);
+        assert!(due(&c, 4014).unwrap().is_err());
+        assert_eq!(due(&c, 4015).unwrap(), Ok(false));
+        for i in 0..5 {
+            answer(&c, "d", i, 4100 + i * 20).unwrap();
+        }
+        assert!(due(&c, 4189).unwrap().is_err());
+        assert_eq!(due(&c, 4190).unwrap(), Ok(true));
     }
     #[test]
     fn restart_holds_uncertainty_and_no_retarget_or_self_watch() {
@@ -878,6 +1396,7 @@ mod tests {
             apply(
                 &c,
                 Control::Configure {
+                    watch_all: false,
                     revision: 1,
                     owner: owner.key.clone(),
                     workers: vec![owner.key.clone()]
@@ -912,6 +1431,7 @@ mod tests {
             apply(
                 &c,
                 Control::Configure {
+                    watch_all: false,
                     revision: 2,
                     owner: live[0].binding.key.clone(),
                     workers: vec![]

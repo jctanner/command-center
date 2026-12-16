@@ -691,6 +691,12 @@ pub(crate) async fn enrich(
     result["read_state"] = serde_json::to_value(read).unwrap();
     result["card"] = serde_json::to_value(card).unwrap();
     result["token_metrics"] = usage_metrics(value, broker, &identity, now);
+    if let (Some(messages), Some(chat)) = (
+        result.get_mut("messages").and_then(Value::as_array_mut),
+        conversation.as_deref(),
+    ) {
+        crate::wakes::annotate_acp(state, &config.id, &identity, chat, messages).await;
+    }
     result["card_instance"] = json!(identity);
     Ok(result)
 }

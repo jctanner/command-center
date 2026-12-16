@@ -25,7 +25,7 @@ for(const width of [1440,393])test(`agent message recall and draft preservation 
  await input.press('ArrowDown');await input.press('ArrowDown');await expect(input).toHaveValue('top\nbottom');
  // Editing recalled text makes that text the new draft.
  await input.evaluate((el:HTMLTextAreaElement)=>el.setSelectionRange(0,0));await input.press('ArrowUp');await input.fill('Edited recall');await input.press('ArrowDown');await expect(input).toHaveValue('Edited recall');
- await input.press('ArrowUp');await expect(input).toHaveValue('Second prompt');conversation='two';await page.locator('.queue-detail').getByText('Details',{exact:true}).click();await page.getByLabel('Conversation history',{exact:true}).selectOption('two');await expect(input).toHaveValue('Edited recall');await input.press('ArrowUp');await expect(input).toHaveValue('Other conversation');
+ await input.press('ArrowUp');await expect(input).toHaveValue('Second prompt');conversation='two';await page.locator('.queue-details-button:visible').click();await page.getByLabel('Conversation history',{exact:true}).selectOption('two');if(width>900)await page.keyboard.press('Escape');await expect(input).toHaveValue('Edited recall');await input.press('ArrowUp');await expect(input).toHaveValue('Other conversation');
  await input.press('ArrowDown');await expect(input).toHaveValue('Edited recall');
  await input.dispatchEvent('keydown',{key:'ArrowUp',isComposing:true});await expect(input).toHaveValue('Edited recall');
  pending=true;await page.getByLabel('Conversation history',{exact:true}).dispatchEvent('change');await expect(page.getByLabel('Conversation messages').getByText('queued prompt',{exact:true})).toBeVisible();

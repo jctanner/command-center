@@ -88,6 +88,8 @@ pub(crate) struct View {
     pub revision: u64,
     pub finished: bool,
     pub new_approval: bool,
+    #[serde(skip)]
+    pub open_approval_revision: Option<u64>,
     pub unread_reply: bool,
     pub needs_attention: bool,
     pub conversation: Option<String>,
@@ -310,6 +312,7 @@ impl Attention {
             revision: agent.revision,
             finished: agent.finished > agent.finished_read,
             new_approval: agent.approval > agent.approval_read,
+            open_approval_revision: agent.approval_open.then_some(agent.approval),
             unread_reply: reply.is_some_and(|c| c.latest != c.read),
             needs_attention: agent.approval_open
                 || agent.finished > agent.finished_read

@@ -1,3 +1,4 @@
+import {automatedRow} from './chat-origin';
 import type {CommandWorkspace} from './command';
 import {historyAtBottom,resizeChatComposer} from './chat-scroll';
 import {agentLayout,receiveAgentLayout,loadAgentLayout,saveAgentLayout,type AgentLayout} from './agent-layout';
@@ -21,7 +22,7 @@ type AgentState = 'working' | 'ready' | 'approval' | 'awaiting_trust' | 'rate_li
 type Activity = { state: AgentState; source: string; reason: string; evidence_at?: number; observed_at: number; transition?: string };
 export type AgentFileTarget={host:string;connection:string;path:string};
 export type QueueTarget = { instance?:string|null;host: string; connection: string; session: string; window: string; pane: string };
-type Item = {ticket_number?:number;runtime_seconds?:number|null;acp?:{command_running?:boolean;broker:string;instance:string;endpoint?:string;conversation?:string};token_metrics?:TokenMetrics|null; folder_trust?:InputQuestion|null; background_tasks?:BackgroundSnapshot|null;card?:AgentCard;attention?: ReadState; id: string; session: string; session_name: string; window: string; window_name: string; pane: string; project: string; agent: string; prompt: string; context: string; status?: 'attention' | 'live' | 'disconnected'; activity?: Activity; last_seen?: number };
+type Item = {wake_watch?:'watched'|'paused';ticket_number?:number;runtime_seconds?:number|null;acp?:{command_running?:boolean;broker:string;instance:string;endpoint?:string;conversation?:string};token_metrics?:TokenMetrics|null; folder_trust?:InputQuestion|null; background_tasks?:BackgroundSnapshot|null;card?:AgentCard;attention?: ReadState; id: string; session: string; session_name: string; window: string; window_name: string; pane: string; project: string; agent: string; prompt: string; context: string; status?: 'attention' | 'live' | 'disconnected'; activity?: Activity; last_seen?: number };
 type Host = { id: string; name: string; connection_revision: string; error?: string; limited: boolean; items: Item[] };
 type Snapshot = { layout?:AgentLayout|null;checked_at: number; hosts: Host[] };
 type Message = { kind?:'command'|'command_output'; id: string; role: 'user' | 'assistant'; text: string; timestamp: string; order?: number; truncated?: boolean };
@@ -393,7 +394,7 @@ export class AttentionQueue {
     if(!this.recall){
       if(!up)return false;
       const target={host:chosen.h.id,session:chosen.item.session,window:chosen.item.window,pane:chosen.item.pane,instance:data.instance,conversation:data.selected};
-      const entries=[...data.messages.filter(m=>m.role==='user'&&!m.truncated).map(m=>this.outbox.visibleUserText(target,m.id,m.text,data.provider)),...this.outbox.recallPending(target)]
+      const entries=[...data.messages.filter(m=>m.role==='user'&&!m.truncated&&!this.outbox.origin(target,m.id)).map(m=>this.outbox.visibleUserText(target,m.id,m.text,data.provider)),...this.outbox.recallPending(target)]
         .filter(text=>text.trim()&&new TextEncoder().encode(text).length<=12000).slice(-50);
       if(!entries.length)return false;
       this.recall={scope,key:this.draftKey(),entries,index:entries.length,draft:input.value};
@@ -474,7 +475,7 @@ export class AttentionQueue {
         const used=context?.used,capacity=context?.window;
         const fill=!metrics?.stale&&metrics?.association!=='project'&&(!metrics?.instance||metrics.instance===instance)&&
           used!=null&&used>=0&&capacity!=null&&capacity>0?Math.min(1,used/capacity):undefined;
-        return [{name:agentTitle(item),machine:h.name,state:h.error?'disconnected':state,
+        return [{watch:item.wake_watch,name:agentTitle(item),machine:h.name,state:h.error?'disconnected':state,
           runtime:item.runtime_seconds,fill,ticket:item.ticket_number,
           target:{host:h.id,connection:h.connection_revision,session:item.session,window:item.window,pane:item.pane,instance}}];
       }));
@@ -486,7 +487,7 @@ export class AttentionQueue {
     this.searchStatus.textContent=this.search.value.trim()?`${entries.length} matching agent${entries.length===1?'':'s'}`:'';
     const scroll = this.list.scrollTop;
     this.cardTokens.clear();
-    this.list.replaceChildren(...(this.command?[]:entries).map(({ h, item }) => {
+    const cards=(this.command?[]:entries).map(({ h, item }) => {
       const b = node('button'); b.className = item.id === this.selected ? 'queue-card selected' : 'queue-card'; b.dataset.agentId=item.id;if(item.card?.pinned&&item.card.order_key)b.dataset.orderKey=item.card.order_key;b.setAttribute('aria-pressed', String(item.id === this.selected)); b.classList.toggle('needs-attention', needsAttention(item));
       b.oncontextmenu=event=>{event.preventDefault();this.openCardActions(h,item,event.clientX,event.clientY);};b.onkeydown=event=>{if(event.altKey&&!event.ctrlKey&&!event.shiftKey&&!event.metaKey&&['ArrowDown','ArrowUp'].includes(event.key)&&this.canReorder(item)){event.preventDefault();void this.stepPinned(item.card!.order_key!,event.key==='ArrowUp'?-1:1);return;}if(!event.ctrlKey&&!event.shiftKey&&!event.altKey&&!event.metaKey&&['ArrowDown','ArrowUp','Home','End'].includes(event.key)){event.preventDefault();const cards=[...this.list.querySelectorAll<HTMLButtonElement>('.queue-card')],i=cards.indexOf(b);cards[event.key==='Home'?0:event.key==='End'?cards.length-1:(i+(event.key==='ArrowDown'?1:cards.length-1))%cards.length]?.focus();}else if(event.key==='ContextMenu'||event.shiftKey&&event.key==='F10'){event.preventDefault();const rect=b.getBoundingClientRect();this.openCardActions(h,item,rect.left,rect.bottom);}};b.title='Right-click or Shift+F10 for agent actions';
       const folder = node('span', compactClient() ? projectName(item.project) : item.project); folder.title = item.project; folder.hidden = compactClient() && agentTitle(item) === projectName(item.project);
@@ -494,9 +495,16 @@ export class AttentionQueue {
       if(item.card?.color&&/^#[0-9a-f]{6}$/i.test(item.card.color)){b.classList.add('has-custom-color');b.style.setProperty('--agent-card-color',item.card.color);}
       folder.className='queue-card-path';
       const machine=node('small',`${h.name} / ${item.agent}`);machine.className='queue-card-machine';
-      const name=node('strong',item.card?.name||(waiting(item)?item.prompt:agentTitle(item)));name.className='queue-card-name';name.title=name.textContent||'';
+      const name=node('strong',item.card?.name||(waiting(item)?item.prompt:agentTitle(item)));
+      name.className='queue-card-name';name.title=name.textContent||'';
       const metrics=item.token_metrics;const model=metrics?.association==='process'&&metrics.provider===item.agent&&(!metrics.instance||metrics.instance===item.attention?.instance)?metrics.model?.trim():'';const harness=model?`${item.agent} / ${model}`:item.agent;
       const context=node('small');context.className='queue-card-context';if(item.acp){const badge=node('span','ACP');badge.className='agent-protocol';context.append(badge,document.createTextNode(' · '));}context.title=`${h.name} · ${harness} · ${item.project} · ${item.session_name} / ${item.window_name} / ${item.pane}`;
+      if(item.wake_watch&&!h.error&&stateOf(item)!=='disconnected'){
+        const label=item.wake_watch==='paused'?'Coordinator watch paused':'Watched by coordinator';
+        const eye=node('span');eye.className='queue-watch '+item.wake_watch;eye.title=label;
+        eye.setAttribute('role','img');eye.setAttribute('aria-label',label);
+        machine.prepend(eye);context.prepend(eye.cloneNode(true));context.title+=' · '+label;
+      }
       const attention=[item.attention?.finished?'Finished':'',item.attention?.new_approval?(inputSource(item.activity?.source)?'New input request':'New approval'):'',item.attention?.unread_reply?'Unread reply':''].filter(Boolean);
       if(attention.length){const dot=node('span');dot.className='queue-card-unread';dot.setAttribute('role','img');dot.setAttribute('aria-label',attention.join(' · '));dot.title=attention.join(' · ');context.append(dot);}
       context.append(document.createTextNode(`${h.name} · ${harness} · ${projectName(item.project)}`));
@@ -524,7 +532,8 @@ export class AttentionQueue {
           void this.acknowledge();
         });
       }; return b;
-    }));
+    });
+    this.list.replaceChildren(...cards);
     if(focusedCard)[...this.list.querySelectorAll<HTMLButtonElement>('.queue-card')].find(b=>b.dataset.agentId===focusedCard)?.focus({preventScroll:true});
     this.list.scrollTop = scroll;
     if (!entries.length) this.list.append(node('p', this.snapshot ? 'No agents match these filters.' : 'Checking machines…'));
@@ -869,14 +878,16 @@ export class AttentionQueue {
     const nearBottom=historyAtBottom(this.history,document.activeElement===this.composer?2:59);
     const top=this.history.scrollTop;
     const messages=new Map(this.detailData.messages.map(message=>[message.id,message]));
-    for(const article of this.history.querySelectorAll<HTMLElement>('.agent-message.user[data-message-id]')){
+    for(const article of this.history.querySelectorAll<HTMLElement>('.agent-message.user[data-message-id],.automated-turn[data-message-id]')){
       const message=messages.get(article.dataset.messageId||''),body=article.querySelector<HTMLElement>('.agent-user-text');
+      const origin=message&&this.outbox.origin(target,message.id);
+      if(message&&origin){automatedRow(article,origin,this.outbox.visibleUserText(target,message.id,message.text,this.detailData.provider),message.timestamp?new Date(message.timestamp).toLocaleString():undefined);continue;}
       if(message&&body){const text=this.outbox.visibleUserText(target,message.id,message.text,this.detailData.provider);if(body.textContent!==text)body.textContent=text;}
       if(this.outbox.seen(target,article.dataset.messageId||'')&&!article.querySelector('.outbox-confirmation')){
         const note=node('small','Seen in conversation · sent through CC');note.className='outbox-confirmation';article.append(note);
       }
     }
-    const renderedUserIds=new Set([...this.history.querySelectorAll<HTMLElement>('.agent-message.user[data-message-id]')].map(article=>article.dataset.messageId!));
+    const renderedUserIds=new Set([...this.history.querySelectorAll<HTMLElement>('.agent-message.user[data-message-id],.automated-turn[data-message-id]')].map(article=>article.dataset.messageId!));
     const pending=this.outbox.inline(target,renderedUserIds);
     this.outboxMessages.replaceChildren(...pending);
     const empty=this.history.querySelector<HTMLElement>('.agent-history-empty');if(empty)empty.hidden=pending.length>0;
