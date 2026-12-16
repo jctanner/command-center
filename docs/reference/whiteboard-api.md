@@ -82,7 +82,7 @@ python3 tools/cc_whiteboard.py export --board BOARD_UUID --theme dark --format a
 
 The helper creates a UUID-named private directory and saves intent before POST. Its JSON output includes local file paths. Directories are 0700/files 0600, symlinks are rejected, size/type/SHA-256 verified, and existing files are never overwritten. After an uncertain response use `download --export-id EXPORT_UUID --output-dir ...`; it performs GETs only. If the retained job failed/expired, review it before explicitly making a new export with a new UUID. Current `export` requires an output directory; callers needing only legacy native JSON can use the GET API.
 
-Export/download alone is not delivery. The [approved attachment contract](../plans/0003-whiteboard-attachments.md) is implemented through exact-process preparation and the durable outbox; follow [coordinator messaging](coordinator-messaging.md#whiteboard-attachments). It accepts a managed PNG export UUID, never a sender-local file path. Prefer a short description plus one scoped image. Real remote Claude/Codex/pi image-viewing checks remain pending outward-test authorization.
+Export/download alone is not delivery. The [approved attachment contract](../plans/0003-whiteboard-attachments.md) is implemented through exact-process preparation and the durable outbox; follow [coordinator messaging](coordinator-messaging.md#whiteboard-attachments). It accepts a managed PNG export UUID, never a sender-local file path. Prefer a short description plus one scoped image. Codex on a remote host viewed pixels. The tested pi model on a remote host used only the fallback. Claude remains unverified. Describe meaningful raster content in the message.
 
 ## Clipboard and dropped images (CC-55 item 4)
 
