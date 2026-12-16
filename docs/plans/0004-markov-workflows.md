@@ -4,7 +4,7 @@
 
 **The goal is complete, repeatable coverage with fewer interruptions.** Every hour, account for each of the 12 watched pull requests. Show what changed, what stayed the same and what could not be checked. A quiet hour should leave a receipt without interrupting anyone.
 
-jtanner chose **one short Markov run per hour on CC’s timer** (option A) and **interruptions only for judgment calls**. Routine changes go into a digest. Run Markov locally on p15, with individual provider reads over restricted SSH on rhlaptop. Start with offline tests. A GitHub shadow comparison needs verified restricted access and separate human approval. One-time workflows check and propose only. Only an agent may perform a mutation after jtanner decides. Command Center (CC) owns the timer, last good observations and notification policy. Markov runs a reviewed sequence of checks and exits. Gordon, the designated coordinator, reads only changes that need interpretation. You decide whether anyone should take action.
+jtanner chose **one short Markov run per hour on CC’s timer** (option A) and **interruptions only for judgment calls**. Routine changes go into a digest. Run Markov locally on p15, with individual provider reads over CC’s existing SSH route on rhlaptop. Start with offline tests. A GitHub shadow comparison needs verified restricted access and separate human approval. One-time workflows check and propose only. Only an agent may perform a mutation after jtanner decides. Command Center (CC) owns the timer, last good observations and notification policy. Markov runs a reviewed sequence of checks and exits. Gordon, the designated coordinator, reads only changes that need interpretation. You decide whether anyone should take action.
 
 A pull request (PR) or merge request (MR) proposes a code change. “Did a review arrive?” is a database question. “Does that review object to our intended merge?” is a judgment call. The watcher can answer the first consistently and bring the second to Gordon.
 
@@ -19,19 +19,19 @@ A pull request (PR) or merge request (MR) proposes a code change. “Did a revie
 
 ## 2. Where execution lives
 
-**One CLI invocation on p15 per slot.** CC owns scheduling and the receipt. Markov owns bounded fan-out and assembly. Only a query step talks to rhlaptop. This removes the need for remote installation of Markov, remote run storage, a result retrieval protocol or a second scheduler. A restricted reader and credential still need provisioning there. A persistent loop adds recovery and supervision work without helping an hourly job.
+**Decided · One bounded CLI process per hourly slot.** CC launches Markov directly on p15, owns the deadline and imports the local receipt. No supervisor or remote Markov installation. Individual SSH steps reach rhlaptop using the same SSH identity, agent, known_hosts and trusted jump settings as CC. See the [final upstream brief](0005-markov-step-connections.md). The bundled Python 3 bootstrap is only for ssh_script_exec. ssh_shell_exec runs directly.
 
-![CC and Markov on p15, restricted SSH to the reader on rhlaptop, then GitHub](0004-markov-workflows/02-round-trip.png)
+![CC and Markov on p15, SSH to rhlaptop and GitHub](0004-markov-workflows/02-round-trip.png)
 
 ### Restricted access before shadow
 
-The existing gh wrapper uses a broad classic token including admin:org and delete:packages. **jtanner needs a separate fine-grained read-only GitHub token** for exactly the watched repositories and reads, including checks and reviews. Verify queue visibility. Isolate credential lookup and forbid fallback. Use a dedicated forced-command key with pinned host keys, no forwarding, and a fixed operation and target allowlist. A generic remote shell or script would defeat the restriction. See [proposed Markov connections](0005-markov-step-connections.md). Later CC-73 could hold the token behind its read-only proxy and mediate SSH access. No approval for provisioning yet.
+The shared SSH identity can execute arbitrary commands as the remote user. A reviewed workflow with fixed reads is an application-level restriction, not a forced-command key. Require immutable reviewed workflow code, fixed approved endpoints and target IDs, no externally supplied commands, strict host checking and no agent forwarding. Do not reuse the broad classic GitHub token. Independent least-privilege provider access, for example a fine-grained read-only token or later CC-73, and explicit shadow approval are still required. No new SSH key or destination profile.
 
 ### Proposed launch contract
 
 1. **Prepare.** Schedules offers a disabled Workflow kind. Preview the reviewed profile version, target list, endpoint identities, next slots, timeout and recipients. Require a singleton. Preflight the pinned local binary, bundle, restricted path and read capabilities before enablement.
 2. **Claim.** Persist the occurrence, UUID, configuration revision and profile identity before spawn. Skip missed slots. Run the pinned CLI as a bounded asynchronous child in a private local directory with a minimal environment. Keep a private local Markov database, progress journal and result per run. Enforce a deadline and output budget. No agent launch or tmux session.
-3. **Observe.** Use keyed fan-out and fixed SSH reads. Project only safe step IDs and counts from local events. A failed connection leaves a gap. A normalized per-target failure can coexist with healthy results. If the engine aborts, never publish incomplete output as a successful run.
+3. **Observe.** Use keyed fan-out over fixed SSH reads. Project only safe step IDs and counts from local events. A failed connection leaves a gap. A normalized per-target failure can coexist with healthy results. If the engine aborts, never publish incomplete output as a successful run.
 4. **Finish.** Require matching run identity, completed root state and a validated final artifact. [A paused gate can exit successfully](https://github.com/vokramd/markov/blob/718f611/cmd/markov/main.go#L370-L382). Seal the local result with a checksum, import once and retain the receipt. A checksum detects corruption only.
 5. **Recover.** On restart reconcile the same local UUID, process start identity, Markov state, expected bundle and artifact before another start. Reimport identical evidence idempotently. Hold missing or contradictory evidence as uncertain for human reconciliation. Never replay an uncertain dispatch. Pause prevents future starts. A future stop would signal only the verified local process group, enforce a kill deadline and wait for proof. A lost SSH channel cannot prove remote termination. Bound local storage, preserve unresolved evidence and purge temporary files after verified import.
 
@@ -60,7 +60,7 @@ CC validates allowed target IDs, schema, bounds, expected heads where relevant, 
 
 The schedule and local prompt agreed at review time. **All 12 watched items are GitHub PRs.** The prompt names the `glab` wrapper, but no GitLab merge request is on the list. GitLab is optional future support. Its login status has no bearing on this pilot.
 
-**Workflow sketch.** Read a reviewed manifest of stable target IDs, owner tickets and predicates. Use a keyed for_each over targets. Each remote query calls the restricted reader with a typed target ID. Local script_exec steps normalize synthetic facts in phase 1. Return bounded, typed errors for expected provider failures so a failed read for one repository cannot abort the remaining checks. Validate and assemble results, assert every requested item is accounted for, then write the normalized result. No Claude, Codex or pi step. No agent prompt. No arbitrary commands in the manifest.
+**Workflow sketch.** Read a reviewed manifest of stable target IDs, owner tickets and predicates. Use a keyed for_each over targets. Each remote query uses an approved read operation for a typed target ID. Local script_exec steps normalize synthetic facts in phase 1. Return bounded, typed errors for expected provider failures so a failed read for one repository cannot abort the remaining checks. Validate and assemble results, assert every requested item is accounted for, then write the normalized result. No Claude, Codex or pi step. No agent prompt. No arbitrary commands in the manifest.
 
 | Observation | Deterministic handling | When Gordon helps |
 |---|---|---|
@@ -78,7 +78,7 @@ The schedule and local prompt agreed at review time. **All 12 watched items are 
 ### Authority boundary
 
 - A human approves each installed immutable profile and allowed repository scope. Pin Markov, helper, workflow, nested scripts and wrapper versions outside mutable project checkouts. Recheck before start. Reject arbitrary YAML, interpreter options, executable paths, environment or callback destinations from schedule requests. Disable reload, agent steps and interactive prompts. Markov validation checks syntax and scope, not safety.
-- Use a dedicated execution identity with fixed queries and the [restricted access described above](#restricted-access-before-shadow). Block unattended enablement until capability isolation is demonstrated. No credential transfer, SSH agent forwarding, command-line secrets, raw response logs or project writes. Isolate the job from CC, unrelated secrets and arbitrary network destinations.
+- Use the shared SSH identity with reviewed fixed queries and the [restricted access described above](#restricted-access-before-shadow). Block unattended enablement until capability isolation is demonstrated. No credential transfer, SSH agent forwarding, command-line secrets, raw response logs or project writes. Isolate the job from CC, unrelated secrets and arbitrary network destinations.
 - The only unattended writes are private run state, CC observations and preapproved notification records. Anything external, including a comment, review, merge, push or CI rerun, requires its own human decision. Never grant the observer that power.
 
 ## 5. Proving coverage and reducing interruptions
@@ -106,17 +106,18 @@ This is a gross estimate for visible worker text. Tool outputs, instructions, ca
 2. After restricted access is verified and the human approves live testing, compare a few explicitly authorized read-only shadow runs against the existing watcher. Estimate provider API budget first. Suppress all shadow wakes and decisions. Include a disconnect and failed-login simulation in fixtures. Investigate differences at matching heads. Require evidence for all targets, zero false all-clear results and no duplicate alerts.
 3. Review the comparison with the human. Only on approval pause the old watcher and enable the new one with a single active watch-list owner. Monitor for 48 hours. Rollback disables new dispatch, reconciles outstanding runs and restores the old schedule with explicit confirmation. No replay of missed slots. A second provider or resident mode is a separate choice.
 
-## 6. Decisions and open questions
+## 6. Decisions
 
 | Question | Choice or proposal | Alternatives and effects | Diagram |
 |---|---|---|---|
 | **Decided** · How should the checks run? | **A. One short Markov run per hour on CC’s timer.** Reuse existing schedules and keep one run history. | Direct reader is smaller for a single job. Resident loop improves latency with supervision costs. Webhooks need provider setup and ingress. | 01 |
+| **Decided** · Who supervises the run? | CC starts one bounded CLI process per hourly slot. | A separate supervisor could survive CC restarts but adds lifecycle management. CC will reconcile the local receipt on restart. | 02 |
 | **Decided** · Where should the job run? | Run Markov on p15. Use SSH for individual queries on rhlaptop. | Remote execution of the entire workflow would require remote supervision and result recovery. | 02 |
 | **Decided** · What should interrupt you? | **Exceptions only.** Send routine changes to the digest. Wake Gordon only for judgment calls. | All changes increases token use. Digest only minimizes interruptions but may delay objections. | 03 |
 | **Decided** · How far should we go first? | **Compare all 12 GitHub PRs after offline validation, restricted access and explicit authorization.** Keep the existing schedule in charge. | Stop after offline fixtures. This avoids live access but leaves actual coverage unverified. | 04 |
 | **Decided** · Should one-time checks ever act? | **Check and propose only.** An agent may post, comment or merge only after jtanner decides. The workflow never mutates. | Leave one-time jobs with agents for now, or design a separate human-confirmed executor later. Neither authorizes unattended writes. | 03 |
 
-Keep existing schedules unchanged. [Offline replay](../tasks/done/0266-offline-pr-watch.md) uses only synthetic data. The SSH extension, UI and shadow run await approval.
+Keep existing schedules unchanged. [Offline replay](../tasks/done/0266-offline-pr-watch.md) uses only synthetic data. The SSH specification is settled. UI implementation and a shadow run remain separate.
 
 ## 7. Follow a workflow alongside agents (design only)
 
@@ -124,14 +125,20 @@ Keep existing schedules unchanged. [Offline replay](../tasks/done/0266-offline-p
 
 **Agents.** Mix distinct card types in the list. Use a read-only workflow view keyed by schedule ID and run UUID. Show a Markov badge, schedule, state, start and elapsed time, current step and completed targets out of expected targets. The last result belongs to the prior completed run until import. Label quiet, routine or exception, with a separate coverage gap flag even alongside exceptions. Missing results never count as quiet. Keep failures, missed slots and uncertainty explicit. Open the exact receipt and deterministic digest by click, keyboard or tap. On phones use two short metadata rows and open full-screen details. No agent identity, composer, approvals, restart, close, watch-all membership or agent-count inflation. A possible stop action needs a separate design.
 
-**Command.** Each active run has one non-butterfly marker. Click or tap for the same receipt. Recommended **relay prism** with a rotating outer diamond and a steady inner core. Its silhouette differs from agents even without color. Alternatives are a segmented **clock ring** showing progress (could be mistaken for a timer) or **chevrons** moving along the orbit (suggests work but less distinctive at small sizes). Keep the glyph steady with reduced motion. Freeze on stale evidence and show the last observation time. Remove it at completion, with an optional 30-second amber linger for exceptions. Keep unresolved problems available in Schedules after the animation ends.
+**Command.** Each active run has one non-butterfly marker. Click or tap to open the same receipt. Diagram 05 illustrates placement only. Its earlier symbol suggestions have been superseded by diagram 06, inspired by the six colored nodes, directed transitions and return paths in the Markov README logo.
+
+![Three states, six-link chain and return loop beside Gordon](0004-markov-workflows/06-markov-orbits.png)
+
+**Decided · B, six-link chain.** Keep the six logo colors in order. At orbit scale, replace tiny arrowheads with continuous arcs and a larger, white-centered active node. The design uses the existing single-butterfly width (29 CSS px, compact scale 0.72, depth factor 0.66–1.34) with a proposed 26 px desktop and 24 px phone minimum. Preserve the full 42 px hit area. At minimum size use depth ordering and brightness rather than shrinking further.
+
+![Chromium comparison at desktop and compact sizes, including the far side at 1× and 2×](0004-markov-workflows/07-chain-fidelity.png)
+
+Advance the lit node only on observed step changes. It indicates activity, not a percentage. Freeze it when evidence is stale and show the observation time. A lost connection does not prove completion.
+
+**Visibility decided.** Show the Agents card and Command symbol only during an active run, with a brief exit transition. On ordinary completion, slowly fade both out together. On an exception, keep both visible for 30 seconds after completion, then apply the same slow fade. Use the recorded completion time so a refresh never restarts the linger. Honor reduced motion with a static symbol and no animation while keeping the exception interval. Preserve the receipt, digest and any open detail view in Schedules.
 
 **Data boundary.** Offline receipts already identify schedule, slot, run, phase, revisions, result hash, per-target changes, gaps and exceptions. Derive previous result from the last receipt. A future local observer must add actual start/end timestamps, step ID, distinct completed target count, total and observation time. Deduplicate keyed completions and reject older sequences. Without fresh progress show “Checking · progress unavailable”. The mockup's 7/12 is illustrative. Never infer progress from elapsed time or import console text.
 
-## 8. Follow-up decisions
+## 8. Ownership
 
-- **Who owns SSH support?** A Markov maintainer builds and reviews an upstream PR with CC-dev supplying fixtures, or CC-dev opens a separate upstream PR after authorization. The former keeps the runtime contract with its maintainers, the latter reduces handoffs. Keep CC integration review separate.
-- **How to restrict access?** A dedicated forced-command key plus a read-only token allows an earlier pilot with two credentials to manage. Waiting for CC-73 centralizes policy but delays live testing.
-- **How to supervise?** Prefer one bounded CLI child per slot for simplicity. A separate local supervisor can survive CC restarts but requires additional lifecycle and recovery logic.
-- **Which symbol?** Prism for recognition, clock ring for progress or chevrons for motion.
-- **When to disappear?** Prefer active-only cards and markers with a 30-second exception linger. Immediate removal reduces distractions. Retaining the last card per schedule makes results easier to find but adds idle rows. History stays available in every case.
+Gordon launches a separate agent on p15 to implement the settled [SSH step brief](0005-markov-step-connections.md) and open a PR in vokramd/markov. CC-dev owns the brief and later CC integration. This does not authorize live provider reads, shadow comparison or UI implementation.

@@ -8,6 +8,8 @@ Read [AGENTS.md](AGENTS.md) and the [work ledger](docs/work-ledger.md) before st
 - [Milestone 0001: maintainable project records](docs/milestones/0001-maintainable-project-records.md) — complete.
 
 ## Active work
+- [Task 0268: Six-link orbit fidelity](docs/tasks/done/0268-orbit-fidelity.md) — [SSH brief finalized](docs/plans/0005-markov-step-connections.md), handed to Gordon.
+- [Task 0267: Markov SSH brief and orbit concepts](docs/tasks/done/0267-markov-brief.md) — brief ready for decisions.
 - [Task 0266: Offline PR watcher](docs/tasks/done/0266-offline-pr-watch.md) — offline replay verified. [Plan 0005](docs/plans/0005-markov-step-connections.md) proposes SSH steps.
 - [Task 0265: Markov workflow exploration](docs/tasks/done/0265-markov-workflows.md) — [Plan 0004](docs/plans/0004-markov-workflows.md) — five choices recorded, live shadow pending approval.
 - [Task 0263: Local feature commits](docs/tasks/done/0263-local-commits.md) — complete.
