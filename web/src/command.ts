@@ -1,3 +1,4 @@
+import {previews,type DecisionImage} from './decision-images';
 import {CommandApprovals,type ApprovalCard} from './command-approvals';
 import {CommandWakes} from "./command-wakes";
 import {CommandOrbit} from './command-orbit';
@@ -8,7 +9,7 @@ import './command.css';
 type Decision = {
  id:string; topic:string; revision:number; actor:string; updated_at:number;
  status:'open'|'snoozed'|'answered'|'applied'|'superseded';
- brief:{about?:string;if_deferred?:string;consequences?:string[];references?:{title:string;url:string}[];request?:string;comparison?:{label:string;values:string[]}[];recommended_index?:number;kind:'decision'|'review';question:string;context:string;source:string;options:string[];recommendation:string};
+ brief:{images?:DecisionImage[];about?:string;if_deferred?:string;consequences?:string[];references?:{title:string;url:string}[];request?:string;comparison?:{label:string;values:string[]}[];recommended_index?:number;kind:'decision'|'review';question:string;context:string;source:string;options:string[];recommendation:string};
  answer?:string; evidence?:string; until?:number;
 };
 function el<K extends keyof HTMLElementTagNameMap>(tag:K,text='',cls=''){
@@ -278,6 +279,7 @@ export class CommandWorkspace {
    if(b.request)this.detail.append(el('small','You asked'),el('p',b.request,'cmd-request'));
    this.detail.append(el('p',b.context),el('small',b.source,'cmd-source'));
   }
+  previews(this.detail,this.panel,d.id,b.images);
   const rec=el('blockquote');rec.append(el('strong','Recommendation'),el('p',b.recommendation));this.detail.append(rec);
   if(d.answer)this.detail.append(el('strong','Answer'),el('p',d.answer));
   if(d.evidence)this.detail.append(el('strong','Outcome'),el('p',d.evidence));
@@ -299,6 +301,7 @@ export class CommandWorkspace {
    if(!history.open||history.childElementCount>1)return;
    try{for(const v of await read<Decision[]>('decisions/'+d.id+'/history')){
     history.append(el('p',[time(v.updated_at),v.actor,v.status,v.answer||v.evidence||v.brief.question].join(' · ')));
+    previews(history,this.panel,d.id,v.brief.images);
    }}
    catch{history.append(el('p','History unavailable'))}
   };

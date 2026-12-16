@@ -30,6 +30,15 @@ class BoardClient(Client):
             return json.loads(data)
         except urllib.error.HTTPError as error:
             code = error.code
+            if route == 'decisions' and 400 <= code < 500 and code != 409:
+                try:
+                    detail = json.loads(error.read(2048)).get('error', '')
+                except (ValueError, OSError, AttributeError):
+                    detail = ''
+                finally:
+                    error.close()
+                if isinstance(detail, str) and detail:
+                    raise ReadError(f'HTTP {code}: {ascii(detail[:400])}. Nothing saved.') from None
             error.close()
             if code == 409:
                 raise ReadError('HTTP 409 conflict. Keep your draft; GET ticket detail and reconcile. Do not just substitute a fresh revision') from None

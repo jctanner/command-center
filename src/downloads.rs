@@ -72,6 +72,44 @@ impl Transfer {
         Ok(())
     }
 }
+/// Use exactly the Files transport, version checks, concurrency and final exit check.
+pub(crate) async fn snapshot(
+    state: Arc<AppState>,
+    host: String,
+    path: String,
+    limit: usize,
+) -> Result<Bytes, ApiError> {
+    let connection_revision = state.registry.get(&host).await?.connection_revision.clone();
+    let response = get(
+        State(state),
+        Path(host),
+        Query(Request {
+            path,
+            connection_revision,
+            version: None,
+        }),
+    )
+    .await?;
+    if response.headers()[header::CONTENT_LENGTH]
+        .to_str()
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .is_none_or(|size| size > limit)
+    {
+        return Err(ApiError(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "Image exceeds 4 MiB".into(),
+        ));
+    }
+    axum::body::to_bytes(response.into_body(), limit)
+        .await
+        .map_err(|_| {
+            ApiError(
+                StatusCode::BAD_GATEWAY,
+                "File changed or download was interrupted".into(),
+            )
+        })
+}
 pub(crate) async fn get(
     State(state): State<Arc<AppState>>,
     Path(host): Path<String>,

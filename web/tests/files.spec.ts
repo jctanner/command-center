@@ -283,3 +283,69 @@ test('endpoint changes abort in-flight streams and release bounded download slot
  for(const reader of readers){let total=0,failed=false;try{while(true){const chunk=await reader.read();if(chunk.done)break;total+=chunk.value.length;}}catch{failed=true;}expect(failed).toBe(true);expect(total).toBeLessThan(size);}
  const current=(await(await page.request.get(base+'/api/v1/hosts')).json()).find((h:any)=>h.id==='local');const small=join(outside,'small.txt');writeFileSync(small,'slots released');const next=await page.request.get(base+'/api/v1/hosts/local/file/download?'+new URLSearchParams({path:small,connection_revision:current.connection_revision}));expect(next.status()).toBe(200);expect(await next.text()).toBe('slots released');
 });
+
+test('decision image snapshots survive remote edits, answers and source deletion',async({page,request})=>{
+ const id=crypto.randomUUID(),exportId=crypto.randomUUID(),path=join(projectA,'preview image.png');
+ const title='Workflow diagram',alt='Migration from the old workflow to the new one';
+ const brief={kind:'review',about:'The workflow migration guide explains how to submit a new project.',context:'Two previews are ready.',question:'Publish this diagram?',source:'Diagram review',recommendation:'Check the labels.',if_deferred:'The old guide stays online.',options:['Yes'],consequences:['Publish the new guide.']};
+ const file={title,alt,host:'remote',path};
+ const save=(images:object[],revision=0)=>{
+  const input=join(dir,'decision.json');
+  writeFileSync(input,JSON.stringify({actor:'coordinator',id,revision,...(revision?{action:'revise'}:{action:'create',topic:'diagram.review'}),brief:{...brief,images}}));
+  return JSON.parse(command('python3',[resolve('../coordinator/tools/cc_decisions.py'),'--url',base,'save','--input',input]));
+ };
+ const post=(action:object)=>request.post(base+'/api/v1/decisions',{headers:{Origin:base},data:{actor:'human',id,...action}});
+ const draw=async(color:string)=>writeFileSync(path,Buffer.from(await page.evaluate(c=>{
+  const canvas=document.createElement('canvas');canvas.width=1920;canvas.height=850;
+  const ctx=canvas.getContext('2d')!;ctx.fillStyle=c;ctx.fillRect(0,0,1920,850);ctx.fillStyle='white';ctx.font='72px sans-serif';ctx.fillText('Review diagram',100,130);
+  return canvas.toDataURL().split(',')[1];
+ },color),'base64'));
+ expect(()=>save([{...file,path:'https://example.org'}])).toThrow(/absolute file path/);
+ writeFileSync(path,'<svg/>');
+ expect(()=>save([file])).toThrow(/PNG, JPEG or WebP/);
+ truncateSync(path,4194305);
+ expect(()=>save([{...file,host:'local'}])).toThrow(/4 MiB/);
+ expect((await post({action:'create',revision:0,topic:'bad.url',brief:{...brief,images:[{...file,path:'https://example.org'}]}})).status()).toBe(400);
+ await draw('#326ba1');
+ command('python3',['-c',`import sqlite3,sys,json
+with sqlite3.connect(sys.argv[1]) as c:
+ c.execute("INSERT INTO whiteboard_exports(id,board,digest,metadata,png) values (?,?,?,?,?)",(sys.argv[2],"board","fixture",json.dumps(dict(state="ready",expires_at=9999999999999)),open(sys.argv[3],"rb").read()))`,join(dir,'config.board.sqlite3'),exportId,path]);
+ const first=save([file,{title:'Drawing',alt,export_id:exportId},{...file,host:'local',title:'Local copy'}]);
+ const hash=first.brief.images[0].snapshot.sha256;
+ expect(first.brief.images[1].snapshot.sha256).toBe(hash);
+ expect(first.brief.images[2].snapshot.sha256).toBe(hash);
+ const url=base+'/api/v1/decisions/'+id+'/images/'+hash;
+ const original=await (await request.get(url)).body();
+ expect((await request.get(url.replace(id,crypto.randomUUID()))).status()).toBe(404);
+ await draw('#854822');
+ const second=save([file],1);expect(second.brief.images[0].snapshot.sha256).not.toBe(hash);
+ rmSync(path);
+ const retained=save(second.brief.images,2);
+ expect(retained.brief.images).toEqual(second.brief.images);
+ expect(()=>save([file],2)).toThrow(/409/);
+ expect(()=>save([{...second.brief.images[0],path:'/different.png'}],3)).toThrow(/unchanged snapshots/);
+ expect((await post({revision:3,action:'answer',answer:'Yes'})).ok()).toBe(true);
+ expect(await (await request.get(url)).body()).toEqual(original);
+ await page.goto(base+'/#/command');
+ await page.getByRole('button',{name:'Toggle decisions'}).click();
+ await page.getByText(/In progress +1/).click();
+ await page.locator('.cmd-cards button').filter({hasText:brief.question}).click();
+ const detail=page.locator('.cmd-brief');
+ const thumb=detail.locator('.decision-previews img').first();
+ await expect.poll(()=>thumb.evaluate(i=>(i as HTMLImageElement).naturalWidth)).toBe(480);
+ await thumb.click();
+ const modal=page.locator('.decision-lightbox');
+ await expect(modal.getByAltText(alt)).toBeVisible();
+ await expect.poll(()=>modal.locator('img').evaluate(i=>(i as HTMLImageElement).naturalWidth)).toBe(1920);
+ await page.keyboard.press('Escape');
+ await expect(modal).toHaveCount(0);
+ await page.setViewportSize({width:390,height:844});
+ await detail.locator('summary').filter({hasText:'Revision 4'}).click();
+ await detail.getByRole('button',{name:'Enlarge Drawing'}).click();
+ await expect(modal.locator('img')).toHaveAttribute('src',new URL(url).pathname);
+ await modal.getByText('Actual size').click();
+ await expect.poll(()=>modal.locator('img').evaluate(e=>e.clientWidth)).toBe(1920);
+ expect(await modal.evaluate(e=>e.scrollWidth<=e.clientWidth)).toBe(true);
+ await modal.getByText('Close').click();
+ await expect(detail).toBeVisible();
+});

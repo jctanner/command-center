@@ -60,7 +60,7 @@ pub(crate) fn init(c: &Connection) -> anyhow::Result<()> {
     Ok(())
 }
 // Decode off the async executor with bounded concurrency, dimensions and allocation.
-fn normalize(bytes: &[u8]) -> Result<(ImageRef, Vec<u8>), ApiError> {
+pub(crate) fn normalize(bytes: &[u8]) -> Result<(ImageRef, Vec<u8>), ApiError> {
     if bytes.is_empty() || bytes.len() > BYTE_LIMIT {
         return Err(bad("Image must be at most 4 MiB"));
     }

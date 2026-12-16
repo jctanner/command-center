@@ -161,6 +161,22 @@
 
 .cmd-panel aside:has(.cmd-approvals:not([hidden]))>p {display:none}
 
+.decision-previews {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:12px;margin:16px 0}
+.decision-previews button {height:auto;display:grid;grid-template-rows:1fr auto;gap:8px;padding:8px;border-radius:12px;min-width:0;white-space:normal;text-align:left;cursor:zoom-in;background:var(--cc-raised)}
+.decision-previews img {width:100%;height:clamp(130px,24dvh,240px);object-fit:contain;background:var(--cc-bg);border-radius:6px}
+.decision-previews span {padding:2px 6px;overflow-wrap:anywhere}
+.decision-lightbox {width:96vw;height:94dvh;max-width:96vw;max-height:94dvh;box-sizing:border-box;padding:0;color:var(--cc-text);background:var(--cc-bg);border:1px solid var(--cc-border);border-radius:16px}
+.decision-lightbox[open] {display:grid;grid-template-rows:auto minmax(0,1fr) auto}
+.decision-lightbox::backdrop {background:#000c}
+.decision-lightbox header,.decision-lightbox footer {background:var(--cc-surface);padding:10px 14px;overflow-wrap:anywhere}
+.decision-lightbox header {display:flex;align-items:center;gap:8px}
+.decision-lightbox header strong {flex:1;min-width:0;overflow:auto;max-height:15dvh}
+.decision-lightbox button {min-height:44px}
+.decision-lightbox footer {font-size:13px;max-height:16dvh;overflow:auto}
+.decision-lightbox>div {overflow:auto;overscroll-behavior:contain;min-width:0}
+.decision-lightbox img {display:block;width:100%;height:100%;object-fit:contain;cursor:zoom-in}
+.decision-lightbox .actual img {width:auto;height:auto;max-width:none;max-height:none;cursor:zoom-out;margin:auto}
+
 .agent-message.automated-turn {background:transparent;padding:4px 0;max-width:100%;min-width:0}
 .automated-turn details {margin:auto;width:fit-content;max-width:100%;color:var(--cc-muted);overflow-wrap:anywhere;font-size:13px}
 .automated-turn summary {cursor:pointer;padding:6px 10px;border-radius:10px;background:var(--cc-accent-soft);color:var(--cc-text);line-height:1.45}

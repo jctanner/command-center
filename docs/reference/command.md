@@ -81,3 +81,22 @@ While Command and its animation are visible, Gordon looks toward the target of a
 The backend records up to 4,096 metadata events in the Board database. GET `/api/v1/command/events` streams JSON batches over SSE starting at the current tail on **each** connection. No catch-up on refresh, pause, hidden tabs or reconnect. The UI filters by the selected coordinator and exact host/process pairs, with up to 32 simultaneous effects. No prompt text, tokens or transcript content are streamed. This feature never marks messages read, triggers a model turn or grants input authority.
 
 Native evidence comes from existing outbox checks and bounded process-linked history reads. The first assistant entry following the exact Seen input in the same log can signal a response. Newer user input supersedes an unanswered position. ACP uses existing broker observations and requires a completed prompt receipt with an assistant message on that turn. Observations can lag by a queue refresh. Missing evidence, an unobserved process, a lost ACP submission response or a turn outside the bounded history can leave a signal absent. A Ready transition alone has no effect.
+
+## Decision previews
+
+Use optional `brief.images` on create or revise. Specify up to four existing images. Each needs a short title (160 UTF-8 bytes maximum), descriptive alt text (500 bytes maximum), and exactly one source. Use a configured machine ID from GET /api/v1/hosts and its absolute path, or a ready whiteboard export UUID. A board UUID is different from its export UUID.
+
+```json
+{
+  "images": [
+    {"title":"First cut","host":"local","path":"/home/user/review/cut.png","alt":"The diagram shows the review step before publication."},
+    {"title":"Proposed flow","export_id":"00000000-0000-4000-8000-000000000001","alt":"The proposed flow adds an editor check before publication."}
+  ]
+}
+```
+
+CC reads regular files via the guarded Files download transport and verifies the configured connection and file stability. It accepts PNG, JPEG or WebP bytes (first frame for animations), up to 4 MiB each before and after PNG conversion, 8 million pixels and 8192 pixels per side. No external URLs, uploads, SVG or video. Choose a smaller export scale or crop a contact sheet if necessary. Image capture has a shared 24-second deadline per save. A failed capture or a conflicting revision commits no partial draft.
+
+CC retains normalized PNGs and thumbnails with the decision history in Board SQLite. Make sure everyone with CC access may see the file, its path and its contents. Removing the source or revising the card does not erase previous snapshots. The response adds `snapshot` with `sha256` (stored PNG), `source_sha256` (original bytes), `width` and `height`. To retain an image when revising text, include its current source and unchanged snapshot object. To capture a replacement omit its snapshot. Omitted images disappear from the new revision only. An answer, snooze or other status change never rereads a source.
+
+GET /api/v1/decisions/{id}/images/{sha256} returns the stored PNG. Add `?thumbnail=true` for a preview up to 480 px on its longest side. Select a thumbnail in Command, including in the revision history, then choose **Actual size** to pan across a large diagram. Close or Escape returns to the decision.

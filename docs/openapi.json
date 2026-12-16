@@ -94,7 +94,25 @@
             "description": "Stale, duplicate or invalid transition. Read list and history."
           },
           "400": {
-            "description": "Invalid decision"
+            "description": "Invalid decision or image"
+          },
+          "404": {
+            "description": "Unknown source, file or export"
+          },
+          "410": {
+            "description": "Expired whiteboard export"
+          },
+          "413": {
+            "description": "Source exceeds size limit"
+          },
+          "429": {
+            "description": "Image or download slots busy"
+          },
+          "502": {
+            "description": "Source download failed"
+          },
+          "504": {
+            "description": "Image capture timed out"
           }
         },
         "requestBody": {
@@ -105,6 +123,59 @@
                 "$ref": "#/components/schemas/CommandWrite"
               }
             }
+          }
+        }
+      }
+    },
+    "/decisions/{id}/images/{sha256}": {
+      "get": {
+        "operationId": "commandDecisionImage",
+        "tags": [
+          "Command"
+        ],
+        "description": "Immutable decision-scoped PNG from any saved revision. Use the snapshot sha256 for both sizes.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "in": "path",
+            "name": "sha256",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            }
+          },
+          {
+            "in": "query",
+            "name": "thumbnail",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "PNG snapshot or thumbnail",
+            "content": {
+              "image/png": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Snapshot not found on this decision"
           }
         }
       }
@@ -5507,28 +5578,214 @@
   },
   "components": {
     "schemas": {
+      "CommandImage": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "title",
+          "alt"
+        ],
+        "description": "One configured host ID plus absolute path or one ready whiteboard export UUID. PNG, JPEG, WebP up to 4 MiB input and normalized PNG, 8 million pixels and 8192 per side. No URL or inline bytes.",
+        "properties": {
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160
+          },
+          "alt": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          },
+          "host": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9_-]{1,80}$"
+          },
+          "path": {
+            "type": "string",
+            "pattern": "^/[^/]",
+            "maxLength": 4096
+          },
+          "export_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "snapshot": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "sha256",
+              "source_sha256",
+              "width",
+              "height"
+            ],
+            "description": "CC returns this metadata. On revise echo unchanged to retain this decision's current image, or omit to capture again. Omit on create.",
+            "properties": {
+              "sha256": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              "source_sha256": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              "width": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 8192
+              },
+              "height": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 8192
+              }
+            }
+          }
+        },
+        "oneOf": [
+          {
+            "required": [
+              "host",
+              "path"
+            ],
+            "not": {
+              "required": [
+                "export_id"
+              ]
+            }
+          },
+          {
+            "required": [
+              "export_id"
+            ],
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "host"
+                  ]
+                },
+                {
+                  "required": [
+                    "path"
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      },
       "CommandBriefWrite": {
         "description": "Create and revise require a self-contained brief. Older stored briefs remain readable. Lengths are enforced in UTF-8 bytes.",
         "allOf": [
-          {"$ref":"#/components/schemas/CommandBrief"},
-          {"type":"object","required":["about","if_deferred","consequences"]}
+          {
+            "$ref": "#/components/schemas/CommandBrief"
+          },
+          {
+            "type": "object",
+            "required": [
+              "about",
+              "if_deferred",
+              "consequences"
+            ]
+          }
         ]
       },
       "CommandBrief": {
         "type": "object",
         "properties": {
-          "about": {"type":"string","maxLength":600,"description":"Project, purpose and stakes in one or two sentences. At least four words, distinct from question and context."},
-          "if_deferred": {"type":"string","minLength":1,"maxLength":400,"description":"What happens without an answer."},
-          "consequences": {"type":"array","maxItems":5,"description":"One outcome per option in order, distinct from its label. Empty for free response.","items":{"type":"string","minLength":1,"maxLength":400}},
-          "references": {"type":"array","maxItems":5,"items":{"type":"object","additionalProperties":false,"required":["title","url"],"properties":{"title":{"type":"string","minLength":1,"maxLength":200},"url":{"type":"string","format":"uri","maxLength":1024,"description":"Absolute HTTP(S) link without credentials."}}}},
-          "request": {"type":"string","minLength":1,"maxLength":600,"description":"Optional original human request or faithful excerpt."},
-          "recommended_index": {"type":"integer","minimum":0,"maximum":4,"description":"Zero-based index of the suggested option. Never preselects an answer."},
+          "images": {
+            "type": "array",
+            "maxItems": 4,
+            "items": {
+              "$ref": "#/components/schemas/CommandImage"
+            }
+          },
+          "about": {
+            "type": "string",
+            "maxLength": 600,
+            "description": "Project, purpose and stakes in one or two sentences. At least four words, distinct from question and context."
+          },
+          "if_deferred": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 400,
+            "description": "What happens without an answer."
+          },
+          "consequences": {
+            "type": "array",
+            "maxItems": 5,
+            "description": "One outcome per option in order, distinct from its label. Empty for free response.",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 400
+            }
+          },
+          "references": {
+            "type": "array",
+            "maxItems": 5,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "title",
+                "url"
+              ],
+              "properties": {
+                "title": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                },
+                "url": {
+                  "type": "string",
+                  "format": "uri",
+                  "maxLength": 1024,
+                  "description": "Absolute HTTP(S) link without credentials."
+                }
+              }
+            }
+          },
+          "request": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 600,
+            "description": "Optional original human request or faithful excerpt."
+          },
+          "recommended_index": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4,
+            "description": "Zero-based index of the suggested option. Never preselects an answer."
+          },
           "comparison": {
-            "type":"array","maxItems":4,
-            "items":{"type":"object","additionalProperties":false,"required":["label","values"],
-              "properties":{
-                "label":{"type":"string","minLength":1,"maxLength":60},
-                "values":{"type":"array","minItems":1,"maxItems":5,"description":"Exactly one value per option, in order.","items":{"type":"string","minLength":1,"maxLength":160}}
+            "type": "array",
+            "maxItems": 4,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "label",
+                "values"
+              ],
+              "properties": {
+                "label": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 60
+                },
+                "values": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 5,
+                  "description": "Exactly one value per option, in order.",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 160
+                  }
+                }
               }
             }
           },

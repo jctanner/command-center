@@ -25,6 +25,31 @@ def check_brief(brief):
             or len(options) != len(effects)
             or any(not isinstance(e, str) or not e.strip() for e in effects)):
         raise ReadError('Supply one brief.consequences explanation per option, in order.')
+    images = brief.get('images', [])
+    if not isinstance(images, list) or len(images) > 4:
+        raise ReadError('brief.images accepts up to four previews.')
+    for n, image in enumerate(images, 1):
+        prefix = f'Image {n}: '
+        if not isinstance(image, dict) or set(image) - {'alt', 'title', 'path', 'host', 'export_id', 'snapshot'}:
+            raise ReadError(prefix + 'Use title, alt and either host + path or export_id. No URLs or uploads.')
+        for key, limit in [('title', 160), ('alt', 500)]:
+            value = image.get(key)
+            if not isinstance(value, str) or not value.strip() or len(value.encode()) > limit:
+                raise ReadError(prefix + f'Supply {key} (up to {limit} bytes).')
+        if 'export_id' in image:
+            try:
+                uuid.UUID(str(image['export_id']))
+            except ValueError:
+                raise ReadError(prefix + 'Use a ready whiteboard export UUID.') from None
+            if 'host' in image or 'path' in image:
+                raise ReadError(prefix + 'Use only one image source.')
+        else:
+            path = image.get('path')
+            host = image.get('host')
+            if (not isinstance(host, str) or not re.fullmatch(r'[a-zA-Z0-9_-]{1,80}', host)
+                    or not isinstance(path, str) or len(path) < 2 or not path.startswith('/') or path.startswith('//')
+                    or len(path.encode()) > 4096 or any(ord(c) < 32 for c in path)):
+                raise ReadError(prefix + 'Supply a configured host ID and an absolute file path.')
     prose = ' '.join([brief['about'], brief['question'], brief['context'],
                       brief['recommendation'], brief['if_deferred'], *effects, *map(str, options)])
     if re.search(r'\bCC-\d+\b|#\d+', prose, re.I) and not brief.get('references'):

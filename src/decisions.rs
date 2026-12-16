@@ -13,17 +13,21 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 use uuid::Uuid;
+#[path = "decision_images.rs"]
+mod images;
 
 pub(crate) fn init(db: &Connection) -> rusqlite::Result<()> {
     crate::wakes::init(db)?;
     db.execute_batch("CREATE TABLE IF NOT EXISTS command_decisions(
  id TEXT PRIMARY KEY, topic TEXT UNIQUE NOT NULL, data TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS command_images(decision TEXT NOT NULL,sha256 TEXT NOT NULL,png BLOB NOT NULL,thumb BLOB NOT NULL,PRIMARY KEY(decision,sha256));
  CREATE TABLE IF NOT EXISTS command_history(id TEXT NOT NULL, revision INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY(id,revision));")
 }
 pub(crate) fn routes() -> Router<Arc<AppState>> {
     Router::new()
         .route("/api/v1/decisions", get(list).post(save))
         .route("/api/v1/decisions/{id}/history", get(history))
+        .route("/api/v1/decisions/{id}/images/{sha256}", get(images::get))
 }
 #[derive(Serialize, Deserialize, PartialEq, Debug)]
 #[serde(rename_all = "snake_case")]
@@ -64,6 +68,8 @@ struct Brief {
     consequences: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     references: Vec<Reference>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    images: Vec<images::Preview>,
     #[serde(skip_serializing_if = "Option::is_none")]
     request: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -164,6 +170,7 @@ impl Brief {
                 "Supply brief.consequences with one distinct explanation per option in order (up to 400 bytes each)",
             ));
         }
+        images::validate(&self.images)?;
         if self.references.len() > 5 {
             return Err(bad("At most five titled references"));
         }
@@ -313,6 +320,7 @@ fn persist(db: &mut Connection, w: Write, time: u64) -> Result<Item, ApiError> {
             d
         }
     };
+    images::store(&tx, &id, &item.brief.images)?;
     let data = serde_json::to_string(&item).map_err(error)?;
     let changed = tx
         .execute(
@@ -338,8 +346,9 @@ fn persist(db: &mut Connection, w: Write, time: u64) -> Result<Item, ApiError> {
 }
 async fn save(
     State(s): State<Arc<AppState>>,
-    Json(w): Json<Write>,
+    Json(mut w): Json<Write>,
 ) -> Result<Json<Item>, ApiError> {
+    images::prepare(&s, &mut w).await?;
     Ok(Json(s.board.with(move |db| persist(db, w, now())).await?))
 }
 fn read(db: &Connection, id: Option<String>) -> Result<Vec<Item>, ApiError> {
@@ -447,6 +456,7 @@ mod tests {
                         if_deferred: Some("Publication waits.".into()),
                         consequences: Some(vec![]),
                         references: vec![],
+                        images: vec![],
                         request: None,
                         comparison: vec![],
                         recommended_index: None,

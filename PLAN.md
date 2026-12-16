@@ -10,6 +10,7 @@ Read [AGENTS.md](AGENTS.md) and the [work ledger](docs/work-ledger.md) before st
 ## Active work
 - [Task 0259: CC-203 chat links](docs/tasks/done/0259-chat-links.md) — deployed.
 - [Task 0245: Worker batching](docs/tasks/done/0245-worker-batch.md) — deployed.
+- [Task 0244: Decision image snapshots](docs/tasks/done/0244-decision-images.md) — deployed.
 - [Task 0243: Command approvals](docs/tasks/done/0243-command-approvals.md) — deployed.
 - [Task 0242: Decision-priority wakes](docs/tasks/done/0242-decision-wakes.md) — deployed.
 - [Task 0241: Count-only Wakes toolbar](docs/tasks/done/0241-wakes-count.md) — deployed.

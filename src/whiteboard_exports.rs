@@ -696,6 +696,22 @@ async fn get_export(
 ) -> Result<Json<Value>, ApiError> {
     s.board.with(move |c| Ok(Json(metadata(c, &id)?))).await
 }
+pub(crate) fn preview(c: &Connection, id: &str) -> Result<Vec<u8>, ApiError> {
+    match metadata(c, id)?["state"].as_str() {
+        Some("ready") => c
+            .query_row(
+                "SELECT png FROM whiteboard_exports WHERE id=?1",
+                [id],
+                |r| r.get(0),
+            )
+            .map_err(db),
+        Some("expired") => Err(err(
+            StatusCode::GONE,
+            "Whiteboard export expired. Make a new PNG export.",
+        )),
+        _ => Err(bad("Whiteboard export is not ready")),
+    }
+}
 async fn artifact(
     State(s): State<Arc<AppState>>,
     Path((id, format)): Path<(String, String)>,
