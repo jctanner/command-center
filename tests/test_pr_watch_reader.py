@@ -1,9 +1,7 @@
 """Synthetic provider contract. No network or existing credentials."""
-import hashlib
 import importlib.util
 import json
 from pathlib import Path
-import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -36,34 +34,22 @@ class Reader(unittest.TestCase):
         with self.assertRaises(ValueError):
             reader.normalize('a', pr)
 
-    def test_dedicated_file_only(self):
-        with tempfile.TemporaryDirectory() as d:
-            path = Path(d) / ".config/command-center/pr-watch.github"
-            path.parent.mkdir(parents=True)
-            for prefix in ["ghp_", "github_pat_"]:
-                token = prefix + "a"*40
-                path.write_text(token)
-                path.chmod(0o600)
-                digest = hashlib.sha256(token.encode()).hexdigest()
-                if prefix == "ghp_":
-                    with self.assertRaises(PermissionError):
-                        reader.credential(Path(d), digest)
-                    continue
-                self.assertEqual(reader.credential(Path(d), digest), token)
-                for mode, fingerprint in [(0o600, 'wrong'), (0o644, digest)]:
-                    path.chmod(mode)
-                    with self.assertRaises(PermissionError):
-                        reader.credential(Path(d), fingerprint)
+    def test_no_fallback(self):
+        with patch.object(reader.subprocess, "run", side_effect=FileNotFoundError) as run:
+            self.assertEqual(reader.read(dict(target="a", repo="demo/repo", number=7))["error"], "unavailable")
+            run.assert_called_once()
 
     def test_fixed_query_no_ambient_login(self):
-        with patch.object(reader, 'credential', return_value='canary'), patch.object(reader.subprocess, 'run') as run:
+        with patch.object(reader.pwd, 'getpwuid') as account, patch.object(reader.subprocess, 'run') as run:
+            account.return_value.pw_dir = "/test"
             run.return_value.returncode = 0
             run.return_value.stdout = json.dumps({"data":{"repository":{"pullRequest":snapshot()}}}).encode()
-            request = dict(target='a', repo='demo/repo', number=7, fingerprint='fake')
+            request = dict(target='a', repo='demo/repo', number=7)
             self.assertEqual(reader.read(request)['state'], 'open')
             args, options = run.call_args
             self.assertNotIn('canary', str(args))
-            self.assertEqual(options['env']['GH_TOKEN'], 'canary')
+            self.assertNotIn('GH_TOKEN', options['env'])
+            self.assertEqual(args[0], ['/test/bin/gh','api','--hostname','github.com','graphql','--input','-'])
             self.assertNotIn('mutation', json.loads(options['input'])['query'])
             run.return_value.stdout = b'{"errors":[{"message":"canary"}]}'
             self.assertEqual(reader.read(request), dict(target='a', error='unavailable'))

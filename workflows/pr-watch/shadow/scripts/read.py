@@ -1,13 +1,10 @@
-"""Remote, read-only PR snapshot. Never inherit the user's gh login."""
+"""Remote, read-only PR snapshot. Use the operator's existing remote wrapper."""
 import hashlib
 import json
 import os
 import pwd
-import re
-import stat
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
 QUERY = """query($owner:String!, $name:String!, $number:Int!) {
@@ -22,20 +19,6 @@ QUERY = """query($owner:String!, $name:String!, $number:Int!) {
   }
  }
 }"""
-
-
-def credential(home, fingerprint):
-    path = home / ".config/command-center/pr-watch.github"
-    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as f:
-        meta = os.fstat(f.fileno())
-        if not stat.S_ISREG(meta.st_mode) or meta.st_uid != os.getuid() or meta.st_mode & 0o077:
-            raise PermissionError()
-        token = f.read(513).strip()
-    if not re.fullmatch(rb"github_pat_[A-Za-z0-9_]{16,500}", token):
-        raise PermissionError()
-    if hashlib.sha256(token).hexdigest() != fingerprint:
-        raise PermissionError()
-    return token.decode("ascii")
 
 
 def revision(item):
@@ -80,16 +63,15 @@ def normalize(target, pr):
 def read(request):
     target = request["target"]
     try:
-        token = credential(Path(pwd.getpwuid(os.getuid()).pw_dir), request["fingerprint"])
+        home = Path(pwd.getpwuid(os.getuid()).pw_dir)
         owner, name = request["repo"].split("/")
         payload = dict(query=QUERY, variables=dict(owner=owner, name=name, number=request["number"]))
-        with tempfile.TemporaryDirectory() as home:
-            env = {"PATH": os.defpath, "HOME": home, "GH_CONFIG_DIR": home, "GH_TOKEN": token,
-                   "GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1"}
-            result = subprocess.run(
-                ["/usr/bin/gh", "api", "--hostname", "github.com", "graphql", "--input", "-"],
-                input=json.dumps(payload).encode(), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                timeout=20, check=False, env=env, cwd=home)
+        env = {"PATH": "/usr/local/bin:" + os.defpath, "HOME": str(home),
+               "GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1"}
+        result = subprocess.run(
+            [str(home / "bin/gh"), "api", "--hostname", "github.com", "graphql", "--input", "-"],
+            input=json.dumps(payload).encode(), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            timeout=20, check=False, env=env, cwd=home)
         if result.returncode or len(result.stdout) > 524288:
             return dict(target=target, error="unavailable")
         body = json.loads(result.stdout)

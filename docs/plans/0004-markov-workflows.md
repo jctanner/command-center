@@ -4,7 +4,7 @@
 
 **The goal is complete, repeatable coverage with fewer interruptions.** Every hour, account for each of the 12 watched pull requests. Show what changed, what stayed the same and what could not be checked. A quiet hour should leave a receipt without interrupting anyone.
 
-jtanner chose **one short Markov run per hour on CC’s timer** (option A) and **interruptions only for judgment calls**. Routine changes go into a digest. Run Markov locally on p15, with individual provider reads over CC’s existing SSH route on rhlaptop. Start with offline tests. A GitHub shadow comparison needs verified restricted access and separate human approval. One-time workflows check and propose only. Only an agent may perform a mutation after jtanner decides. Command Center (CC) owns the timer, last good observations and notification policy. Markov runs a reviewed sequence of checks and exits. Gordon, the designated coordinator, reads only changes that need interpretation. You decide whether anyone should take action.
+jtanner chose **one short Markov run per hour on CC’s timer** (option A) and **interruptions only for judgment calls**. Routine changes go into a digest. Run Markov locally on p15, with individual provider reads over CC’s existing SSH route on rhlaptop. Start with offline tests. A GitHub shadow comparison needs separate human approval. One-time workflows check and propose only. Only an agent may perform a mutation after jtanner decides. Command Center (CC) owns the timer, last good observations and notification policy. Markov runs a reviewed sequence of checks and exits. Gordon, the designated coordinator, reads only changes that need interpretation. You decide whether anyone should take action.
 
 A pull request (PR) or merge request (MR) proposes a code change. “Did a review arrive?” is a database question. “Does that review object to our intended merge?” is a judgment call. The watcher can answer the first consistently and bring the second to Gordon.
 
@@ -25,7 +25,7 @@ A pull request (PR) or merge request (MR) proposes a code change. “Did a revie
 
 ### Restricted access before shadow
 
-The shared SSH identity can execute arbitrary commands as the remote user. A reviewed workflow with fixed reads is an application-level restriction, not a forced-command key. Require immutable reviewed workflow code, fixed approved endpoints and target IDs, no externally supplied commands, strict host checking and no agent forwarding. Do not reuse the broad classic GitHub token. Independent least-privilege provider access, for example a fine-grained read-only token or later CC-73, and explicit shadow approval are still required. No new SSH key or destination profile.
+**Decision, 2026-12-16 (jtanner).** Keep the same SSH route and existing `~/bin/gh` wrapper on rhlaptop. The wrapper alone handles the existing broad classic token. Neither CC nor the workflow reads the token file, receives the token, or prints it. No new fine-grained token or CC-73 dependency. Read-only here is an application restriction. The SSH account and login are capable of writes. Pin the executable, reviewed steps, endpoint and approved targets. Permit only the fixed GitHub metadata query with variables, no arbitrary commands, forwarding, mutations or fallback credentials. A live comparison still requires its own human approval.
 
 ### Proposed launch contract
 
@@ -78,7 +78,7 @@ The schedule and local prompt agreed at review time. **All 12 watched items are 
 ### Authority boundary
 
 - A human approves each installed immutable profile and allowed repository scope. Pin Markov, helper, workflow, nested scripts and wrapper versions outside mutable project checkouts. Recheck before start. Reject arbitrary YAML, interpreter options, executable paths, environment or callback destinations from schedule requests. Disable reload, agent steps and interactive prompts. Markov validation checks syntax and scope, not safety.
-- Use the shared SSH identity with reviewed fixed queries and the [restricted access described above](#restricted-access-before-shadow). Block unattended enablement until capability isolation is demonstrated. No credential transfer, SSH agent forwarding, command-line secrets, raw response logs or project writes. Isolate the job from CC, unrelated secrets and arbitrary network destinations.
+- Use the shared SSH identity with reviewed fixed queries and the [restricted access described above](#restricted-access-before-shadow). Keep recurring activation separate from shadow approval. No credential transfer, SSH agent forwarding, command-line secrets, raw response logs or project writes. Isolate the job from CC, unrelated secrets and arbitrary network destinations.
 - The only unattended writes are private run state, CC observations and preapproved notification records. Anything external, including a comment, review, merge, push or CI rerun, requires its own human decision. Never grant the observer that power.
 
 ## 5. Proving coverage and reducing interruptions
@@ -103,7 +103,7 @@ This is a gross estimate for visible worker text. Tool outputs, instructions, ca
 **Proposed rollout after approval**
 
 1. Replay synthetic fixtures offline for no change, duplicate or edited review, new head, old bot verdict, partial provider, expired login, missed slot and a restart between import and acknowledgement. Verify zero external writes, silent unchanged slots and one notification per qualifying change.
-2. After restricted access is verified and the human approves live testing, compare a few explicitly authorized read-only shadow runs against the existing watcher. Estimate provider API budget first. Suppress all shadow wakes and decisions. Include a disconnect and failed-login simulation in fixtures. Investigate differences at matching heads. Require evidence for all targets, zero false all-clear results and no duplicate alerts.
+2. After the human approves live testing, compare a few explicitly authorized read-only shadow runs against the existing watcher. Estimate provider API budget first. Suppress all shadow wakes and decisions. Include a disconnect and failed-login simulation in fixtures. Investigate differences at matching heads. Require evidence for all targets, zero false all-clear results and no duplicate alerts.
 3. Review the comparison with the human. Only on approval pause the old watcher and enable the new one with a single active watch-list owner. Monitor for 48 hours. Rollback disables new dispatch, reconciles outstanding runs and restores the old schedule with explicit confirmation. No replay of missed slots. A second provider or resident mode is a separate choice.
 
 ## 6. Decisions
@@ -114,7 +114,7 @@ This is a gross estimate for visible worker text. Tool outputs, instructions, ca
 | **Decided** · Who supervises the run? | CC starts one bounded CLI process per hourly slot. | A separate supervisor could survive CC restarts but adds lifecycle management. CC will reconcile the local receipt on restart. | 02 |
 | **Decided** · Where should the job run? | Run Markov on p15. Use SSH for individual queries on rhlaptop. | Remote execution of the entire workflow would require remote supervision and result recovery. | 02 |
 | **Decided** · What should interrupt you? | **Exceptions only.** Send routine changes to the digest. Wake Gordon only for judgment calls. | All changes increases token use. Digest only minimizes interruptions but may delay objections. | 03 |
-| **Decided** · How far should we go first? | **Compare all 12 GitHub PRs after offline validation, restricted access and explicit authorization.** Keep the existing schedule in charge. | Stop after offline fixtures. This avoids live access but leaves actual coverage unverified. | 04 |
+| **Decided** · How far should we go first? | **Compare all 12 GitHub PRs after offline validation and explicit authorization.** Keep the existing schedule in charge. | Stop after offline fixtures. This avoids live access but leaves actual coverage unverified. | 04 |
 | **Decided** · Should one-time checks ever act? | **Check and propose only.** An agent may post, comment or merge only after jtanner decides. The workflow never mutates. | Leave one-time jobs with agents for now, or design a separate human-confirmed executor later. Neither authorizes unattended writes. | 03 |
 
 Keep existing schedules unchanged. [Offline replay](../tasks/done/0266-offline-pr-watch.md) uses only synthetic data. The SSH specification is settled. The UI is implemented for isolated fixtures. Live workflow dispatch, output serving and shadow runs remain disabled.
