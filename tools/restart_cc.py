@@ -250,7 +250,8 @@ def main(argv=None):
                     signal.pidfd_send_signal(pidfd, signal.SIGTERM)
                 finally:
                     os.close(pidfd)
-                for _ in range(150):
+                # Let in-flight SSH helpers drain (20s timeout) before declaring failure.
+                for _ in range(450):
                     try:
                         stopped = (proc / 'stat').read_text().rsplit(') ', 1)[1].split()[0] == 'Z'
                     except FileNotFoundError:
