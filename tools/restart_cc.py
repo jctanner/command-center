@@ -214,11 +214,12 @@ def main(argv=None):
             private_json(STATE, {'args': args})
             print('Saved private launch arguments; backend left running.')
             return 0
-        if 'CC_TRANSFER_POLICY' in os.environ:
-            if os.environ['CC_TRANSFER_POLICY']:
-                env['CC_TRANSFER_POLICY'] = os.environ['CC_TRANSFER_POLICY']
-            else:
-                env.pop('CC_TRANSFER_POLICY', None)
+        for setting in ('CC_TRANSFER_POLICY', 'CC_TRANSFER_BROWSER_KEYS'):
+            if setting in os.environ:
+                if os.environ[setting]:
+                    env[setting] = os.environ[setting]
+                else:
+                    env.pop(setting, None)
         select_ssh_agent(env, os.environ.get('SSH_AUTH_SOCK'))
         if not config.is_file():
             fail('Configured config file is missing; refusing to start with defaults.')
@@ -246,6 +247,9 @@ def main(argv=None):
                 subprocess.run(['npm', 'run', 'build', '--prefix', 'web', '--', '--outDir', str(stage)], check=True)
             if not BINARY.is_file() or not (stage if not options.no_build else webdir).joinpath('index.html').is_file():
                 fail('Release binary or frontend missing; nothing stopped.')
+            if env.get('CC_TRANSFER_POLICY') or env.get('CC_TRANSFER_BROWSER_KEYS'):
+                subprocess.run([str(BINARY), '--check-transfer-policy', '--config', str(config)],
+                               cwd=ROOT, env=env, check=True, timeout=10)
             before = pane_processes()
             if live:
                 if start_identity(proc) != identity:

@@ -13,6 +13,9 @@ use std::{
 struct Args {
     #[arg(long, hide = true)]
     whiteboard_render_worker: bool,
+    /// Verify file copy policy and browser key format offline, then exit.
+    #[arg(long)]
+    check_transfer_policy: bool,
     #[arg(long)]
     config: Option<PathBuf>,
     #[arg(long, default_value = "127.0.0.1:8080")]
@@ -31,6 +34,9 @@ struct Args {
 }
 fn main() -> Result<()> {
     let args = Args::parse();
+    if args.check_transfer_policy {
+        return command_center::check_transfer_policy(&Config::load(args.config.as_deref())?);
+    }
     if args.whiteboard_render_worker {
         return command_center::whiteboard_render_worker();
     }

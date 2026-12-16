@@ -5103,6 +5103,46 @@
         }
       }
     },
+    "/transfers/browser-keys": {
+      "get": {
+        "operationId": "listTransferKeys",
+        "tags": ["Files"],
+        "summary": "Operator-pinned public Ed25519 approval keys. No enrollment via HTTP.",
+        "responses": {
+          "200": {
+            "description": "Base64 encoded raw public keys",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": { "type": "string" }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/transfers/pending": {
+      "get": {
+        "operationId": "listPendingTransfers",
+        "tags": ["Files"],
+        "summary": "Oldest 64 unexpired file copy requests for human review",
+        "responses": {
+          "200": {
+            "description": "Pending receipts without approval authority",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": { "$ref": "#/components/schemas/TransferReceipt" }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/transfers/prepare": {
       "post": {
         "operationId": "prepareTransfer",
@@ -5172,7 +5212,7 @@
         "tags": [
           "Files"
         ],
-        "summary": "Requires separate human authority. Disabled pending confirmation UI.",
+        "summary": "Confirm or decline one exact preview using a trusted browser signature. Inspect the same receipt on uncertainty.",
         "parameters": [
           {
             "name": "id",
@@ -13805,7 +13845,20 @@
       "TransferReceipt": {
         "type": "object",
         "properties": {
-          "create": { "type": "array", "items": { "type": "string" }, "maxItems": 32, "description": "Missing folder components in creation order" },
+          "source_name": {
+            "type": "string"
+          },
+          "destination_name": {
+            "type": "string"
+          },
+          "create": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 32,
+            "description": "Missing folder components in creation order"
+          },
           "request": {
             "$ref": "#/components/schemas/TransferRequest"
           },
@@ -13817,7 +13870,8 @@
               "copying",
               "verified",
               "not_published",
-              "uncertain"
+              "uncertain",
+              "declined"
             ]
           },
           "created": {
@@ -13828,30 +13882,55 @@
           },
           "expires": {
             "type": "integer"
+          },
+          "challenge": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "signer": {
+            "type": "string",
+            "description": "SHA-256 of the Base64 public key, empty until decided"
           }
         },
         "required": [
+          "source_name",
+          "destination_name",
           "create",
           "request",
           "state",
           "created",
           "updated",
-          "expires"
+          "expires",
+          "challenge",
+          "signer"
         ],
         "additionalProperties": false
       },
       "TransferStart": {
         "type": "object",
-        "properties": {
-          "grant": {
-            "type": "string",
-            "format": "uuid"
-          }
-        },
+        "additionalProperties": false,
         "required": [
-          "grant"
+          "action",
+          "public_key",
+          "signature"
         ],
-        "additionalProperties": false
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "confirm",
+              "decline"
+            ]
+          },
+          "public_key": {
+            "type": "string",
+            "description": "Base64 raw Ed25519 public key"
+          },
+          "signature": {
+            "type": "string",
+            "description": "Base64 Ed25519 signature over the cc-file-copy-v1 array in docs/reference/transfers.md"
+          }
+        }
       },
       "ScheduleTiming": {
         "oneOf": [

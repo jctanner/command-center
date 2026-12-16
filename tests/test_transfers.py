@@ -1,5 +1,7 @@
 """Disposable CC and two SSH servers. No workstation hosts, tokens or provider calls."""
+import base64
 import hashlib
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 import json
 import os
 from pathlib import Path
@@ -44,7 +46,8 @@ def start_fixture(test,ssh=False):
     test.b=d/'destination'
     for root in [test.a,test.b]:
         root.mkdir(mode=0o700)
-    test.env=dict(HOME=str(d),PATH='/usr/bin:/bin',TMPDIR=str(d))
+    test.signer=Ed25519PrivateKey.generate()
+    test.env=dict(CC_TRANSFER_BROWSER_KEYS=base64.b64encode(test.signer.public_key().public_bytes_raw()).decode(),HOME=str(d),PATH='/usr/bin:/bin',TMPDIR=str(d))
     conf=''
     policy=''
     if ssh:
@@ -153,15 +156,42 @@ class Transfers(unittest.TestCase):
             time.sleep(.05)
         self.fail('transfer stuck')
 
-    def fixture_approval(self, key):
-        # Only this isolated test DB can issue a synthetic confirmation.
-        grant = str(uuid.uuid4())
-        self.api(key+'/start', {'grant':grant},403)
-        with sqlite3.connect(self.d/'cc.board.sqlite3') as db:
-            self.assertEqual(db.execute(
-                "UPDATE file_transfers SET grant_hash=? WHERE id=? AND phase='prepared' AND grant_hash=''",
-                (sha(grant.encode()),key)).rowcount,1)
-        return {'grant':grant}
+    def sign(self, preview, action='confirm'):
+        w=preview['request']
+        a,b=w['source'],w['destination']
+        data=['cc-file-copy-v1',action,preview['challenge'],preview['expires'],w['id'],w['route'],
+              preview['source_name'],a['host'],a['connection_revision'],a['path'],
+              preview['destination_name'],b['host'],b['connection_revision'],b['path'],
+              w['size'],w['sha256'],preview['create']]
+        message=json.dumps(data,separators=(',',':'),ensure_ascii=False).encode()
+        return dict(action=action,public_key=self.env['CC_TRANSFER_BROWSER_KEYS'],
+                    signature=base64.b64encode(self.signer.sign(message)).decode())
+
+    def fixture_approval(self,key):
+        return self.sign(self.api(key))
+
+    def test_signatures(self):
+        start_fixture(self)
+        self.launch()
+        (self.a/'data.bin').write_bytes(b'abc')
+        preview=self.api('prepare',self.request())
+        key=preview['request']['id']
+        signature=self.sign(preview)
+        other=Ed25519PrivateKey.generate().public_key().public_bytes_raw()
+        self.api(key+'/start',dict(signature, public_key=base64.b64encode(other).decode()),403)
+        self.api(key+'/start',dict(signature, action='decline'),403)
+        for field in ['sha256','destination','size','route']:
+            copy=json.loads(json.dumps(preview))
+            if field=='destination':
+                copy['request'][field]['path']+='-other'
+            else:
+                copy['request'][field]='different'
+            self.api(key+'/start',self.sign(copy),403)
+        self.assertEqual(self.api(key)['state'],'prepared')
+        rejected=self.api(key+'/start',self.sign(preview,'decline'))
+        self.assertEqual(rejected['state'],'declined')
+        self.assertEqual(self.api(key+'/start',signature),rejected)
+        self.assertEqual(list(self.b.iterdir()),[])
 
     def test_maximum_size_and_missing_root(self):
         start_fixture(self)
@@ -193,6 +223,8 @@ class Transfers(unittest.TestCase):
             w['destination']['path']=str(target)
             preview=self.api('prepare', w)
             self.assertEqual(preview['create'], [case,'nested'])
+            self.assertEqual(self.api('pending'),[preview])
+            self.assertEqual((preview['source_name'], preview['destination_name']), ('a','b'))
             self.assertFalse((self.b/case).exists())
             grant=self.fixture_approval(w['id'])
             if case=='symlink':
@@ -201,6 +233,7 @@ class Transfers(unittest.TestCase):
                 (self.b/case).mkdir()
             self.api(w['id']+'/start',grant)
             result=self.wait(w['id'])
+            self.assertEqual(self.api('pending'),[])
             if case=='success':
                 self.assertEqual(result['state'],'verified')
                 self.assertEqual(target.read_bytes(), b'abc')
@@ -284,7 +317,7 @@ class Transfers(unittest.TestCase):
             self.assertNotIn('grant',prepared)
             grant=self.fixture_approval(key)
             self.api('prepare',w,409)
-            self.api(key+'/start',{'grant':str(uuid.uuid4())},409)
+            self.api(key+'/start',dict(grant,signature='invalid'),403)
             if scenario=='replace':
                 src.unlink()
                 src.write_bytes(b'abc')
@@ -302,6 +335,9 @@ class Transfers(unittest.TestCase):
             elif scenario=='expire':
                 with sqlite3.connect(self.d/'cc.board.sqlite3') as db:
                     db.execute("UPDATE file_transfers SET plan=json_set(plan,'$.expires',0) WHERE id=?",(key,))
+            if scenario=='expire':
+                self.api(key+'/start',grant,403)
+                grant=self.fixture_approval(key)
             self.api(key+'/start',grant)
             result=self.wait(key)
             expected={'success':'verified','restart':'expired','expire':'expired','interrupt':'uncertain'}.get(scenario,'not_published')

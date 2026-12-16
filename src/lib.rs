@@ -166,6 +166,10 @@ impl From<anyhow::Error> for ApiError {
     }
 }
 
+pub fn check_transfer_policy(config: &config::Config) -> anyhow::Result<()> {
+    transfers::check_policy(config)
+}
+
 pub fn start_scheduler(state: Arc<AppState>) -> tokio::task::JoinHandle<()> {
     let wakes = wakes::worker(state.clone());
     let telemetry = telemetry::worker(state.clone());
