@@ -8,6 +8,7 @@ Read [AGENTS.md](AGENTS.md) and the [work ledger](docs/work-ledger.md) before st
 - [Milestone 0001: maintainable project records](docs/milestones/0001-maintainable-project-records.md) — complete.
 
 ## Active work
+- [Task 0273: Second isolated comparison](docs/tasks/done/0273-second-shadow.md) — compared ten targets, partial coverage.
 - [Task 0272: Markov failure diagnostics](docs/tasks/done/0272-shadow-diagnostics.md) — verified offline, fresh approval required.
 - [Task 0271: Single PR shadow comparison](docs/tasks/done/0271-pr-shadow.md) — one failed attempt, no retry.
 - [Task 0270: Markov dispatch and observer](docs/tasks/done/0270-markov-dispatch.md) — verified offline, shadow approval pending.

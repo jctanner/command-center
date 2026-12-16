@@ -102,10 +102,12 @@ ForceCommand {d}/stub
             daemon(['/usr/sbin/sshd','-D','-e','-f',d/(name+'.conf')])
             pins+=f'[127.0.0.1]:{n} '+(d/(name+'.pub')).read_text()
             config+=f'Host {name}\n HostName 127.0.0.1\n Port {n}\n UserKnownHostsFile {d}/pins\n'
+        # OpenSSH brackets numeric jump addresses in ssh -G output.
+        config=config.replace("Host relay\n","Host 127.0.0.1\n")
         (d/'pins').write_text(pins)
         (d/'ssh.conf').write_text(config)
         user=pwd.getpwuid(os.getuid()).pw_name
-        route=['fixture',user+'@target',None,str(d/'ssh.conf'),user+'@relay']
+        route=['fixture',user+'@target',None,str(d/'ssh.conf'),user+'@127.0.0.1']
         (d/'cc.toml').write_text(f'''[[hosts]]
 id="fixture"
 name="Loopback"

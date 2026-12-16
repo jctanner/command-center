@@ -125,9 +125,21 @@ struct Bot {
     findings: u32,
 }
 
+#[derive(Clone, Copy, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+enum ReviewDecision {
+    Approved,
+    ChangesRequested,
+    ReviewRequired,
+}
+
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Observation {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    review_decision: Option<ReviewDecision>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    review_count: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     graphql_cost: Option<u32>,
     target: String,
@@ -167,6 +179,8 @@ impl Observation {
                 || self.state.is_some()
                 || self.checks.is_some()
                 || self.queue.is_some()
+                || self.review_decision.is_some()
+                || self.review_count.is_some()
                 || self.reviews.is_some()
                 || self.comments.is_some()
                 || self.bots.is_some()
@@ -280,6 +294,27 @@ fn compare(
             } else {
                 row.gaps.push("queue".into());
             }
+            // The aggregate includes current policy and reviews beyond page one.
+            // Historical change requests can have been superseded by approvals.
+            if let Some(decision) = o.review_decision {
+                if open && old.review_decision != Some(decision) {
+                    if decision == ReviewDecision::ChangesRequested {
+                        row.exceptions.push("changes_requested".into());
+                    } else if !first {
+                        row.changes.push("review_decision_changed".into());
+                    }
+                }
+                old.review_decision = Some(decision);
+            } else if old.review_decision.is_some()
+                || o.review_count.is_some()
+                    && o.reviews.as_ref().is_some_and(|reviews| {
+                        reviews
+                            .iter()
+                            .any(|r| r.verdict == Verdict::ChangesRequested)
+                    })
+            {
+                row.gaps.push("review_decision".into());
+            }
             // A present list represents complete coverage. Missing fields retain
             // their own baseline, never an invented empty observation.
             if let Some(reviews) = &o.reviews {
@@ -292,10 +327,8 @@ fn compare(
                     if before == Some(r) {
                         continue;
                     }
-                    if open
-                        && r.verdict != Verdict::Approved
-                        && (!first || r.verdict == Verdict::ChangesRequested)
-                    {
+                    // The first complete page is history, not a newly arrived review.
+                    if open && old.reviews.is_some() && r.verdict != Verdict::Approved {
                         row.exceptions.push(
                             if before.is_some() {
                                 "review_edited"
@@ -304,7 +337,7 @@ fn compare(
                             }
                             .into(),
                         );
-                    } else if !first {
+                    } else if old.reviews.is_some() {
                         row.changes.push("review_changed".into());
                     }
                 }

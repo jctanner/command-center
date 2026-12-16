@@ -234,6 +234,8 @@ fn diagnostic(line: &str) -> &'static str {
         "SSH connection failed",
         "SSH session unavailable",
         "SSH jump relay failed",
+        "unsupported ProxyJump route",
+        "SSH jump chain too deep",
         "SSH setup deadline exceeded",
         "SSH bootstrap requires python3",
         "SSH bootstrap failed",
@@ -431,12 +433,15 @@ impl Observer {
 }
 // Markov resolves each hop through ssh -G. Carry CC's explicit config and
 // jump option into that lookup only. No shell evaluation of endpoint data.
-const LOOKUP: &str = r#"#!/bin/sh
+const LOOKUP: &str = r#"#!/bin/bash
+set -o pipefail
 [ "$1" = -G ] || exit 1
 for last do :; done
 if [ "$last" = "$CC_HOST" ] && [ -n "$CC_JUMP" ]; then set -- -J "$CC_JUMP" "$@"; fi
 if [ -n "$CC_CONFIG" ]; then set -- -F "$CC_CONFIG" "$@"; fi
-exec /usr/bin/ssh "$@"
+# ssh -G emits user@[IPv4]. Markov parses the jump as a URL and
+# Go rejects bracketed IPv4. Preserve IPv6 brackets, aliases and ports.
+/usr/bin/ssh "$@" | /usr/bin/sed -E 's/^(proxyjump ([^ @,]+@)?)\[([0-9]{1,3}(\.[0-9]{1,3}){3})\](:[0-9]+)?$/\1\3\5/'
 "#;
 
 fn prepare(p: &Policy, h: &Host, dir: &FsPath) -> Checked<String> {

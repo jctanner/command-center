@@ -11,9 +11,9 @@ QUERY = """query($owner:String!, $name:String!, $number:Int!) {
  rateLimit { cost }
  repository(owner:$owner,name:$name) {
   pullRequest(number:$number) {
-   headRefOid state mergeQueueEntry { position }
+   headRefOid state reviewDecision mergeQueueEntry { position }
    commits(last:1) {nodes {commit {oid statusCheckRollup {state}}}}
-   reviews(first:100) {pageInfo {hasNextPage} nodes {
+   reviews(first:100) {totalCount pageInfo {hasNextPage} nodes {
      databaseId updatedAt state author {__typename} commit {oid}
    }}
    comments(first:100) {pageInfo {hasNextPage} nodes {databaseId updatedAt}}
@@ -48,6 +48,10 @@ def normalize(target, pr):
     if not comments["pageInfo"]["hasNextPage"]:
         row["comments"] = [dict(id=provider_id(c), revision=revision(c)) for c in comments["nodes"]]
     reviews = pr["reviews"]
+    decision = pr.get("reviewDecision")
+    if decision in ("APPROVED", "CHANGES_REQUESTED", "REVIEW_REQUIRED"):
+        row["review_decision"] = decision.lower()
+    row["review_count"] = reviews["totalCount"]
     if not reviews["pageInfo"]["hasNextPage"]:
         humans, bots = [], []
         for r in reviews["nodes"]:

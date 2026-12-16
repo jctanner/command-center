@@ -208,3 +208,46 @@ fn rejected_data_or_failed_journal_insert_cannot_advance_baseline() {
     assert_eq!(r.digest[0].exceptions, ["queue_dropped"]);
     assert_eq!(count(&c), 1);
 }
+
+#[test]
+fn current_decision_supersedes_old_reviews_and_survives_truncation() {
+    let mut c = fixture(false);
+    let mut v = report(0);
+    v["rows"][0]["reviews"][0]["verdict"] = json!("changes_requested");
+    v["rows"][0]["review_decision"] = json!("approved");
+    let b = &mut v["rows"][1];
+    b["review_decision"] = json!("changes_requested");
+    b["review_count"] = json!(107);
+    b.as_object_mut().unwrap().remove("reviews");
+    let r = take(&mut c, &v);
+    assert!(r.digest[0].exceptions.is_empty());
+    assert_eq!(r.digest[1].exceptions, ["changes_requested"]);
+    assert_eq!(r.digest[1].gaps, ["reviews"]);
+    v["slot"] = json!(FIRST + 3600);
+    assert!(
+        take(&mut c, &v)
+            .digest
+            .iter()
+            .all(|item| item.exceptions.is_empty())
+    );
+}
+
+#[test]
+fn baseline_past_request_without_current_decision_is_not_a_new_objection() {
+    let mut c = fixture(false);
+    let mut v = report(0);
+    v["rows"][0]["review_count"] = json!(2);
+    v["rows"][0]["reviews"] = json!([
+        {"id":1,"revision":1,"verdict":"changes_requested"},
+        {"id":2,"revision":1,"verdict":"approved"}
+    ]);
+    let r = take(&mut c, &v);
+    assert!(r.digest[0].exceptions.is_empty());
+    assert_eq!(r.digest[0].gaps, ["review_decision"]);
+    v["slot"] = json!(FIRST + 3600);
+    v["rows"][0]["reviews"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"id":3,"revision":1,"verdict":"changes_requested"}));
+    assert_eq!(take(&mut c, &v).digest[0].exceptions, ["review_received"]);
+}

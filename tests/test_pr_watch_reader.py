@@ -12,7 +12,7 @@ spec.loader.exec_module(reader)
 
 
 def snapshot():
-    page = {"pageInfo": {"hasNextPage": False}, "nodes": []}
+    page = {"totalCount": 0, "pageInfo": {"hasNextPage": False}, "nodes": []}
     return {"state": "OPEN", "headRefOid": "abc1234", "mergeQueueEntry": None,
             "reviews": page, "comments": dict(page),
             "commits": {"nodes": [{"commit": {"oid": "abc1234", "statusCheckRollup": {"state": "SUCCESS"}}}]}}
@@ -22,8 +22,12 @@ class Reader(unittest.TestCase):
     def test_coverage(self):
         pr = snapshot()
         self.assertEqual(reader.normalize('a', pr)['checks'], 'passed')
-        pr['reviews'] = {"pageInfo": {"hasNextPage": True}, "nodes": []}
-        self.assertNotIn('reviews', reader.normalize('a', pr))
+        pr["reviewDecision"] = "CHANGES_REQUESTED"
+        pr['reviews'] = {"totalCount": 107, "pageInfo": {"hasNextPage": True}, "nodes": []}
+        partial=reader.normalize('a',pr)
+        self.assertNotIn('reviews', partial)
+        self.assertEqual(partial['review_decision'],'changes_requested')
+        self.assertEqual(partial['review_count'],107)
         pr['reviews']['pageInfo']['hasNextPage'] = False
         pr['reviews']['nodes'] = [{"databaseId": 9, "state": "COMMENTED", "author": {"__typename": "Bot"},
                                    "updatedAt": "date", "body": "private"}]
