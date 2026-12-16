@@ -24,6 +24,7 @@ Read [AGENTS.md](AGENTS.md) and the [work ledger](docs/work-ledger.md) before st
 - [Task 0267: Markov SSH brief and orbit concepts](docs/tasks/done/0267-markov-brief.md) — brief ready for decisions.
 - [Task 0266: Offline PR watcher](docs/tasks/done/0266-offline-pr-watch.md) — offline replay verified. [Plan 0005](docs/plans/0005-markov-step-connections.md) proposes SSH steps.
 - [Task 0265: Markov workflow exploration](docs/tasks/done/0265-markov-workflows.md) — [Plan 0004](docs/plans/0004-markov-workflows.md) — five choices recorded, live shadow pending approval.
+- [Task 0264: Inline artifact locations](docs/tasks/done/0264-inline-artifacts.md) — deployed.
 - [Task 0263: Local feature commits](docs/tasks/done/0263-local-commits.md) — complete.
 - [Task 0262: Pulse transcript alignment](docs/tasks/done/0262-pulse-alignment.md) — deployed.
 - [Task 0261: Stable Pulse composer](docs/tasks/done/0261-pulse-composer.md) — deployed.
@@ -502,6 +503,7 @@ Read [AGENTS.md](AGENTS.md) and the [work ledger](docs/work-ledger.md) before st
 - [Bug 0005: Pi first input unconfirmed](docs/bugs/open/0005-pi-first-input-unconfirmed.md)
 
 ## Fixed bugs
+- [Bug 0072: Inline artifact locations](docs/bugs/fixed/0072-inline-artifact-locations.md)
 
 - [Bug0039: ACP protocol handoff during native preparation](docs/bugs/fixed/0039-acp-protocol-handoff.md) — fixed and deployed; delayed-check regression passes.
 

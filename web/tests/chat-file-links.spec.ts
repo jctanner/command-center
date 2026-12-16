@@ -209,3 +209,34 @@ for(const [acp,width] of [[false,1440],[true,393]] as const)test(`private output
   await expect(page.locator('.chat-file-link').filter({hasText:name})).toHaveAttribute('title','Remote machine › /remote/project/'+name);
  }
 });
+
+for(const [acp,width] of [[false,1440],[true,393]] as const)test(`inline output directory follows the named cuts at ${width}px`,async({page})=>{
+ const folder=join(dir,'private/builds/next');
+ mkdirSync(folder,{recursive:true,mode:0o700});
+ const names=['demo.draft.mp4','demo.final.mp4'];
+ names.forEach((name,i)=>writeFileSync(join(folder,name),Buffer.from([91,i]),{mode:0o600}));
+ const messages=[
+  {id:'old',role:'assistant',text:'Previous copy: `~/old/demo.final.mp4`.'},
+  {id:'new',role:'assistant',text:'- `check_script.py` warns about it.\n- **New cuts:** `demo.draft.mp4` and `demo.final.mp4` in `~/private/builds/next/`. The earlier cuts are kept there as `.v1.mp4`.\n- `check_script.py` still warns.\n\nEverything stays in `~/private/`. Lab notes are in `var/lab/notes.md`.'}
+ ];
+ await page.setViewportSize({width,height:852});
+ await fixture(page,{acp,provider:'claude',artifacts:true,contextMessages:messages,expectedLinks:4});
+ const report=page.locator('[data-message-id=new]');
+ await expect(report.locator('.chat-file-link')).toHaveText([...names,'var/lab/notes.md']);
+ await expect(report.locator('.chat-file-link').last()).toHaveAttribute('title','Remote machine › /remote/project/var/lab/notes.md');
+ for(const [i,name] of names.entries()){
+  await report.locator('.chat-file-link').nth(i).click();
+  const event=page.waitForEvent('download');
+  await page.getByRole('menuitem',{name:'Download file'}).click();
+  const download=await event;
+  expect(new URL(download.url()).searchParams.get('path')).toBe('~/private/builds/next/'+name);
+  expect((await import('node:fs')).readFileSync((await download.path())!)).toEqual(Buffer.from([91,i]));
+ }
+});
+
+test('inline locations stop at clause boundaries and keep explicit paths',async({page})=>{
+ const text='`a.png`, `b.png`, and `c.png` are under `out/`. `a.png` in `~/elsewhere/`. `nested/x.png` in `~/other/`. `d.png` in `~/one/` or `~/two/`. `e.png` in `../outside/`. `./check.py` and [Source](source.py).';
+ await fixture(page,{contextMessages:[{id:'locations',role:'assistant',text}],expectedLinks:9});
+ const titles=await page.locator('.chat-file-link').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('title')));
+ expect(titles).toEqual(['out/a.png','out/b.png','out/c.png','~/elsewhere/a.png','nested/x.png','d.png','e.png','check.py','source.py'].map(s=>'Remote machine › '+(s.startsWith('~')?s:'/remote/project/'+s)));
+});

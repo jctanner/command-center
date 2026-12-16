@@ -77,6 +77,31 @@ function listDirectory(node:HTMLElement,href:string,project:string,literal=false
   if(folder.split('/').includes('..'))return;
   return filePath(folder,project,true)||undefined;
 }
+// Capture sibling runs before replacing code spans with file buttons. Scope by
+// DOM occurrence so the same basename can appear in different directories.
+function inlineDirectories(body:HTMLElement,project:string){
+  const locations=new Map<Element,string>();
+  for(const folder of body.querySelectorAll('code')){
+    const raw=folder.textContent||'';
+    if(!raw.endsWith('/')||raw.split('/').includes('..')||folder.closest('pre,a,button'))continue;
+    const directory=filePath(raw,project,true);
+    if(!directory)continue;
+    const after=folder.nextSibling;
+    if(after?.nodeType===Node.TEXT_NODE&&/^\s*(?:,|and\b|or\b)/i.test(after.textContent||'')&&folder.nextElementSibling?.textContent?.endsWith('/'))continue;
+    let gap=folder.previousSibling;
+    while(gap?.nodeType===Node.TEXT_NODE){
+      const separator=gap===folder.previousSibling
+        ? /^\s+(?:(?:are|is)\s+)?(?:in|under|inside|to)\s+$/i
+        : /^\s*(?:,\s*(?:and|or)?|and|or|&)\s*$/i;
+      const name=gap.previousSibling;
+      if(!separator.test(gap.textContent||'')||!(name instanceof HTMLElement)||name.tagName!=='CODE'
+        ||!/^[-\w@+.]+\.[a-z0-9]+$/i.test(name.textContent||''))break;
+      locations.set(name,directory);
+      gap=name.previousSibling;
+    }
+  }
+  return locations;
+}
 function resolveFilePath(href:string,files:ChatFileContext,text:string,literal=false,directory?:string):string|null{
   const path=filePath(href,files.project,literal);if(!path||href.startsWith('/')||href.startsWith('~/'))return path;
   const relative=(literal?href:decodeURIComponent(href.split(/[?#]/,1)[0])).replace(/^\.\//,'');
@@ -113,6 +138,9 @@ function resolveFilePath(href:string,files:ChatFileContext,text:string,literal=f
       if(candidate)matches.add(candidate);
     }
   }
+  // Bare source names often describe program behavior. Require a directory,
+  // an explicit link (including ./name), or a known conversation path.
+  if(literal&&!href.includes('/')&&/\.(?:py|rs|sh|ts|tsx|js|jsx|css|sql)$/i.test(href))return null;
   return matches.size===1?[...matches][0]:path;
 }
 function fileButton(content:HTMLElement,files:ChatFileContext,path:string):HTMLElement{
@@ -124,6 +152,7 @@ function fileButton(content:HTMLElement,files:ChatFileContext,path:string):HTMLE
 export function chatMarkdown(text: string,files?:ChatFileContext): HTMLElement {
   const body = document.createElement('div'); body.className = 'agent-markdown';
   body.append(markdownContent(text, ['input', 'select', 'textarea', 'option'], files?sandboxHref:undefined));
+  const inline=files&&inlineDirectories(body,files.project);
   for (const link of body.querySelectorAll<HTMLAnchorElement>('a')) {
     const href = link.getAttribute('href') || '';
     if (/^(https?:|mailto:)/i.test(href)) {link.target='_blank';link.rel='noopener noreferrer';continue;}
@@ -134,9 +163,10 @@ export function chatMarkdown(text: string,files?:ChatFileContext): HTMLElement {
   if(files)for(const code of body.querySelectorAll<HTMLElement>('code')){
     if(code.closest('pre,a,button'))continue;
     const value=code.textContent||'';
+    if(/^\.v\d+\.[a-z0-9]+$/i.test(value))continue;
     // Whole, file-like tokens only; don't reinterpret code, URLs or shell paths.
     if(!(/^(?:~\/|\/|\.\.?\/)?[a-z0-9_@+.-]+(?:\/[a-z0-9_@+.-]+)*\.(?:html?|md|markdown|txt|json|jsonl|ya?ml|toml|csv|ts|tsx|js|jsx|py|rs|sh|css|sql|log|svg|png|jpe?g|gif|webp|pdf|mp4|webm|mov|mkv|m4v|avi|mp3|wav|flac|ogg|zip|gz|tar|7z)$/i.test(value)||/^(?:~\/|\/)[^\\\x00-\x1f\x7f]+\.(?:html?|md|txt|json|png|jpe?g|gif|webp|svg|pdf|mp4|webm|mov|mkv|m4v|avi|mp3|wav|flac|ogg|zip|gz|tar|7z)$/i.test(value)))continue;
-    const path=resolveFilePath(value,files,text,true,tableDirectory(code)??listDirectory(code,value,files.project,true));if(!path)continue;
+    const path=resolveFilePath(value,files,text,true,inline?.get(code)??tableDirectory(code)??listDirectory(code,value,files.project,true));if(!path)continue;
     const button=fileButton(code.cloneNode(true) as HTMLElement,files,path);code.replaceWith(button);
   }
   if(files){const walker=document.createTreeWalker(body,NodeFilter.SHOW_TEXT);const nodes:Text[]=[];while(walker.nextNode()){const n=walker.currentNode as Text;if(!n.parentElement?.closest('pre,code,a,button'))nodes.push(n);}for(const n of nodes){const text=n.data,pattern=/(?:^|[\s(])(\/(?!\/)[^\s<>"'`(),;]+\.(?:html?|md|txt|json|png|jpe?g|gif|webp|pdf|mp4|webm|mov|mkv|m4v|avi|mp3|wav|flac|ogg|zip|gz|tar|7z))(?=$|[\s),.;])/gi;let end=0,matched=false;const fragment=document.createDocumentFragment();for(const m of text.matchAll(pattern)){const start=m.index!+m[0].length-m[1].length,path=resolveFilePath(m[1],files,text,true);if(!path)continue;fragment.append(text.slice(end,start));const label=document.createElement('span');label.textContent=m[1];fragment.append(fileButton(label,files,path));end=start+m[1].length;matched=true;}if(matched){fragment.append(text.slice(end));n.replaceWith(fragment);}}}
