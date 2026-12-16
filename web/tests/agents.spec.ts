@@ -281,6 +281,7 @@ while True:
   await expect.poll(()=>tmux('display-message','-p','-t',target,'#{pane_current_command}')).toBe('codex');
   await expect.poll(async()=>!!(await approvalDetail()).approval?.token).toBe(true);
   const first=await approvalDetail(),second=await approvalDetail();
+  expect(first.activity.transition).toBe(first.approval.id);
   expect(first.send_available).toBe(false);expect(first.approval.choices[0].key).toBeUndefined();
   expect((await decide(first.approval.token,'99')).status).toBe(400);
   const responses=await Promise.all([decide(first.approval.token),decide(second.approval.token)]);
@@ -304,9 +305,9 @@ while True:
   const terminalRequests:string[]=[];page.on('request',r=>{if(r.url().includes('/terminal'))terminalRequests.push(r.url());});
   await page.setViewportSize({width:393,height:852});await page.goto(base);
   await expect(page.locator('.queue-card').filter({hasText:'approval-fixture'}).first()).toBeVisible({timeout:20000});
-  await page.locator('.queue-card').filter({hasText:'approval-fixture'}).first().click();
+  await page.locator('.queue-card:has([data-state=approval])').filter({hasText:'approval-fixture'}).first().click();
   const card=page.getByRole('region',{name:'Tool approval'});
-  await expect(card).toContainText('cargo test');
+  await expect(card).toContainText('cargo test',{timeout:20000});
   const button=card.getByRole('button',{name:'Yes',exact:true});await expect(button).toBeEnabled();
   await expect.poll(async()=> (await button.boundingBox())?.height || 0).toBeGreaterThanOrEqual(44);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
@@ -314,9 +315,28 @@ while True:
   await button.click();await expect.poll(()=>readFileSync(keys,'utf8')).toBe('1');
   await expect(card).toBeHidden({timeout:15000});
   expect(terminalRequests).toEqual([]);
+  // The fixture has no provider history. Inject watch membership only. All
+  // prompt data, target verification and the single key come from the real path.
+  await reset('codex','continue');
+  const observed=await approvalDetail();
+  await page.route('**/api/v1/queue',async route=>{
+    const response=await route.fetch(),snapshot=await response.json();
+    for(const h of snapshot.hosts)if(h.id==='local')for(const i of h.items)if(i.pane===target&&i.attention.instance===observed.instance)i.wake_watch='watched';
+    await route.fulfill({response,json:snapshot});
+  });
+  await page.goto(base+'/#/command');
+  await page.locator('.cmd-bar .cmd-blocked').click({timeout:20000});
+  const inbox=page.locator('.cmd-approvals');
+  await inbox.getByRole('button',{name:/approval-fixture.*codex/}).click({timeout:15000});
+  await expect(inbox.locator('pre')).toContainText('cargo test');
+  await inbox.getByRole('button',{name:/No, and tell Codex/}).click();
+  await expect.poll(()=>readFileSync(keys,'utf8')).toBe('\x1b');
+  await expect(inbox).toBeHidden({timeout:15000});
+  await page.unroute('**/api/v1/queue');
+  await page.goto(base+'/#/queue');
   // Uncertain network delivery must stay disabled through subsequent polling.
   await reset('claude','hold');await page.reload();
-  await page.locator('.queue-card').filter({hasText:'approval-fixture'}).first().click();
+  await page.locator('.queue-card:has([data-state=approval])').filter({hasText:'approval-fixture'}).first().click();
   await expect(card.getByRole('button',{name:'Yes',exact:true})).toBeEnabled();
   await page.route('**/agents/approval',r=>r.fulfill({status:502,json:{error:'Fixture delivery uncertain'}}));
   await card.getByRole('button',{name:'No',exact:true}).click();

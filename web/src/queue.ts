@@ -330,6 +330,23 @@ export class AttentionQueue {
     this.selected = id; this.openedForRead = id; this.body.dataset.detail = 'true'; this.render();
   }
   private acpTarget(host:Host,item:Item):AcpTarget{return{host:host.id,connection_revision:host.connection_revision,endpoint:item.acp!.endpoint||host.connection_revision,broker:item.acp!.broker,instance:item.acp!.instance,label:agentTitle(item),machine:host.name,path:item.project,session:item.session,window:item.window,pane:item.pane,disconnected:!!host.error||stateOf(item)==='disconnected',muted:item.attention?this.notifications.isMuted(JSON.stringify([item.attention.key,item.attention.instance])):false};}
+  private async inspectWorker(h:Host,item:Item){
+    if(item.acp)return this.acpChat.inspectPermissions(this.acpTarget(h,item),item.acp.conversation,item.activity?.transition);
+    const base='/api/v1/hosts/'+encodeURIComponent(h.id)+'/agents/';
+    const query=new URLSearchParams({session:item.session,window:item.window,pane:item.pane,connection_revision:h.connection_revision});
+    const response=await fetch(base+'conversation?'+query,{cache:'no-store',signal:AbortSignal.timeout(25000)});
+    if(!response.ok)throw Error('Unable to verify the live agent.');
+    const data:Detail=await response.json(),a=data.approval;
+    if(!data.instance||data.instance!==item.attention?.instance||data.activity?.state!=='approval'||data.activity.transition!==item.activity?.transition)
+      throw Error('This agent or prompt changed. Review the latest request.');
+    if(!a)return data.context?[{title:"Terminal excerpt",original:data.context,choices:[]}]:[];
+    if(a.submitted)throw Error('A decision has already been submitted.');
+    if(!a.token||a.id!==item.activity?.transition)throw Error('No matching approval grant. Check the agent.');
+    return [{title:a.title,original:a.context,choices:a.choices.map(choice=>({label:choice.label,send:async()=>{
+      const result=await fetch(base+'approval',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:a.token,choice:choice.id}),signal:AbortSignal.timeout(25000)});
+      if(!result.ok)throw Error((await result.json()).error||'Approval unconfirmed.');
+    }}))}];
+  }
   private observeAcp(snapshot:AcpSnapshot){const chosen=this.chosen();if(!chosen?.item.acp||chosen.item.acp.instance!==snapshot.instance)return;const before=JSON.stringify([chosen.item.activity?.state,chosen.item.activity?.reason,chosen.item.attention,chosen.item.acp.command_running,chosen.item.card?.revision]);chosen.item.acp.command_running=!!snapshot.command_running;chosen.item.token_metrics=snapshot.token_metrics;this.cardTokens.get(chosen.item.id)?.update(snapshot.token_metrics,!!chosen.h.error||stateOf(chosen.item)==='disconnected');chosen.item.activity=snapshot.activity;chosen.item.status=snapshot.activity?.state==='approval'?'attention':snapshot.activity?.state==='disconnected'?'disconnected':'live';chosen.item.attention=snapshot.read_state as ReadState;chosen.item.acp.conversation=snapshot.session_id;if(snapshot.card&&snapshot.card_instance)this.mergeCard(chosen.item,snapshot.card_instance,snapshot.card);if(before!==JSON.stringify([chosen.item.activity?.state,chosen.item.activity?.reason,chosen.item.attention,chosen.item.acp.command_running,chosen.item.card?.revision]))this.render();}
   private mergeCard(item:Item,instance:string,card:AgentCard){const key=`${item.id}/${instance}`,old=this.cardVersions.get(key);if(old&&old.revision>card.revision)item.card=old;else{item.card=card;this.cardVersions.set(key,card);}if(this.cardVersions.size>512)this.cardVersions.delete(this.cardVersions.keys().next().value!);}
   private openModeSwitch(host:Host,item:Item,restart=false){
@@ -479,6 +496,14 @@ export class AttentionQueue {
           runtime:item.runtime_seconds,fill,ticket:item.ticket_number,
           target:{host:h.id,connection:h.connection_revision,session:item.session,window:item.window,pane:item.pane,instance}}];
       }));
+      this.command.updateApprovals(hosts.flatMap(h=>h.error?[]:h.items.flatMap(item=>{
+        const instance=item.attention?.instance;
+        if(!instance||!item.wake_watch||stateOf(item)!=='approval'||item.activity?.source==='terminal_question')return [];
+        const target={host:h.id,connection:h.connection_revision,session:item.session,window:item.window,pane:item.pane,instance};
+        const label=[agentTitle(item),item.ticket_number?'CC-'+item.ticket_number:'',h.name,item.agent,item.pane].filter(Boolean).join(' · ');
+        return [{key:JSON.stringify([target,item.acp?.instance,item.acp?.conversation,item.activity?.transition,item.activity?.source,label,item.prompt]),
+          target,label,prompt:item.prompt,input:inputSource(item.activity?.source),inspect:()=>this.inspectWorker(h,item)}];
+      })));
       this.command.orbit.update(selected?stateOf(selected.item):'offline',workers,hosts,
         selected?.item.attention?.instance?{host:selected.h.id,instance:selected.item.attention.instance}:undefined);
 

@@ -1,3 +1,4 @@
+import {CommandApprovals,type ApprovalCard} from './command-approvals';
 import {CommandWakes} from "./command-wakes";
 import {CommandOrbit} from './command-orbit';
 import type {QueueTarget} from './queue';
@@ -41,6 +42,16 @@ export class CommandWorkspace {
  private anchor=document.createComment('Agents');
  private main=el('div','','cmd-main');
  readonly orbit:CommandOrbit;
+ private approvals:CommandApprovals;
+ updateApprovals(cards:ApprovalCard[]){
+  this.approvals.update(cards);this.updateCount();
+ }
+ private updateCount(){
+  const n=this.approvals.count;
+  this.toggle.textContent='Decisions · '+this.items.filter(d=>group(d)===0).length+(n?' · '+n+' blocked':'');
+  this.toggle.classList.toggle('cmd-blocked',n>0);
+  this.toggle.setAttribute('aria-label',n?'Toggle decisions · '+n+' blocked':'Toggle decisions');
+ }
  private panel=el('dialog','','cmd-panel');
  private toggle=button('Decisions',()=>this.showDecisions());
  private history=button('History',()=>this.showHistory(!this.full));
@@ -69,6 +80,7 @@ export class CommandWorkspace {
  private signature='';
  private listSignature='';
  constructor(prompts:(button:HTMLButtonElement)=>void,select:()=>void,private refreshQueue:()=>void,openAgent:(target:QueueTarget)=>void){
+  this.approvals=new CommandApprovals(target=>{this.panel.close();openAgent(target)},refreshQueue);
   this.orbit=new CommandOrbit(openAgent);
   const bar=el('div','','cmd-bar'),body=el('div','','cmd-body');
   const live=button('Live prompts',()=>prompts(live));
@@ -90,7 +102,7 @@ export class CommandWorkspace {
   this.panel.setAttribute('aria-label','Decisions');
   this.error.setAttribute('role','status');
   this.panel.append(heading,this.error,this.list,this.detail);
-  this.panel.onclose=()=>{this.main.classList.remove('reviewing');this.syncOrbit()};
+  this.panel.onclose=()=>{this.approvals.collapse();this.main.classList.remove('reviewing');this.syncOrbit()};
   this.main.append(this.orbit.element);
   body.append(bar,this.main);this.root.append(this.status,body,this.panel,this.wakes.dialog);
  }
@@ -108,6 +120,7 @@ export class CommandWorkspace {
   if(history&&bottom)history.scrollTop=history.scrollHeight;
  }
  private showDecisions(d?:Decision){
+  this.approvals.collapse();
   if(d){
    this.shelf=group(d);this.selected=d.id;this.render();
   }
@@ -215,8 +228,8 @@ export class CommandWorkspace {
   const listSignature=[this.shelf,this.selected,...this.items.map(d=>d.id+d.revision+d.status)].join('/');
   if(this.listSignature===listSignature)return;
   this.listSignature=listSignature;
-  this.toggle.textContent='Decisions · '+this.items.filter(d=>group(d)===0).length;
-  this.list.replaceChildren();
+  this.updateCount();
+  this.list.replaceChildren(this.approvals.element);
   groups.forEach((label,index)=>{
    const b=button(label+'  '+this.items.filter(d=>group(d)===index).length,()=>{
     this.shelf=index;this.selected='';this.render();
@@ -284,8 +297,9 @@ export class CommandWorkspace {
   const history=el('details');history.append(el('summary',d.actor+' · '+time(d.updated_at)+' · Revision '+d.revision));
   history.ontoggle=async()=>{
    if(!history.open||history.childElementCount>1)return;
-   try{for(const v of await read<Decision[]>('decisions/'+d.id+'/history'))
-    history.append(el('p',[time(v.updated_at),v.actor,v.status,v.answer||v.evidence||v.brief.question].join(' · ')))}
+   try{for(const v of await read<Decision[]>('decisions/'+d.id+'/history')){
+    history.append(el('p',[time(v.updated_at),v.actor,v.status,v.answer||v.evidence||v.brief.question].join(' · ')));
+   }}
    catch{history.append(el('p','History unavailable'))}
   };
   this.detail.append(history);
@@ -359,7 +373,8 @@ export class CommandWorkspace {
      }
     }
     if(updated.status!=='open'){
-     this.panel.close();this.shelf=0;this.selected='';
+     if(this.approvals.count)this.showDecisions();else this.panel.close();
+     this.shelf=0;this.selected='';
     }else this.shelf=group(updated);
    }
    this.render();

@@ -149,6 +149,18 @@
 .wake-limit input {max-width:5rem;padding:6px;border:1px solid var(--cc-border);border-radius:6px;color:inherit;background:var(--cc-bg)}
 .wake-limit small {flex-basis:100%}
 
+.cmd-bar button.cmd-blocked,.cmd-approvals small {color:var(--cc-yellow);font-weight:600}
+.cmd-bar button.cmd-blocked {border-color:var(--cc-yellow)}
+.cmd-approvals article {background:var(--cc-raised);border-left:3px solid var(--cc-yellow);border-radius:10px;margin-bottom:12px}
+.cmd-approvals article>button {display:grid;gap:4px;text-align:left;padding:14px;width:100%;background:transparent;white-space:normal;overflow-wrap:anywhere}
+.cmd-approvals article>div {padding:0 14px 14px}
+.cmd-approvals pre {white-space:pre-wrap;overflow-wrap:anywhere;padding:12px;background:var(--cc-bg);border-radius:8px;font-size:13px}
+.cmd-approvals .cmd-actions {flex-wrap:wrap}
+.cmd-approvals .cmd-actions button {white-space:normal;height:auto;min-height:44px;text-align:left}
+.cmd-butterfly[data-state=approval]:is([data-watch=watched],[data-watch=paused])::before {content:"!";position:absolute;top:-8px;right:-3px;border-radius:50%;width:18px;background:var(--cc-yellow);color:var(--cc-bg);font:bold 14px/18px system-ui;box-shadow:0 0 14px var(--cc-yellow)}
+
+.cmd-panel aside:has(.cmd-approvals:not([hidden]))>p {display:none}
+
 .agent-message.automated-turn {background:transparent;padding:4px 0;max-width:100%;min-width:0}
 .automated-turn details {margin:auto;width:fit-content;max-width:100%;color:var(--cc-muted);overflow-wrap:anywhere;font-size:13px}
 .automated-turn summary {cursor:pointer;padding:6px 10px;border-radius:10px;background:var(--cc-accent-soft);color:var(--cc-text);line-height:1.45}

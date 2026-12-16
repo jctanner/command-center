@@ -645,3 +645,59 @@ test('worker cap shows local eligibility and can change independently of watches
  await batch.fill('15');await settings.getByText('Save batch').click();
  await expect.poll(()=>writes).toEqual([{action:'set_limit',revision:4,hourly_cap:20},{action:'set_batch',revision:5,worker_batch_seconds:15}]);
 });
+
+test('watched live approvals use native and ACP guards, never coordinator decisions',async({page})=>{
+ const item={id:'worker',ticket_number:73,session:'$1',session_name:'work',window:'@89',window_name:'Worker',pane:'%1',project:'/fixture',agent:'claude',prompt:'Run this command?',context:'',status:'attention',attention:{instance:'studio'},wake_watch:'watched',activity:{state:'approval',source:'terminal_prompt',transition:'prompt1',observed_at:Date.now()/1000}};
+ const acp={...item,id:'acp',pane:'%3',window_name:'Broker',activity:{...item.activity,source:'acp_broker',transition:'cursor'},acp:{instance:'broker-start',broker:'broker',conversation:'session'}};
+ const pi={...item,id:'pi',agent:'pi',window_name:'Pi input',pane:'%4',activity:{...item.activity,source:'pi_bridge'}};
+ const posts:any[]=[];
+ let items=[item,acp,pi,{...item,id:'other',window_name:'Private',wake_watch:''}];
+ await page.route('**/api/v1/queue',r=>r.fulfill({json:{checked_at:Date.now()/1000,hosts:[{id:'local',name:'Machine',connection_revision:'rev',items}]}}));
+ await page.route('**/api/v1/hosts/local/agents/conversation?*',r=>{
+  const isPi=new URL(r.request().url()).searchParams.get('pane')==='%4';
+  return r.fulfill({json:{instance:'studio',activity:isPi?pi.activity:item.activity,approval:isPi?null:{id:'prompt1',token:'guard',title:'Run command?',context:'git push origin feature\n<em>untrusted</em>',choices:[{id:'1',label:'Yes, once'},{id:'2',label:'No'}]}}});
+ });
+ await page.route('**/api/v1/hosts/local/agents/approval',r=>{
+  posts.push(r.request().postDataJSON());items=items.filter(i=>i.id!=='worker');
+  return r.fulfill({status:409,json:{error:'Prompt changed'}});
+ });
+ await page.route('**/api/v1/hosts/local/acp/broker*',r=>{
+  if(r.request().method()==='POST'){
+   const b=r.request().postDataJSON();posts.push(b);items=items.filter(i=>i.id!=='acp');
+   return r.fulfill({json:{state:'completed',id:b.id}});
+  }
+  return r.fulfill({json:{instance:'broker-start',session_id:'session',state:'approval',activity:acp.activity,permissions:[{id:'permission',revision:'v1',tool:{path:'/tmp/test'},title:'Edit file',options:[{optionId:'deny',kind:'reject_once',name:'Deny'}]}]}});
+ });
+ await page.route('**/api/v1/decisions',r=>{
+  if(r.request().method()==='POST')posts.push('decision');
+  return r.fulfill({json:[]});
+ });
+ await page.goto(base+'/#/command');
+ const toggle=page.locator('.cmd-bar .cmd-blocked');
+ await expect(toggle).toContainText('3 blocked');
+ await toggle.click();
+ const inbox=page.locator('.cmd-approvals');
+ await expect(inbox).not.toContainText('Private');
+ await inbox.getByRole('button',{name:/Worker.*CC-73/}).click();
+ await expect(inbox.locator('pre')).toContainText('git push origin feature');
+ await expect(inbox.locator('em')).toHaveCount(0);
+ expect(posts).toEqual([]);
+ await inbox.getByText('Yes, once').click();
+ await expect(inbox).not.toContainText('Worker · CC-73');
+ expect(posts).toEqual([{token:'guard',choice:'1'}]);
+ await page.setViewportSize({width:390,height:840});
+ await inbox.getByRole('button',{name:/Broker/}).click();
+ await expect(inbox.locator('pre')).toContainText('/tmp/test');
+ expect(await inbox.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
+ await inbox.getByText('Deny (reject_once)').click();
+ await expect(inbox).not.toContainText('Broker');
+ expect(posts[1]).toEqual({action:'permission',permission:'permission',revision:'v1',option:'deny',instance:'broker-start',connection_revision:'rev',id:expect.any(String)});
+ await inbox.getByRole('button',{name:/Pi input/}).click();
+ await expect(inbox).toContainText('No verified choices');
+ items=[];
+ await page.keyboard.press('Escape');
+ await page.setViewportSize({width:1920,height:1080});
+ await page.locator('.cmd-bar').getByText('Refresh').click();
+ await expect(toggle).toHaveCount(0);
+ expect(posts).toHaveLength(2);
+});
