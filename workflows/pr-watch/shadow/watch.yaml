@@ -1,0 +1,45 @@
+# Materialized by CC. Destination literals come from the pinned CC endpoint.
+entrypoint: main
+workflows:
+  - name: main
+    steps:
+      - name: preflight
+        type: ssh_shell_exec
+        params:
+          host: __HOST__
+          __USER__
+          command: /usr/bin/python3
+          args: ["--version"]
+          command_timeout_seconds: 10
+      - name: manifest
+        type: set_fact
+        vars:
+          targets: __TARGETS__
+      - name: inspect
+        type: ssh_script_exec
+        for_each: targets
+        for_each_key: target
+        as: pr
+        concurrency: 2
+        params:
+          host: __HOST__
+          __USER__
+          interpreter: /usr/bin/python3
+          path: read.py
+          stdin: "{{ pr }}"
+          command_timeout_seconds: 30
+        register: readings
+      - name: assemble
+        type: script_exec
+        params:
+          interpreter: /usr/bin/python3
+          path: assemble.py
+          args: ["__SLOT__"]
+          stdin: "{{ readings }}"
+        register: report
+      - name: publish
+        type: write_file
+        params:
+          path: report.json
+          mode: "0600"
+          content: "{{ report.stdout }}"
