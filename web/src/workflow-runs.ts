@@ -3,7 +3,8 @@ import './workflow-runs.css';
 
 type Opinion={head?:string;verdict:string};
 type Fact={
- activity?:{gist:string;author?:string;at:number}[];
+ source?:string;
+ activity?:{key?:string;gist:string;author?:string;at:number}[];
  reviewers?:Record<string,{latest?:Opinion;opinion?:Opinion}>;
  current?:{head?:string;review_decision?:string;state?:string;checks?:string};
  exclusions?:string[];
@@ -113,7 +114,14 @@ class RunView {
    row.append(el('strong',d.target+' · CC-'+d.ticket+'   '),
     el('span',[...d.exceptions,...d.changes,...d.gaps.map(g=>'Gap: '+g)].join(' · ').replaceAll('_',' ')||'No changes'));
    for(const a of d.activity??[]){
-    row.append(el('span',new Date(a.at*1000).toLocaleString()+' · '+(a.author||'Unknown author')+' · '+a.gist,'workflow-event'));
+    const event=el('span',new Date(a.at*1000).toLocaleString()+' · '+(a.author||'Unknown author')+' · '+a.gist,'workflow-event');
+    const match=a.key?.match(/^(review|comment)\/(\d+)\/\d+$/);
+    if(match&&d.source&&/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/.test(d.source)){
+     const link=el('a','View '+match[1]);
+     link.href=d.source+(match[1]==='review'?'#pullrequestreview-':'#issuecomment-')+match[2];
+     link.target='_blank';link.rel='noopener noreferrer';event.append(' · ',link);
+    }
+    row.append(event);
    }
    if(d.current?.head){
     const info=el('details'),c=d.current;

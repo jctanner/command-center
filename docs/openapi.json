@@ -14104,6 +14104,8 @@
               "notify": {
                 "enum": ["digest", "exceptions"]
               },
+              "fallback": {"type":"string","format":"uuid","description":"Operator-reserved paused agent schedule."},
+              "sources": {"type":"object","additionalProperties":{"type":"string","format":"uri"}},
               "known": {
                 "type": "object",
                 "additionalProperties": {"type": "array", "items": {"type": "string"}}
@@ -14291,6 +14293,7 @@
                     "ticket": {
                       "type": "integer"
                     },
+                    "source": {"type":"string","format":"uri"},
                     "current": {"type": ["object", "null"], "description": "Normalized state, head, checks, review_decision, reviews, commits, comments and reported GraphQL cost. No prose."},
                     "reviewers": {"type": "object", "additionalProperties": {"type": "object", "properties": {"latest": {"type": ["object","null"]}, "opinion": {"type": ["object","null"]}}}},
                     "since": {"type": ["integer","null"]},

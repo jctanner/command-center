@@ -168,11 +168,11 @@ for(const width of [1440,390]){
   await page.setViewportSize({width,height:width===390?844:900});
   const timing={kind:'cron',expression:'5 * * * *',timezone:'America/New_York'};
   const targets=Object.fromEntries(Array.from({length:9},(_,i)=>['pr-'+(100+i),200+i]));
-  const execution={kind:'workflow',profile:'pr-watch',revision:1,notify:'exceptions',targets};
+  const execution={kind:'workflow',fallback:'fallback',profile:'pr-watch',revision:1,notify:'exceptions',targets};
   const digest=Object.entries(targets).map(([target,ticket],i)=>({target,ticket,
    changes:i===1?['head_changed']:[],exceptions:i===0?['changes_requested']:[],gaps:i===2?['reviews']:[],
    current:{state:'open',checks:'passed',head:'f3aaca89',review_decision:i?'review_required':'changes_requested'},
-   activity:i?[]:[{author:'demo',gist:'Review · approved · f3aaca8',at:active.started-500}],
+   source:'https://github.com/example/sample/pull/100',activity:i?[]:[{key:'review/42/100',author:'demo',gist:'Review · approved · f3aaca8',at:active.started-500}],
    reviewers:{demo:{latest:{verdict:'approved',head:'f3aaca89'}}}}));
   const run={...active,phase:'partial',due:active.started,ended:active.started+10,workflow:{...active.workflow,digest}};
   const fallback={id:'fallback',title,timing,enabled:false,provider:'pi',model:'GLM',host:'workstation',prompt:'Check the watched pull requests and report changes.',latest_run:{phase:'finished',close_status:'closed',due:active.started-3600}};
@@ -185,7 +185,8 @@ for(const width of [1440,390]){
   await expect(wf).toContainText('1 exception · 1 coverage gap · 1 routine');
   await expect(wf.getByRole('button',{name:/Edit|Pause|Run now|Retire|Open agent/})).toHaveCount(0);
   await expect(rows.last()).toContainText('Agent · pi');
-  await expect(rows.last()).toContainText('Paused');
+  await expect(rows.last()).toContainText('Paused fallback');
+  await expect(rows.last().getByText('Run now…')).toHaveCount(0);
   expect(await page.locator('#schedules-pane').evaluate(e=>e.scrollWidth<=e.clientWidth)).toBe(true);
   const snap=(name:string)=>page.screenshot({path:resolve('../.local/0280/'+name+'-'+width+'.png')});
   await snap('list');
@@ -194,6 +195,7 @@ for(const width of [1440,390]){
   await wf.getByRole('button',{name:'View digest'}).click();
   const view=page.locator('.workflow-view:visible');
   await expect(view).toContainText('demo · Review · approved');
+  await expect(view.getByRole('link',{name:'View review'})).toHaveAttribute('href','https://github.com/example/sample/pull/100#pullrequestreview-42');
   await view.locator('summary').first().click();
   await expect(view).toContainText('demo · approved @ f3aaca89');
   await snap('digest');

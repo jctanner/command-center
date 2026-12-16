@@ -1,4 +1,6 @@
-//! Operator-authorized one-slot shadow. No HTTP launcher or event producer.
+//! Operator-approved PR watch. Shadow and recurring manifests are mutually exclusive.
+#[path = "hourly.rs"]
+mod hourly;
 use super::*;
 use crate::config::Host;
 use anyhow::{Result as Checked, ensure};
@@ -12,11 +14,13 @@ use std::{
 use workflow_output::{Stream, WorkflowOutput};
 const REV: &str = include_str!("../../workflows/pr-watch/shadow/MARKOV_REVISION");
 const TITLE: &str = "PR watch · shadow";
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Policy {
     pub(crate) id: Uuid,
     approval: String,
+    #[serde(default)]
+    pub(crate) fallback: Option<Uuid>,
     host: String,
     endpoint: String,
     slot: i64,
@@ -26,7 +30,7 @@ pub(crate) struct Policy {
     #[serde(default)]
     known: BTreeMap<String, BTreeSet<String>>,
 }
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Target {
     target: String,
@@ -36,7 +40,14 @@ struct Target {
 }
 impl Policy {
     pub(crate) fn load() -> Checked<Option<Arc<Self>>> {
-        let Some(path) = std::env::var_os("CC_MARKOV_SHADOW") else {
+        let shadow = std::env::var_os("CC_MARKOV_SHADOW");
+        let watch = std::env::var_os("CC_MARKOV_WATCH");
+        let hourly = watch.is_some();
+        ensure!(
+            !hourly || shadow.is_none(),
+            "Configure only one Markov mode"
+        );
+        let Some(path) = watch.or(shadow) else {
             return Ok(None);
         };
         let f = fs::OpenOptions::new()
@@ -53,14 +64,21 @@ impl Policy {
         );
         let p: Self = serde_json::from_reader(f.take(16384))
             .map_err(|_| anyhow::anyhow!("Invalid shadow manifest"))?;
+        ensure!(hourly == p.fallback.is_some(), "Wrong Markov manifest mode");
         p.validate()?;
         Ok(Some(Arc::new(p)))
     }
     fn validate(&self) -> Checked<()> {
         let hash = |s: &str| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit());
         ensure!(
-            self.approval == "one-read-only-shadow"
-                && !self.id.is_nil()
+            (match self.fallback {
+                None => self.approval == "one-read-only-shadow",
+                Some(id) =>
+                    self.approval == "hourly-read-only-watch"
+                        && !id.is_nil()
+                        && id != self.id
+                        && self.slot % 3600 == 300,
+            }) && !self.id.is_nil()
                 && self.binary.is_absolute()
                 && hash(&self.sha256)
                 && hash(&self.endpoint)
@@ -101,9 +119,8 @@ impl Policy {
         );
         Ok(())
     }
-    fn claim(&self, c: &mut Connection, at: i64) -> Result<Option<Run>, ApiError> {
-        let tx = c.transaction().map_err(db)?;
-        let cfg = Schedule {
+    fn schedule(&self) -> Schedule {
+        Schedule {
             id: self.id.to_string(),
             revision: 1,
             retired: false,
@@ -121,7 +138,22 @@ impl Policy {
                 execution: Some(Execution::Workflow {
                     profile: Profile::PrWatch,
                     revision: 1,
-                    notify: Notify::Digest,
+                    notify: if self.fallback.is_some() {
+                        Notify::Exceptions
+                    } else {
+                        Notify::Digest
+                    },
+                    fallback: self.fallback,
+                    sources: self
+                        .targets
+                        .iter()
+                        .map(|t| {
+                            (
+                                t.target.clone(),
+                                format!("https://github.com/{}/pull/{}", t.repo, t.number),
+                            )
+                        })
+                        .collect(),
                     known: self.known.clone(),
                     targets: self
                         .targets
@@ -139,7 +171,11 @@ impl Policy {
                 model: None,
                 python_venv: None,
             },
-        };
+        }
+    }
+    fn claim(&self, c: &mut Connection, at: i64) -> Result<Option<Run>, ApiError> {
+        let tx = c.transaction().map_err(db)?;
+        let cfg = self.schedule();
         if at < self.slot
             || tx
                 .execute(
@@ -195,7 +231,7 @@ pub(crate) fn feed(c: &Connection, id: Uuid) -> Result<Vec<Value>, ApiError> {
     let Some(raw) = raw else { return Ok(vec![]) };
     let mut v: Value = decode(raw)?;
     v["schedule"] = json!(id);
-    v["title"] = json!(TITLE);
+    v["title"] = json!(read_schedule(c, &id.to_string())?.fields.title);
     Ok(vec![v])
 }
 pub(crate) async fn output(
@@ -292,7 +328,7 @@ impl Observer {
         run.progress.total = Some(total);
         run.progress.complete = Some(0);
         let mut output = WorkflowOutput::new(id);
-        output.push(Stream::Stdout, b"Claimed read-only shadow slot\n");
+        output.push(Stream::Stdout, b"Claimed read-only workflow slot\n");
         Self {
             run,
             id,
@@ -646,10 +682,16 @@ fn read_report(dir: &FsPath, id: Uuid, slot: i64) -> Checked<Report> {
 pub(crate) fn recover(c: &mut Connection) -> Result<(), ApiError> {
     let tx = c.transaction().map_err(db)?;
     tx.execute("UPDATE workflow_console SET output=json_set(output,'$.sealed',json('true')) WHERE json_extract(output,'$.sealed')=0",[]).map_err(db)?;
-    tx.execute("UPDATE schedule_runs SET phase='failed',data=json_set(data,'$.ended',?,'$.phase','failed','$.note','Interrupted shadow. No retry.') WHERE phase='claimed' AND json_extract(data,'$.workflow.id') IS NOT NULL",[now()]).map_err(db)?;
+    tx.execute("UPDATE schedule_runs SET phase='failed',data=json_set(data,'$.ended',?,'$.phase','failed','$.note','Interrupted workflow. No retry.') WHERE phase='claimed' AND json_extract(data,'$.workflow.id') IS NOT NULL",[now()]).map_err(db)?;
+    // A restart with no operator manifest must leave no active timer.
+    tx.execute("UPDATE schedules SET next_at=NULL,data=json_set(data,'$.enabled',json('false')) WHERE json_extract(data,'$.execution.fallback') IS NOT NULL",[]).map_err(db)?;
     tx.commit().map_err(db)
 }
 pub(crate) async fn worker(s: Arc<AppState>, p: Arc<Policy>) {
+    if p.fallback.is_some() {
+        hourly::worker(s, p).await;
+        return;
+    }
     let mut stop = s.shutdown.subscribe();
     while now() < p.slot {
         tokio::select! {_=stop.changed()=>return,_=tokio::time::sleep(Duration::from_secs(1))=>{}}
@@ -677,6 +719,10 @@ pub(crate) async fn worker(s: Arc<AppState>, p: Arc<Policy>) {
             return;
         }
     };
+    run_claim(s, p, run).await
+}
+
+async fn run_claim(s: Arc<AppState>, p: Arc<Policy>, run: Run) {
     let mut o = Observer::new(run, p.targets.len());
     if o.flush(&s, p.id, None).await.is_err() {
         return;
@@ -690,15 +736,17 @@ pub(crate) async fn worker(s: Arc<AppState>, p: Arc<Policy>) {
             }
         }
         Err(_) => {
-            o.output
-                .push(Stream::Stderr, b"Shadow stopped without verified results\n");
+            o.output.push(
+                Stream::Stderr,
+                b"Workflow stopped without verified results\n",
+            );
         }
     }
     o.run.phase = "failed".into();
     let progress = &o.run.progress;
     let code = |n: Option<i32>| n.map(|n| n.to_string()).unwrap_or_else(|| "unknown".into());
     o.run.note = format!(
-        "Shadow incomplete. Failed step {} (exit {}), CLI exit {}. No retry.",
+        "Workflow incomplete. Failed step {} (exit {}), CLI exit {}. No retry.",
         progress.failed_step.as_deref().unwrap_or("unknown"),
         code(progress.step_exit_code),
         code(progress.cli_exit_code)
@@ -715,10 +763,11 @@ pub(crate) async fn worker(s: Arc<AppState>, p: Arc<Policy>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn policy() -> Policy {
+    pub(super) fn policy() -> Policy {
         Policy {
             id: Uuid::new_v4(),
             approval: "one-read-only-shadow".into(),
+            fallback: None,
             host: "test".into(),
             endpoint: "a".repeat(64),
             slot: 1_800_000_000,

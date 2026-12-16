@@ -2,7 +2,7 @@ import {chain,openWorkflow,type WorkflowRun} from './workflow-runs';
 import type {QueueTarget} from './queue';
 type Timing={kind:'cron';expression:string;timezone:string}|{kind:'once';local:string;timezone:string};
 type Fields={title:string;timing:Timing;enabled:boolean;singleton:boolean;close_when_done:boolean;host:string;path:string;provider:string;model:string|null;python_venv:string|null;prompt:string};
-type Schedule=Fields&{execution?:{kind:'workflow';profile:string;revision:number;notify:'digest'|'exceptions';targets:Record<string,number>};id:string;revision:number;retired?:boolean;completed?:boolean;next_at:number|null;cadence?:string;latest_run?:Run|null};
+type Schedule=Fields&{execution?:{kind:'workflow';fallback?:string;sources?:Record<string,string>;profile:string;revision:number;notify:'digest'|'exceptions';targets:Record<string,number>};id:string;revision:number;retired?:boolean;completed?:boolean;next_at:number|null;cadence?:string;latest_run?:Run|null};
 type Run={workflow?:WorkflowRun['workflow'];started?:number;ended?:number;final_reply?:{text:string;truncated:boolean;native_session?:string;conversation:string};close_when_done?:boolean;close_status?:string;instance?:string;host:string;endpoint:string;due:number;manual_id?:string;phase:string;note:string;launch_id:string|null;window:string|null;pane:string|null};
 type Host={id:string;name:string};
 const el=<K extends keyof HTMLElementTagNameMap>(tag:K,text='')=>{const n=document.createElement(tag);n.textContent=text;return n;};
@@ -54,6 +54,7 @@ export class SchedulesWorkspace {
   try{
    const [items,hosts]=await Promise.all([api<Schedule[]>('schedules'),api<Host[]>('hosts')]);if(seq!==this.seq)return;this.hosts=hosts;
    this.status.textContent=items.length?'':'No schedules yet.';
+   const reserved=new Set(items.filter(i=>i.enabled).map(i=>i.execution?.fallback).filter(Boolean));
    this.list.replaceChildren(...items.sort((a,b)=>a.title.localeCompare(b.title)||Number(b.enabled)-Number(a.enabled)).map(item=>{
     const row=el('article');row.className='schedule-row';
     const identity=el('div');identity.className='schedule-identity';
@@ -69,7 +70,7 @@ export class SchedulesWorkspace {
       const targets=Object.entries(execution.targets);
       kind.append(el('span',execution.profile+' v'+execution.revision+' · '+targets.length+' target'+(targets.length===1?'':'s')));
       details.append(el('summary','Watch list'),el('p','Read only · '+(execution.notify==='exceptions'?'Exceptions wake Gordon':'Digest only')),
-       ...targets.map(([key,ticket])=>el('p',key+' · CC-'+ticket)));
+       ...targets.map(([key,ticket])=>el('p',(execution.sources?.[key]?.replace('https://github.com/','').replace('/pull/',' #')||key)+' · CC-'+ticket)));
      }else details.append(el('summary','Details'),el('p','Read-only workflow'));
     }else{
      kind.append('Agent · '+item.provider,el('span',item.model||'Default model'));
@@ -89,7 +90,8 @@ export class SchedulesWorkspace {
     actions.append(button('Run history',()=>void this.runs(item)));
     const recent=item.latest_run;
     if(recent?.workflow)actions.prepend(button('View digest',()=>view(item,recent)));
-    if(!item.retired&&!workflow){
+    if(reserved.has(item.id))actions.append(el('small','Paused fallback · managed by Markov'));
+    else if(!item.retired&&!workflow){
      const edit=button('Edit',()=>this.edit(item)),run=button('Run now…',()=>void this.change(item,'run')),retire=button('Retire…',()=>void this.change(item,'retire'));
      edit.disabled=this.pending.has(item.id);run.disabled=retire.disabled=edit.disabled||!!item.completed;
      actions.append(edit,run);

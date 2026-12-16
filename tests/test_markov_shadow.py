@@ -148,7 +148,55 @@ ssh_jump="{route[4]}"
             self.fail('shadow timed out')
         proc,url,rows=launch(False)
         self.assertEqual(rows,[])
+        # Register a future hourly slot, without running a provider or an agent.
+        origin = url.split('/api/')[0]
+        fallback = str(uuid.uuid4())
+        watch = dict(shadow, id=str(uuid.uuid4()), approval='hourly-read-only-watch',
+                     fallback=fallback, slot=int(time.time()//3600)*3600+3900)
+        entry = dict(title="Watch fixture", timing=dict(kind="cron", expression="5 * * * *",
+                     timezone="America/New_York"), enabled=False, singleton=True,
+                     host="fixture", path="/tmp", provider="pi", prompt="Fixture only")
+
+        def post(base, path, payload):
+            req = Request(base+'/api/v1/schedules'+path, data=json.dumps(payload).encode(),
+                          headers={'Content-Type':'application/json', 'Origin':base})
+            with urlopen(req,timeout=3) as result:
+                return json.load(result)
+
+        saved = post(origin, '', dict(id=fallback, entry=entry))
         stop(proc)
+        (d/'watch').write_text(json.dumps(watch))
+        (d/'watch').chmod(0o600)
+        for enabled in (True, False):
+            addr='127.0.0.1:'+str(port())
+            origin='http://'+addr
+            proc=daemon([Path(os.environ['CC_BINARY']).resolve(),'--config',d/'cc.toml',
+                         '--listen',addr,'--web-dir',ROOT/'web/dist'],
+                        **({'CC_MARKOV_WATCH':str(d/'watch')} if enabled else {}))
+            for _ in range(100):
+                self.assertIsNone(proc.poll())
+                try:
+                    with urlopen(origin+'/api/v1/schedules',timeout=3) as resp:
+                        items={s["id"]:s for s in json.load(resp)}
+                    if items.get(watch["id"],{}).get("enabled")==enabled:
+                        break
+                except OSError:
+                    pass
+                time.sleep(.05)
+            else:
+                self.fail("hourly registration/rollback timed out")
+            self.assertFalse(items[fallback]["enabled"])
+            self.assertEqual(items[watch["id"]]["next_at"],watch["slot"] if enabled else None)
+            self.assertEqual(items[watch["id"]]["execution"]["notify"],"exceptions")
+            edit=dict(id=fallback, revision=saved["revision"], entry=entry)
+            if enabled:
+                with self.assertRaises(HTTPError) as locked:
+                    post(origin, '', edit)
+                self.assertEqual(locked.exception.code,409)
+                locked.exception.close()
+            else:
+                self.assertFalse(post(origin, '', edit)["enabled"])
+            stop(proc)
         proc,url,rows=launch()
         row,=rows
         out=url+'/'+row['workflow']['id']+'/output'

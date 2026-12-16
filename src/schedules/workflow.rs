@@ -1,4 +1,4 @@
-//! Shared PR comparison and import. Only shadow can dispatch.
+//! Shared PR comparison and import. Only the pinned operator worker can dispatch.
 //! The replay owns an isolated SQLite connection, never an AppState.
 #[path = "shadow.rs"]
 pub(crate) mod shadow;
@@ -18,6 +18,10 @@ pub(super) enum Execution {
         targets: BTreeMap<String, u32>,
         #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
         known: BTreeMap<String, BTreeSet<String>>,
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        sources: BTreeMap<String, String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fallback: Option<Uuid>,
     },
 }
 #[derive(Clone, Serialize, Deserialize)]
@@ -61,6 +65,8 @@ struct Entry {
     target: String,
     ticket: u32,
     current: Option<Observation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    source: Option<String>,
     gaps: Vec<String>,
     changes: Vec<String>,
     exceptions: Vec<String>,
@@ -332,6 +338,7 @@ fn compare(
         target: target.into(),
         ticket,
         current,
+        source: None,
         gaps: vec![],
         changes: vec![],
         exceptions: vec![],
@@ -657,9 +664,13 @@ fn setup(c: &Connection, execution: Execution, first: i64) -> Result<(), ApiErro
         revision,
         targets,
         known,
+        sources,
+        fallback,
         ..
     } = &execution;
-    if *revision != 1
+    if !sources.is_empty()
+        || fallback.is_some()
+        || *revision != 1
         || targets.is_empty()
         || targets.len() > 64
         || known.iter().any(|(k, v)| {
@@ -746,6 +757,7 @@ fn import_tx(tx: &Connection, id: &str, expected: Uuid, report: Report) -> Resul
     let Some(Execution::Workflow {
         targets,
         known,
+        sources,
         notify,
         revision,
         ..
@@ -809,7 +821,7 @@ fn import_tx(tx: &Connection, id: &str, expected: Uuid, report: Report) -> Resul
         if let Some(cost) = items.get(target).and_then(|o| o.graphql_cost) {
             run.progress.query_costs.insert(target.clone(), cost);
         }
-        let row = compare(
+        let mut row = compare(
             target,
             *ticket,
             items.remove(target),
@@ -817,6 +829,7 @@ fn import_tx(tx: &Connection, id: &str, expected: Uuid, report: Report) -> Resul
             known.get(target),
             slot,
         );
+        row.source = sources.get(target).cloned();
         if row.gaps.is_empty() {
             complete += 1;
         }

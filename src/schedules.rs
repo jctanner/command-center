@@ -317,6 +317,7 @@ async fn save(
     Json(w): Json<Write>,
 ) -> Result<Json<Value>, ApiError> {
     validate(&w)?;
+    guard_fallback(&s, &w.id)?;
     let next = w.entry.timing.next(now())?;
     if w.entry.enabled && next.is_none() {
         return Err(bad("Enabled schedules need a future occurrence"));
@@ -339,10 +340,12 @@ async fn save(
     Ok(Json(out))
 }
 fn claim(c: &mut Connection, at: i64) -> Result<Option<(Schedule, Run)>, ApiError> {
+    // Recurring operator workflows have their own bounded worker.
+
     let tx = c.transaction().map_err(db)?;
     let row: Option<(String, i64)> = tx
         .query_row(
-            "SELECT data,next_at FROM schedules WHERE next_at<=? ORDER BY next_at,id LIMIT 1",
+            "SELECT data,next_at FROM schedules WHERE next_at<=? AND json_extract(data,'$.execution.fallback') IS NULL ORDER BY next_at,id LIMIT 1",
             [at],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
@@ -623,6 +626,7 @@ async fn disable_schedule(
     revision: i64,
     retire: bool,
 ) -> Result<Json<Value>, ApiError> {
+    guard_fallback(&s, &id)?;
     let v = s
         .board
         .with(move |c| {
@@ -635,6 +639,9 @@ async fn disable_schedule(
             }
             if completed_singleton(&tx, &cfg)? {
                 return Err(conflict("This one-time singleton is already complete"));
+            }
+            if cfg.fields.execution.is_some() {
+                return Err(conflict("Operator-owned workflow"));
             }
             cfg.retired = retire;
             cfg.fields.enabled = false;
@@ -652,6 +659,18 @@ async fn disable_schedule(
         .await?;
     Ok(Json(v))
 }
+fn guard_fallback(s: &AppState, id: &str) -> Result<(), ApiError> {
+    if s.shadow
+        .as_ref()
+        .and_then(|p| p.fallback)
+        .is_some_and(|v| v.to_string() == id)
+    {
+        return Err(conflict(
+            "Agent fallback reserved by Markov. Disable the operator watch before changing or launching it.",
+        ));
+    }
+    Ok(())
+}
 async fn run_now(
     State(s): State<Arc<AppState>>,
     Path(id): Path<String>,
@@ -662,6 +681,7 @@ async fn run_now(
     }
     // Serialize native start with the due worker so both check the same
     // singleton evidence and neither can pass the check concurrently.
+    guard_fallback(&s, &id)?;
     let _guard = s.schedule_dispatch.try_lock().map_err(|_| {
         conflict("A schedule is dispatching; check the original receipt or refresh")
     })?;

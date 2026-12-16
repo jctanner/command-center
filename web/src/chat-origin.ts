@@ -9,7 +9,7 @@ export function automatedRow(row:HTMLElement,{wake,sender}:Origin,text:string,wh
  const details=document.createElement('details'),summary=document.createElement('summary');
  details.open=row.querySelector('details')?.open??!wake;
  if(wake){
-  const parts=wake.events.map(e=>e.kind==='decision.answered'?e.decision+' answered':
+  const parts=wake.events.map(e=>e.kind==='workflow.exception'?'Markov watch needs review':e.kind==='decision.answered'?e.decision+' answered':
     (e.worker||'Worker')+({'approval.requested':' needs approval','worker.completed':' completed','worker.reply':' replied'}[e.kind]||' updated'));
   summary.textContent=['⚡ Command Center wake',parts.length+(parts.length===1?' event':' events'),parts.slice(0,3).join(', '),parts.length>3?'+'+(parts.length-3):'',wake.acknowledged?'Acknowledged':''].filter(Boolean).join(' · ');
   for(const event of wake.events){
