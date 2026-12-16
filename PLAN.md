@@ -8,8 +8,9 @@ Read [AGENTS.md](AGENTS.md) and the [work ledger](docs/work-ledger.md) before st
 - [Milestone 0001: maintainable project records](docs/milestones/0001-maintainable-project-records.md) — complete.
 
 ## Active work
+- [Task 0281: Mobile Command deployment](docs/tasks/done/0281-mobile-release.md) — verified on four access paths.
 - [Task 0280: CC-204 review coverage](docs/tasks/pending/0280-pr-review-coverage.md) — backlog for Markov migration.
-- [Task 0279: Mobile Command tabs](docs/tasks/done/0279-mobile-command-tabs.md) — local, awaiting review.
+- [Task 0279: Mobile Command tabs](docs/tasks/done/0279-mobile-command-tabs.md) — deployed.
 - [Task 0278: Mobile Command round two](docs/tasks/done/0278-mobile-command-round-two.md) — bottom tabs and short orbit.
 - [Task 0277: Mobile Command design](docs/tasks/done/0277-mobile-command.md) — [three options](docs/plans/0006-mobile-command.md), refined in 0278.
 - [Task 0276: Coordinator interaction recovery](docs/tasks/done/0276-acp-interaction.md) — restored live, receipt rotation and restart guards deployed.
@@ -495,7 +496,7 @@ Read [AGENTS.md](AGENTS.md) and the [work ledger](docs/work-ledger.md) before st
 - [Task 0001: adopt the ledger and repair documentation](docs/tasks/done/0001-adopt-work-ledger.md)
 
 ## Open bugs
-- [Bug 0074: Cramped mobile Command](docs/bugs/fixed/0074-mobile-command-space.md) — fixed locally.
+- [Bug 0074: Cramped mobile Command](docs/bugs/fixed/0074-mobile-command-space.md) — deployed.
 
 
 
