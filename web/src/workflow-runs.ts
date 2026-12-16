@@ -117,7 +117,7 @@ class RunView {
   try{
    if(!/^[a-z0-9_-]+$/i.test(schedule)||!/^[a-f0-9-]{36}$/i.test(workflow.id))throw Error();
    const response=await fetch('/api/v1/schedules/'+schedule+'/runs/'+workflow.id+'/output',
-    {cache:'no-store',signal:AbortSignal.any([this.controller.signal,AbortSignal.timeout(8000)])});
+    {cache:'no-store',headers:{'X-CC-Workflow-View':'1'},signal:AbortSignal.any([this.controller.signal,AbortSignal.timeout(8000)])});
    if(!response.ok)throw Error();
    const out:Output=await response.json();
    if(out.id!==workflow.id||this.controller.signal.aborted)throw Error();

@@ -21,6 +21,13 @@ QUERY = """query($owner:String!, $name:String!, $number:Int!) {
 }"""
 
 
+def provider_id(item):
+    value = item["databaseId"]
+    if type(value) is not int or value <= 0:
+        raise ValueError()
+    return value
+
+
 def revision(item):
     return int(hashlib.sha256(item["updatedAt"].encode()).hexdigest()[:15], 16) or 1
 
@@ -38,12 +45,12 @@ def normalize(target, pr):
             checks["state"], "pending")
     comments = pr["comments"]
     if not comments["pageInfo"]["hasNextPage"]:
-        row["comments"] = [dict(id=c["databaseId"], revision=revision(c)) for c in comments["nodes"]]
+        row["comments"] = [dict(id=provider_id(c), revision=revision(c)) for c in comments["nodes"]]
     reviews = pr["reviews"]
     if not reviews["pageInfo"]["hasNextPage"]:
         humans, bots = [], []
         for r in reviews["nodes"]:
-            item = dict(id=r["databaseId"], revision=revision(r), verdict=r["state"].lower())
+            item = dict(id=provider_id(r), revision=revision(r), verdict=r["state"].lower())
             if item["verdict"] not in ("approved", "changes_requested", "commented", "dismissed"):
                 return row
             if not r["author"]:

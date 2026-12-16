@@ -31,6 +31,8 @@ impl Queue {
 }
 #[derive(Clone, Serialize)]
 pub(crate) struct Snapshot {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    workflow_runs: Vec<serde_json::Value>,
     layout: Option<crate::agent_layout::Layout>,
     checked_at: u64,
     hosts: Vec<HostResult>,
@@ -207,6 +209,13 @@ pub(crate) fn prompt(text: &str) -> Option<String> {
     (choices && live).then(|| tail[question].chars().take(240).collect())
 }
 async fn hydrate(state: &AppState, mut snapshot: Snapshot) -> Snapshot {
+    if let Some(p) = state.shadow.clone() {
+        snapshot.workflow_runs = state
+            .board
+            .with(move |c| crate::schedules::shadow::feed(c, p.id))
+            .await
+            .unwrap_or_default();
+    }
     for host in &mut snapshot.hosts {
         for item in &mut host.items {
             let current = state.attention.view(&item.attention.key).await;
@@ -440,6 +449,7 @@ pub(crate) async fn snapshot(State(state): State<Arc<AppState>>) -> Json<Snapsho
         }
     })).buffer_unordered(4).collect().await;
     let snapshot = Snapshot {
+        workflow_runs: vec![],
         layout: None,
         checked_at: now(),
         hosts: results,

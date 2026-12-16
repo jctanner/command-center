@@ -51,5 +51,9 @@ class Reader(unittest.TestCase):
             self.assertNotIn('GH_TOKEN', options['env'])
             self.assertEqual(args[0], ['/test/bin/gh','api','--hostname','github.com','graphql','--input','-'])
             self.assertNotIn('mutation', json.loads(options['input'])['query'])
+            pr=snapshot()
+            pr["comments"]["nodes"]=[{"databaseId":None,"updatedAt":"time"}]
+            run.return_value.stdout = json.dumps({"data":{"repository":{"pullRequest":pr}}}).encode()
+            self.assertEqual(reader.read(request), dict(target='a', error='unavailable'))
             run.return_value.stdout = b'{"errors":[{"message":"canary"}]}'
             self.assertEqual(reader.read(request), dict(target='a', error='unavailable'))

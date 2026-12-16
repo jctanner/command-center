@@ -5764,6 +5764,99 @@
         }
       }
     },
+    "/schedules/{id}/runs/{run_id}/output": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        {
+          "name": "run_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "get": {
+        "operationId": "getShadowConsole",
+        "tags": [
+          "Schedules"
+        ],
+        "description": "Operator-gated workflow view only. No raw provider output. Coordinators must use receipt digests instead.",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-CC-Workflow-View",
+            "required": true,
+            "schema": {
+              "const": "1"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Bounded no-store output",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "sealed": {
+                      "type": "boolean"
+                    },
+                    "truncated": {
+                      "type": "boolean"
+                    },
+                    "lines": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "stream": {
+                            "enum": [
+                              "stdout",
+                              "stderr"
+                            ]
+                          },
+                          "text": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "stream",
+                          "text"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "sealed",
+                    "truncated",
+                    "lines"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Disabled or unavailable"
+          }
+        }
+      }
+    },
     "/schedules/{id}/runs/{run_id}": {
       "parameters": [
         {
@@ -7818,6 +7911,40 @@
               }
             ],
             "description": "Fresh shared presentation metadata, hydrated even for cached inventory. Null if unavailable; disable ordering writes."
+          },
+          "workflow_runs": {
+            "type": "array",
+            "items": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/ScheduleRun"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "schedule": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "started": {
+                      "type": "integer"
+                    },
+                    "sequence": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "schedule",
+                    "title",
+                    "started",
+                    "sequence"
+                  ]
+                }
+              ]
+            }
           }
         },
         "required": [
@@ -13603,7 +13730,8 @@
               "codex",
               "claude",
               "pi",
-              "goose"
+              "goose",
+              ""
             ]
           },
           "prompt": {
@@ -13666,6 +13794,36 @@
             "type": "boolean",
             "default": false,
             "description": "Only future timer launches. Save the verified final reply and wait at least ten minutes after the coordinator acknowledges its exact wake before guarded close. Manual runs are excluded."
+          },
+          "execution": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "workflow"
+              },
+              "profile": {
+                "const": "pr-watch"
+              },
+              "revision": {
+                "type": "integer"
+              },
+              "notify": {
+                "const": "digest"
+              },
+              "targets": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "integer"
+                }
+              }
+            },
+            "required": [
+              "kind",
+              "profile",
+              "revision",
+              "notify",
+              "targets"
+            ]
           }
         },
         "required": [
@@ -13720,7 +13878,8 @@
               "failed",
               "uncertain",
               "launched",
-              "finished"
+              "finished",
+              "partial"
             ]
           },
           "note": {
@@ -13767,14 +13926,38 @@
           "final_reply": {
             "type": "object",
             "description": "Latest verified Ready assistant report for a watched close-when-done timer run. Untrusted text. Compare cursor to the wake before using.",
-            "required": ["conversation","cursor","text","truncated","captured_at"],
+            "required": [
+              "conversation",
+              "cursor",
+              "text",
+              "truncated",
+              "captured_at"
+            ],
             "properties": {
-              "text": {"type":"string","maxLength":16000},
-              "truncated": {"type":"boolean"},
-              "cursor": {"type":"string"},
-              "conversation": {"type":"string"},
-              "native_session": {"type":["string","null"]},
-              "captured_at": {"type":"integer","format":"int64","description":"Unix seconds"}
+              "text": {
+                "type": "string",
+                "maxLength": 16000
+              },
+              "truncated": {
+                "type": "boolean"
+              },
+              "cursor": {
+                "type": "string"
+              },
+              "conversation": {
+                "type": "string"
+              },
+              "native_session": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "captured_at": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Unix seconds"
+              }
             }
           },
           "close_status": {
@@ -13785,6 +13968,97 @@
               "held",
               "uncertain"
             ]
+          },
+          "workflow": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "schedule_revision": {
+                "type": "integer"
+              },
+              "profile_revision": {
+                "type": "integer"
+              },
+              "digest": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "target": {
+                      "type": "string"
+                    },
+                    "ticket": {
+                      "type": "integer"
+                    },
+                    "changes": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "exceptions": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "gaps": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "target",
+                    "ticket",
+                    "changes",
+                    "exceptions",
+                    "gaps"
+                  ]
+                }
+              },
+              "event_recorded": {
+                "type": "boolean"
+              },
+              "result_sha256": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "schedule_revision",
+              "profile_revision",
+              "digest",
+              "event_recorded"
+            ]
+          },
+          "started": {
+            "type": "integer"
+          },
+          "ended": {
+            "type": "integer"
+          },
+          "sequence": {
+            "type": "integer"
+          },
+          "step": {
+            "type": "string"
+          },
+          "step_index": {
+            "type": "integer"
+          },
+          "complete": {
+            "type": "integer"
+          },
+          "total": {
+            "type": "integer"
           }
         },
         "required": [

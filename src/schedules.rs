@@ -1,6 +1,7 @@
 //! Durable schedule occurrences. Claim before launch, never replay a claimed occurrence.
 mod lifecycle;
 mod workflow;
+pub(crate) use workflow::shadow;
 pub mod workflow_output;
 use crate::{ApiError, AppState, launch};
 use axum::{
@@ -21,6 +22,8 @@ pub use workflow::replay_pr_watch;
 
 pub(crate) fn init(c: &Connection) -> rusqlite::Result<()> {
     c.execute_batch("CREATE TABLE IF NOT EXISTS schedules(id TEXT PRIMARY KEY, revision INTEGER NOT NULL, next_at INTEGER, data TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS workflow_baseline(schedule TEXT PRIMARY KEY, slot INTEGER NOT NULL, data TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS workflow_console(schedule TEXT PRIMARY KEY, run TEXT UNIQUE NOT NULL, output TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS schedule_runs(id TEXT NOT NULL, due INTEGER NOT NULL, phase TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY(id,due));
     CREATE INDEX IF NOT EXISTS schedule_launch_lookup ON schedule_runs(json_extract(data,'$.launch_id'));
     CREATE INDEX IF NOT EXISTS schedule_runs_by_time ON schedule_runs(id,CAST(json_extract(data,'$.due') AS INTEGER) DESC);
@@ -32,6 +35,10 @@ pub(crate) fn routes() -> Router<Arc<AppState>> {
         .route("/api/v1/schedules/preview", post(preview))
         .route("/api/v1/schedules/{id}/runs", get(history).post(run_now))
         .route("/api/v1/schedules/{id}/runs/{run_id}", get(manual_receipt))
+        .route(
+            "/api/v1/schedules/{id}/runs/{run_id}/output",
+            get(shadow::output),
+        )
         .route("/api/v1/schedules/{id}/retire", post(retire))
         .route("/api/v1/schedules/{id}/pause", post(pause))
 }
@@ -139,6 +146,8 @@ struct FinalReply {
 }
 #[derive(Clone, Serialize, Deserialize)]
 struct Run {
+    #[serde(flatten)]
+    progress: shadow::Progress,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     workflow: Option<workflow::Receipt>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -270,9 +279,7 @@ async fn history(
 fn validate(w: &Write) -> Result<(), ApiError> {
     let e = &w.entry;
     if e.execution.is_some() {
-        return Err(bad(
-            "Workflow schedules are offline-only. No live schedule saved.",
-        ));
+        return Err(bad("Workflow schedules cannot be saved through this API."));
     }
     if !uuid::Uuid::parse_str(&w.id).is_ok_and(|u| u.to_string() == w.id)
         || e.title.trim().is_empty()
@@ -320,6 +327,7 @@ async fn save(
         let tx=c.transaction().map_err(db)?;
         let current:Option<i64>=tx.query_row("SELECT revision FROM schedules WHERE id=? AND coalesce(json_extract(data,'$.retired'),0)=0",[&w.id],|r|r.get(0)).optional().map_err(db)?;
         if current.is_none() && tx.query_row("SELECT EXISTS(SELECT 1 FROM schedules WHERE id=?)",[&w.id],|r|r.get::<_,bool>(0)).map_err(db)? {return Err(conflict("Retired schedules cannot be edited"));}
+        if current.is_some() && read_schedule(&tx,&w.id)?.fields.execution.is_some(){return Err(conflict("Operator-owned workflow"));}
         if current!=w.revision{return Err(conflict("Schedule changed. Refresh before saving."));}
         if current.is_none() && tx.query_row("SELECT count(*)>=100 FROM schedules",[],|r|r.get::<_,bool>(0)).map_err(db)? {return Err(conflict("Schedule limit reached"));}
         let v=Schedule{id:w.id,revision:current.unwrap_or(0)+1,endpoint,retired:false,fields:w.entry};
@@ -343,7 +351,14 @@ fn claim(c: &mut Connection, at: i64) -> Result<Option<(Schedule, Run)>, ApiErro
     let Some((raw, due)) = row else {
         return Ok(None);
     };
-    let mut config: Schedule = decode(raw)?;
+    claim_occurrence(tx, decode(raw)?, due, at)
+}
+fn claim_occurrence(
+    tx: rusqlite::Transaction<'_>,
+    mut config: Schedule,
+    due: i64,
+    at: i64,
+) -> Result<Option<(Schedule, Run)>, ApiError> {
     // No catch-up storm. A delayed occurrence is recorded but never launched.
     let missed = at.saturating_sub(due) > 90;
     let next = config.fields.timing.next(at).unwrap_or(None);
@@ -352,6 +367,7 @@ fn claim(c: &mut Connection, at: i64) -> Result<Option<(Schedule, Run)>, ApiErro
         config.revision += 1;
     }
     let run = Run {
+        progress: Default::default(),
         workflow: config
             .fields
             .execution
@@ -669,6 +685,7 @@ async fn run_now(
                 return Err(conflict("Workflow dispatch is disabled"));
             }
             let run = Run {
+                progress: Default::default(),
                 workflow: None,
                 close_when_done: false,
                 close_status: None,
@@ -728,6 +745,11 @@ async fn finish(s: &Arc<AppState>, cfg: Schedule, mut run: Run) -> Result<Run, A
 pub(crate) fn worker(s: Arc<AppState>) -> tokio::task::JoinHandle<()> {
     let mut stop = s.shutdown.subscribe();
     tokio::spawn(async move {
+        if s.board.with(shadow::recover).await.is_ok()
+            && let Some(policy) = s.shadow.clone()
+        {
+            tokio::spawn(shadow::worker(s.clone(), policy));
+        }
         loop {
             if *stop.borrow() {
                 break;

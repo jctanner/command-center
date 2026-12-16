@@ -1,0 +1,170 @@
+"""Real pinned CLI, two throwaway loopback SSH servers, simulated MKV1 reader.
+The forced command never executes the requested code or opens a provider.
+"""
+import hashlib
+import json
+import os
+from pathlib import Path
+import pwd
+import socket
+import subprocess
+import tempfile
+import time
+import unittest
+from urllib.request import urlopen, Request
+from urllib.error import HTTPError
+import uuid
+
+ROOT = Path(__file__).resolve().parents[1]
+STUB = """#!/usr/bin/python3 -I
+import json, os, struct, sys, time
+from pathlib import Path
+assert 'SSH_AUTH_SOCK' not in os.environ
+cmd = os.environ['SSH_ORIGINAL_COMMAND']
+if cmd == "exec '/usr/bin/python3' '--version'":
+    print('Python 3.12')
+    sys.exit()
+assert cmd.startswith('python3') and 'MKV1' in cmd
+f = sys.stdin.buffer
+v, m, n, size = struct.unpack('>4sIII', f.read(16))
+assert v == b'MKV1' and json.loads(f.read(m))['interpreter'] == '/usr/bin/python3'
+assert b'bin/gh' in f.read(n)
+target = json.loads(f.read(size))['target']
+with Path(__file__).with_name('requests').open('a') as log:
+    print(target, file=log)
+time.sleep(1)
+def frame(k, data):
+    sys.stdout.buffer.write(struct.pack('>cI', k, len(data))+data)
+frame(b'D', b'private-canary')
+frame(b'O', json.dumps(dict(target=target, state='open', head='aabbccdd', queue=False,
+                            checks='passed', reviews=[], comments=[], bots=[])).encode())
+frame(b'X', bytes(4))
+"""
+
+
+def port():
+    with socket.socket() as s:
+        s.bind(('127.0.0.1', 0))
+        return s.getsockname()[1]
+
+
+def stop(p):
+    p.terminate()
+    p.wait(timeout=10)
+
+
+@unittest.skipUnless(os.environ.get('MARKOV_BIN') and os.environ.get('CC_BINARY'),
+                     'set MARKOV_BIN and CC_BINARY to test loopback')
+class Shadow(unittest.TestCase):
+    def test_slot(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        d = Path(tmp.name)
+        env = dict(HOME=str(d), PATH='/usr/bin:/bin', TMPDIR=str(d), SSH_AUTH_SOCK=str(d/'sock'))
+        def daemon(args, **extra):
+            proc = subprocess.Popen(args, cwd=d, env=dict(env, **extra))
+            self.addCleanup(stop, proc)
+            return proc
+        daemon(['ssh-agent','-D','-a',d/'sock'])
+        for name in ('client','target','relay'):
+            subprocess.run(['ssh-keygen','-q','-t','ed25519','-N','','-f',d/name], check=True)
+        subprocess.run(['ssh-add',d/'client'], env=env, check=True)
+        (d/'stub').write_text(STUB)
+        (d/'stub').chmod(0o700)
+        pins = ''
+        config = ''
+        for name in ('target','relay'):
+            n = port()
+            forwarding = 'AllowTcpForwarding no' if name=='target' else f'AllowTcpForwarding local\nPermitOpen 127.0.0.1:{target_port}'
+            if name=='target':
+                target_port=n
+            (d/name).with_suffix('.conf').write_text(f"""ListenAddress 127.0.0.1
+Port {n}
+HostKey {d}/{name}
+PidFile {d}/{name}.pid
+AuthorizedKeysFile {d}/client.pub
+StrictModes no
+AuthenticationMethods publickey
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+UsePAM no
+PermitUserRC no
+AllowAgentForwarding no
+X11Forwarding no
+PermitTTY no
+ForceCommand {d}/stub
+{forwarding}
+""")
+            daemon(['/usr/sbin/sshd','-D','-e','-f',d/(name+'.conf')])
+            pins+=f'[127.0.0.1]:{n} '+(d/(name+'.pub')).read_text()
+            config+=f'Host {name}\n HostName 127.0.0.1\n Port {n}\n UserKnownHostsFile {d}/pins\n'
+        (d/'pins').write_text(pins)
+        (d/'ssh.conf').write_text(config)
+        user=pwd.getpwuid(os.getuid()).pw_name
+        route=['fixture',user+'@target',None,str(d/'ssh.conf'),user+'@relay']
+        (d/'cc.toml').write_text(f'''[[hosts]]
+id="fixture"
+name="Loopback"
+ssh="{route[1]}"
+ssh_config="{route[3]}"
+ssh_jump="{route[4]}"
+''')
+        binary=Path(os.environ['MARKOV_BIN']).resolve()
+        shadow=dict(id=str(uuid.uuid4()),approval='one-read-only-shadow',host='fixture',
+                    slot=int(time.time()//60)*60, binary=str(binary),
+                    endpoint=hashlib.sha256(json.dumps(route,separators=(',',':')).encode()).hexdigest(),
+                    sha256=hashlib.sha256(binary.read_bytes()).hexdigest(),
+                    targets=[dict(target='pr-'+str(i),repo='fixture/demo',number=i,ticket=i) for i in (1,2)])
+        observed=[]
+        def launch(enabled=True):
+            (d/'policy').write_text(json.dumps(shadow))
+            (d/'policy').chmod(0o600)
+            addr='127.0.0.1:'+str(port())
+            args=[Path(os.environ['CC_BINARY']).resolve(),'--config',d/'cc.toml','--listen',addr,
+                  '--web-dir',ROOT/'web/dist']
+            proc=daemon(args,**({'CC_MARKOV_SHADOW':str(d/'policy')} if enabled else {}))
+            url='http://'+addr+'/api/v1/schedules/'+shadow['id']+'/runs'
+            for _ in range(200):
+                self.assertIsNone(proc.poll())
+                try:
+                    with urlopen(url,timeout=3) as r:
+                        rows=json.load(r)
+                except OSError:
+                    time.sleep(.05)
+                    continue
+                if not enabled or (rows and rows[0]['phase']!='claimed'):
+                    return proc,url,rows
+                if rows and rows[0].get('step')=='inspect' and not observed:
+                    log=url+'/'+rows[0]['workflow']['id']+'/output'
+                    with urlopen(Request(log,headers={'X-CC-Workflow-View':'1'})) as r:
+                        observed.append(json.load(r))
+                time.sleep(.1)
+            self.fail('shadow timed out')
+        proc,url,rows=launch(False)
+        self.assertEqual(rows,[])
+        stop(proc)
+        proc,url,rows=launch()
+        row,=rows
+        out=url+'/'+row['workflow']['id']+'/output'
+        with self.assertRaises(HTTPError) as missing:
+            urlopen(out)
+        self.assertEqual(missing.exception.code,404)
+        missing.exception.close()
+        with urlopen(Request(out,headers={'X-CC-Workflow-View':'1'})) as r:
+            data=json.load(r)
+        self.assertEqual(row['phase'],'finished',(row,data))
+        self.assertTrue(observed and not observed[0]['sealed'])
+        self.assertIn('Started inspect', str(observed))
+        self.assertEqual(row['complete'],2)
+        self.assertFalse(row['workflow']['event_recorded'])
+        self.assertTrue(data['sealed'])
+        self.assertNotIn('private-canary',str((row,data)))
+        stop(proc)
+        proc,_,again=launch()
+        self.assertEqual(rows,again)
+        stop(proc)
+        (d/'pins').write_text(pins.replace((d/'target.pub').read_text(),(d/'relay.pub').read_text()))
+        shadow.update(id=str(uuid.uuid4()),slot=int(time.time()//60)*60)
+        proc,_,bad=launch()
+        self.assertEqual(bad[0]['phase'],'failed')
+        self.assertEqual(sorted((d/'requests').read_text().splitlines()),['pr-1','pr-2'])

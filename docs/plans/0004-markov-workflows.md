@@ -2,7 +2,7 @@
 
 **Offline phase approved · five original choices settled.** 2026-12-15. [Task 0265](../tasks/done/0265-markov-workflows.md). No schedule changes, new access or execution authorized by this note.
 
-**The goal is complete, repeatable coverage with fewer interruptions.** Every hour, account for each of the 12 watched pull requests. Show what changed, what stayed the same and what could not be checked. A quiet hour should leave a receipt without interrupting anyone.
+**The goal is complete, repeatable coverage with fewer interruptions.** Every hour, account for each watched pull request. Show what changed, what stayed the same and what could not be checked. A quiet hour should leave a receipt without interrupting anyone.
 
 jtanner chose **one short Markov run per hour on CC’s timer** (option A) and **interruptions only for judgment calls**. Routine changes go into a digest. Run Markov locally on p15, with individual provider reads over CC’s existing SSH route on rhlaptop. Start with offline tests. A GitHub shadow comparison needs separate human approval. One-time workflows check and propose only. Only an agent may perform a mutation after jtanner decides. Command Center (CC) owns the timer, last good observations and notification policy. Markov runs a reviewed sequence of checks and exits. Gordon, the designated coordinator, reads only changes that need interpretation. You decide whether anyone should take action.
 
@@ -58,7 +58,7 @@ CC validates allowed target IDs, schema, bounds, expected heads where relevant, 
 
 ## 4. Pilot the hourly watcher
 
-The schedule and local prompt agreed at review time. **All 12 watched items are GitHub PRs.** The prompt names the `glab` wrapper, but no GitLab merge request is on the list. GitLab is optional future support. Its login status has no bearing on this pilot.
+The schedule and local prompt agreed at review time. **All 12 items in the original list were GitHub PRs.** The prompt names the `glab` wrapper, but no GitLab merge request is on the list. GitLab is optional future support. Its login status has no bearing on this pilot.
 
 **Workflow sketch.** Read a reviewed manifest of stable target IDs, owner tickets and predicates. Use a keyed for_each over targets. Each remote query uses an approved read operation for a typed target ID. Local script_exec steps normalize synthetic facts in phase 1. Return bounded, typed errors for expected provider failures so a failed read for one repository cannot abort the remaining checks. Validate and assemble results, assert every requested item is accounted for, then write the normalized result. No Claude, Codex or pi step. No agent prompt. No arbitrary commands in the manifest.
 
@@ -114,10 +114,10 @@ This is a gross estimate for visible worker text. Tool outputs, instructions, ca
 | **Decided** · Who supervises the run? | CC starts one bounded CLI process per hourly slot. | A separate supervisor could survive CC restarts but adds lifecycle management. CC will reconcile the local receipt on restart. | 02 |
 | **Decided** · Where should the job run? | Run Markov on p15. Use SSH for individual queries on rhlaptop. | Remote execution of the entire workflow would require remote supervision and result recovery. | 02 |
 | **Decided** · What should interrupt you? | **Exceptions only.** Send routine changes to the digest. Wake Gordon only for judgment calls. | All changes increases token use. Digest only minimizes interruptions but may delay objections. | 03 |
-| **Decided** · How far should we go first? | **Compare all 12 GitHub PRs after offline validation and explicit authorization.** Keep the existing schedule in charge. | Stop after offline fixtures. This avoids live access but leaves actual coverage unverified. | 04 |
+| **Decided** · How far should we go first? | **Compare the approved GitHub watch list after offline validation and explicit authorization.** Keep the existing schedule in charge. | Stop after offline fixtures. This avoids live access but leaves actual coverage unverified. | 04 |
 | **Decided** · Should one-time checks ever act? | **Check and propose only.** An agent may post, comment or merge only after jtanner decides. The workflow never mutates. | Leave one-time jobs with agents for now, or design a separate human-confirmed executor later. Neither authorizes unattended writes. | 03 |
 
-Keep existing schedules unchanged. [Offline replay](../tasks/done/0266-offline-pr-watch.md) uses only synthetic data. The SSH specification is settled. The UI is implemented for isolated fixtures. Live workflow dispatch, output serving and shadow runs remain disabled.
+Keep existing schedules unchanged. [Offline replay](../tasks/done/0266-offline-pr-watch.md) uses only synthetic data. The SSH specification is settled. The [one-slot shadow](../reference/schedules.md#one-slot-markov-shadow) uses the same UI as the fixtures. Dispatch and console serving remain disabled by default. The first shadow is a baseline only. On interruption, preserve the failed receipt and never replay.
 
 ## 7. Follow a workflow alongside agents (offline preview)
 
@@ -141,4 +141,4 @@ Advance the lit node only on observed step changes. It indicates activity, not a
 
 ## 8. Ownership
 
-Gordon launches a separate agent on p15 to implement the settled [SSH step brief](0005-markov-step-connections.md) and open a PR in vokramd/markov. CC-dev owns the brief and later CC integration. This does not authorize live provider reads, shadow comparison or UI implementation.
+Markov PR #9 implemented the [SSH step brief](0005-markov-step-connections.md). CC-dev pinned merge 63759e9. The active list on December 16 at schedule revision 16 contains ten PRs. A first comparison would use ten fixed GraphQL queries, estimated at ten points, subject to provider accounting. No live comparison is authorized by this plan.

@@ -46,12 +46,33 @@ Agents groups live runs by schedule UUID. Expand a group to select a particular 
 
 ## Offline workflow replay
 
-[PR watch](../../workflows/pr-watch/README.md) exercises a second schedule execution kind in an isolated database. Live HTTP save, Run now and agent dispatch reject workflows. Existing agent entries omit execution and have unchanged behavior. No live workflow route, timer, event delivery or UI is enabled. [Plan 0004](../plans/0004-markov-workflows.md) separates the proposed live contract from this fixture-only implementation.
+[PR watch](../../workflows/pr-watch/README.md) exercises a second schedule execution kind in an isolated database. Live HTTP save, Run now and agent dispatch reject workflows. Existing agent entries omit execution and have unchanged behavior. The replay cannot turn on the separately gated [shadow](#one-slot-markov-shadow).
 
-### Workflow card and output contract (offline only)
+## One-slot Markov shadow
 
-The Playwright fixture adds workflow_runs beside hosts on a queue snapshot. Each entry identifies schedule, title, workflow.id, started and optional ended (Unix seconds), phase, monotone sequence, observed step and step_index, complete and total targets, previous outcome and the replay digest. The fixture projects the last result and supplies synthetic in-flight events. A future publisher must retain terminal observations long enough to cover the queue refresh interval and exit transition. The same completion time drives both surfaces. Ordinary completion starts a 2.5-second fade immediately. An exception holds for 30 seconds before fading. Reduced motion removes the fade. A viewer already open stays readable.
+Off by default. [Plan 0004](../plans/0004-markov-workflows.md) requires jtanner’s explicit approval for each live comparison. Keep the production watcher in charge. Use a separate instance with private temporary state, a loopback listener and the approved CC host definition. Never copy the production database, enable this in the normal restart helper or pass an approval to unrelated test processes.
 
-Only the open viewer requests an output snapshot every 750 ms until sealed or capped. Playwright intercepts the proposed GET /api/v1/schedules/{schedule}/runs/{run}/output exclusively in the isolated browser. No production endpoint exists. Reopening a receipt in Schedules reads the same run UUID. Never include output in queue metadata, the shared receipt JSON, prompts, decisions, telemetry or wake events.
+Only after approval, the operator supplies CC_MARKOV_SHADOW as the path to an owner-only regular JSON file under 16 KiB at startup. This is operator access, equivalent to choosing a CC binary. The literal approval field guards against mistakes and cannot prove human consent. No browser or coordinator write API can create a workflow. Do not store credentials in this manifest.
 
-The offline Rust collector accepts stdin frames with stream (stdout or stderr) and text. It buffers incomplete lines by channel, redacts likely credentials and key blocks before serialization, and atomically stores private UUID-specific files alongside replay evidence. Limits are 32 KiB combined text, 400 lines and 4 KiB per line. On overflow the rest is omitted. The UI checks again and inserts only plain text. The test directory and its output expire together. Before production, require human-only access distinct from coordinator APIs, enforce receipt-linked deletion, capture only safe step fields and keep secrets out of workflow output at source. Pattern matching cannot detect every secret.
+| Field | Required value |
+| --- | --- |
+| approval | one-read-only-shadow |
+| id | New schedule UUID, used once in that database |
+| slot | Approved Unix second at a UTC minute boundary. More than 90 seconds late records a miss |
+| host, endpoint | CC machine ID and its reviewed endpoint fingerprint from attention scope, including SSH config path and jump. Recheck the underlying trusted SSH files separately |
+| binary, sha256 | Absolute regular executable path and its lowercase SHA-256. CC stages a private copy and checks clean Go build metadata with /usr/bin/go against shadow/MARKOV_REVISION |
+| targets | 1–12 objects with unique ASCII target ID, repo (owner/name), positive PR number and ticket number. Duplicate repo/PR pairs are rejected |
+
+At the slot, CC inserts an independent one-time schedule and claims its UUID transactionally. Existing IDs cannot launch. The CLI gets a 240-second deadline and a private working directory. CC passes its SSH config and jump into Markov’s ssh -G lookup. Markov verifies host pins and uses the existing agent without forwarding. One remote Python version check precedes two-way concurrent PR reads via the remote user’s ~/bin/gh. Only the wrapper handles credentials. Its login can write, so the reviewed, embedded fixed GraphQL query and immutable workflow are essential. No comments, merges, wakes, cards or automatic retries.
+
+One query per target reads current state, head, aggregate checks, queue membership, and up to 100 reviews and 100 comments. IDs and edit versions replace prose. Pagination, unavailable checks and uncertain bot verdicts leave gaps. This is a first snapshot per UUID. It cannot answer who objected, judge a comment or reconstruct earlier changes. Compare the normalized digest with the ordinary watcher at matching heads.
+
+Import requires a successful CLI exit, exactly one completed root with the claimed UUID, a matching slot, known targets and a validated bounded report. The digest, result hash, baseline and sealed console commit together. A restart marks interrupted claims failed without retry. The private directory is temporary and an abrupt process loss can leave files for local cleanup. Do not infer success from a progress event.
+
+### Workflow card and output contract
+
+An enabled shadow adds workflow_runs beside hosts on a queue snapshot. Each entry identifies schedule, title, workflow.id, started and optional ended (Unix seconds), phase, monotone sequence, observed step and step_index, complete and total targets, previous outcome and the replay digest. The fixture projects the last result and supplies synthetic in-flight events. CC retains terminal observations in queue responses for 40 seconds. The same completion time drives both surfaces. Ordinary completion starts a 2.5-second fade immediately. An exception holds for 30 seconds before fading. Reduced motion removes the fade. A viewer already open stays readable.
+
+Only the open viewer requests an output snapshot every 750 ms until sealed or capped. GET /api/v1/schedules/{schedule}/runs/{run}/output requires X-CC-Workflow-View equal to 1 and the enabled UUID pair. Responses are no-store. This header signals viewer intent only. Because it cannot authenticate a human separately, CC stores and serves only fixed status lines and counts, never raw CLI or provider output. The console lives alongside its schedule in the isolated database. Reopening a receipt in Schedules reads the same run UUID. Never include output in queue metadata, the shared receipt JSON, prompts, decisions, telemetry or wake events.
+
+The offline Rust collector accepts stdin frames with stream (stdout or stderr) and text. It buffers incomplete lines by channel, redacts likely credentials and key blocks before serialization, and atomically stores private UUID-specific files alongside replay evidence. Limits are 32 KiB combined text, 400 lines and 4 KiB per line. On overflow the rest is omitted. The UI checks again and inserts only plain text. The test directory and its output expire together. Require independent human authentication before ever considering raw output. Pattern matching cannot detect every secret.

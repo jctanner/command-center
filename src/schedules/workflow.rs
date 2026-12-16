@@ -1,5 +1,7 @@
-//! Offline PR watcher. No host transport, workflow subprocess, or HTTP importer.
+//! Shared PR comparison and import. Only shadow can dispatch.
 //! The replay owns an isolated SQLite connection, never an AppState.
+#[path = "shadow.rs"]
+pub(crate) mod shadow;
 use super::*;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -396,7 +398,6 @@ fn setup(c: &Connection, execution: Execution, first: i64) -> Result<(), ApiErro
     init(c).map_err(db)?;
     crate::signals::init(c).map_err(db)?;
     crate::wakes::init(c).map_err(db)?;
-    c.execute_batch("CREATE TABLE workflow_baseline(schedule TEXT PRIMARY KEY, slot INTEGER NOT NULL, data TEXT NOT NULL)").map_err(db)?;
     let cfg = Schedule {
         id: OFFLINE_ID.into(),
         endpoint: "offline".into(),
@@ -445,9 +446,15 @@ fn parse(bytes: &[u8]) -> Result<Report, ApiError> {
 }
 
 fn import(c: &mut Connection, id: &str, expected: Uuid, report: Report) -> Result<Run, ApiError> {
-    let slot = report.slot;
     let tx = c.transaction().map_err(db)?;
-    let cfg = read_schedule(&tx, id)?;
+    let result = import_tx(&tx, id, expected, report)?;
+    tx.commit().map_err(db)?;
+    Ok(result)
+}
+
+fn import_tx(tx: &Connection, id: &str, expected: Uuid, report: Report) -> Result<Run, ApiError> {
+    let slot = report.slot;
+    let cfg = read_schedule(tx, id)?;
     let Some(Execution::Workflow {
         targets,
         notify,
@@ -532,7 +539,7 @@ fn import(c: &mut Connection, id: &str, expected: Uuid, report: Report) -> Resul
     .map_err(db)?;
     if *notify == Notify::Exceptions && !exceptions.is_empty() {
         receipt.event_recorded =
-            crate::wakes::workflow_exception(&tx, id, slot, expected, Value::Array(exceptions))?;
+            crate::wakes::workflow_exception(tx, id, slot, expected, Value::Array(exceptions))?;
     }
     receipt.result_sha256 = Some(hash);
     run.phase = if complete == targets.len() {
@@ -541,6 +548,10 @@ fn import(c: &mut Connection, id: &str, expected: Uuid, report: Report) -> Resul
         "partial"
     }
     .into();
+    if run.progress.started.is_some() {
+        run.progress.ended = Some(now());
+        run.progress.sequence += 1;
+    }
     run.note = format!("{complete}/{} targets complete", targets.len());
     if tx
         .execute(
@@ -552,7 +563,6 @@ fn import(c: &mut Connection, id: &str, expected: Uuid, report: Report) -> Resul
     {
         return Err(conflict("Workflow claim changed"));
     }
-    tx.commit().map_err(db)?;
     Ok(run)
 }
 

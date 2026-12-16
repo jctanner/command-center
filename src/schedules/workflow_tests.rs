@@ -157,7 +157,7 @@ fn missed_claim_is_not_importable_and_http_save_is_blocked() {
         })
         .unwrap_err()
         .1
-        .contains("offline")
+        .contains("cannot be saved through this API")
     );
     assert!(claim(&mut c, FIRST + 91).unwrap().is_none());
     let missed: Run = read_rows(&c, "SELECT data FROM schedule_runs", [])
