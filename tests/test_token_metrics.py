@@ -21,6 +21,28 @@ class Usage(unittest.TestCase):
   while not chunk['complete']:
    chunk=self.collect(cursor=chunk['cursor']);self.assertGreater(chunk['cursor']['offset'],last);last=chunk['cursor']['offset'];seen+=len(chunk['records']);self.assertLessEqual(len(chunk['records']),256)
   self.assertEqual(seen,800)
+ def test_quota_projected_without_session_or_prompt(self):
+  self.write(dict(type='event_msg',timestamp='2026-01-01T00:00:00Z',payload=dict(type='token_count',rate_limits=dict(limit_id='codex',private='SECRET',primary=dict(used_percent=21.5,window_minutes=10080,resets_at=1780000000),secondary=dict(used_percent=101,window_minutes=300)))))
+  data=self.collect('codex')
+  self.assertEqual(len(data['windows']),1);self.assertNotIn('SECRET',json.dumps(data))
+  self.assertEqual(data['windows'][0]['minutes'],10080)
+  spec=importlib.util.spec_from_file_location('capacity',Path(__file__).parents[1]/'src/capacity_remote.py')
+  probe=importlib.util.module_from_spec(spec);spec.loader.exec_module(probe)
+  usage=dict(session='SECRET',rate_limits=dict(five_hour=dict(utilization=0.5,resets_at='2026-01-02T00:00:00Z'),seven_day=dict(utilization=-5),seven_day_cowork=dict(utilization=8),other=dict(utilization=20)))
+  result=probe.extract(['garbage',json.dumps(dict(type='control_response',response=dict(request_id='cc_probe',subtype='success',response=usage)))])
+  self.assertNotIn('SECRET',json.dumps(result));self.assertEqual([w['pool'] for w in result],['five_hour','seven_day_cowork']);self.assertEqual(result[0]['used_percent'],0.5)
+ def test_codex_independent_quota_windows_survive_partial_updates(self):
+  def report(hour,primary,secondary=None,limit_id='codex'):
+   return dict(type='event_msg',timestamp=f'2026-01-01T0{hour}:00:00Z',payload=dict(type='token_count',rate_limits=dict(limit_id=limit_id,primary=primary,secondary=secondary)))
+  short=dict(used_percent=12,window_minutes=300)
+  weekly=dict(used_percent=36,window_minutes=10080)
+  self.write(report(1,short,weekly),report(2,dict(weekly,used_percent=42)),report(3,short,limit_id='other'))
+  windows={w['minutes']:w for w in self.collect('codex')['windows']}
+  self.assertEqual(set(windows),{300,10080})
+  self.assertEqual(windows[10080]['used_percent'],42)
+  self.assertEqual(windows[10080]['at']-windows[300]['at'],3600)
+  self.write(report(1,dict(short,window_minutes=240),weekly))
+  self.assertEqual({w['minutes'] for w in self.collect('codex')['windows']},{240,10080})
  def test_codex_uses_latest_native_cumulative_not_sum_of_snapshots(self):
   def event(total):return dict(type='event_msg',timestamp='2026-01-01T00:00:00Z',payload=dict(type='token_count',info=dict(total_token_usage=dict(input_tokens=total,cached_input_tokens=total-5,output_tokens=10,reasoning_output_tokens=3,total_tokens=total+10),last_token_usage=dict(input_tokens=100,output_tokens=10,total_tokens=110),model_context_window=400000)))
   self.write(event(1000),event(2000));data=self.collect('codex');self.assertEqual(data['snapshot']['input'],2000);self.assertEqual(data['snapshot']['total'],2010);self.assertEqual(data['context'],dict(used=110,window=400000));self.assertEqual(self.collect('codex',data['cursor'])['bytes_read'],0)

@@ -18,6 +18,7 @@ mod images;
 
 pub(crate) fn init(db: &Connection) -> rusqlite::Result<()> {
     crate::wakes::init(db)?;
+    crate::capacity::init(db)?;
     db.execute_batch("CREATE TABLE IF NOT EXISTS command_decisions(
  id TEXT PRIMARY KEY, topic TEXT UNIQUE NOT NULL, data TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS command_images(decision TEXT NOT NULL,sha256 TEXT NOT NULL,png BLOB NOT NULL,thumb BLOB NOT NULL,PRIMARY KEY(decision,sha256));

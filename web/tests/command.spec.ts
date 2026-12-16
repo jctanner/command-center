@@ -707,6 +707,30 @@ test('watched live approvals use native and ACP guards, never coordinator decisi
  expect(posts).toHaveLength(2);
 });
 
+test('Capacity groups only labelled accounts and ignores old or reset readings',async({page})=>{
+ const at=Math.floor(Date.now()/1000),writes:unknown[]=[];
+ const source=(machine:string,used:number,age:number,reset=600)=>({machine,key:machine,revision:4,alias:'Home',provider:'claude',agents:[{name:'worker-'+machine,state:'ready',transport:'ACP'}],windows:[{pool:'five_hour',minutes:300,at:at-age,resets_at:at+reset,used_percent:used}]});
+ await page.route('**/api/v1/command/capacity',r=>{
+  if(r.request().method()==='POST'){writes.push(r.request().postDataJSON());return r.fulfill({json:{saved:true}})}
+  return r.fulfill({json:{at,sources:[source('alpha',96,155),source('beta',88,30),{...source('old',100,3601),alias:''},{...source('reset',100,59,-3),alias:''}]}});
+ });
+ await page.goto(base+'/#/command');
+ for(const width of [1440,390]){
+  await page.setViewportSize({width,height:846});
+  const button=page.getByRole('button',{name:'Capacity · 12%'});
+  await expect(button).toHaveAttribute('data-level','low');await button.click();
+  const panel=page.getByRole('dialog',{name:'Provider capacity'});
+  await expect(panel.locator('article')).toHaveCount(3);await expect(panel.getByText('5h · Unknown · stale')).toHaveCount(2);
+  await expect(panel.getByText('worker-beta · ready')).toBeVisible();
+  expect(await panel.evaluate(e=>e.scrollWidth<=e.clientWidth)).toBe(true);
+  await panel.getByText('Close').click();
+ }
+ await page.goto(base+'/#/settings');await page.locator('#settings-providers-tab').click();
+ await page.getByLabel('Claude · beta').fill('Shared');await page.locator('.provider-settings form').nth(1).getByText('Save').click();
+ await expect(page.locator('.provider-settings')).toContainText('Saved');
+ expect(writes).toEqual([{key:'beta',revision:4,alias:'Shared'}]);
+});
+
 test('scheduled windows share a group and an orbit while preserving individual attention targets',async({page})=>{
  const item=(n:number,state:string)=>({session:'$'+n,session_name:'s'+n,window:'@'+n,pane:'%'+n,id:'a'+n,project:'/test',window_name:'Watch',agent:'pi',status:'live',context:'',prompt:'',activity:{state,source:'pi_bridge',observed_at:Date.now()/1000},attention:{instance:'run-'+n},schedule:{id:'same',title:'Hourly watcher',due:100*n,launch:'launch'+n}});
  const peer={...item(4,'ready'),schedule:undefined};
@@ -723,4 +747,127 @@ test('scheduled windows share a group and an orbit while preserving individual a
  const group=page.locator('.cmd-butterfly[data-name="3 runs · Hourly watcher"]');
  await expect(group).toHaveAttribute('data-waiting','true');
  await group.click();await expect(page.locator('.queue-card.selected')).toHaveAttribute('data-agent-id','a1');
+});
+
+test('capacity strip beside Gordon keeps the input centered and collapses on phones',async({page})=>{
+ const at=Math.floor(Date.now()/1000);
+ const source=(provider:string,limits:number[][])=>({provider,key:provider,alias:'',machine:'Fixture',agents:[{name:'Worker',model:provider==='pi/example'?'example/glm-5':'test',state:'ready'}],windows:limits.map(([minutes,left,age=0])=>({pool:provider,minutes,at:at-age,used_percent:100-left,resets_at:at+4500}))});
+ const sources=[source('claude',[[300,28],[10080,92]]),source('codex',[[10080,82]]),source('pi/example',[]),source('pi/unknown',[])];
+ await page.route('**/api/v1/command/capacity',r=>r.fulfill({json:{at,sources}}));
+ const items=['CC-coordinator.pi','CC-73','Review','Research','Build','Docs'].map((name,n)=>({session:'$0',window:'@'+n,pane:'%'+n,id:'item'+n,project:'/fixture',window_name:name,agent:'pi',status:'live',context:'',prompt:'',activity:{state:n===2?'working':'ready',source:'pi_bridge',observed_at:at},attention:{instance:'fixture-'+n}}));
+ await page.route('**/api/v1/queue',r=>r.fulfill({json:{hosts:[{id:'fixture',name:'Machine',connection_revision:'rev',items}]}}));
+ await page.route('**/agents/conversation?*',r=>r.fulfill({json:{instance:'fixture-0',provider:'pi',context:'',conversations:[],messages:[{id:'1',role:'assistant',text:'I reviewed the release checklist. The build passed and the preview is ready.'}],association:'process',selected:'fixture',send_available:true,message_token:'test'}}));
+ await page.route('**/api/v1/decisions',r=>r.fulfill({json:[]}));
+ await page.goto(base+'/#/command');
+ const input=page.locator('#command-pane .composer-input');
+ await expect(input).toBeVisible();
+ for(const [width,height] of [[1920,1080],[393,852]]){
+  await page.setViewportSize({width,height});
+  await page.waitForTimeout(450);
+  const box=(await input.boundingBox())!;
+  const strip=page.locator('.capacity-strip'),cells=strip.locator('.capacity-cell:visible');
+  await expect(cells).toHaveCount(width===1920?3:1);
+  const bounds=(await strip.boundingBox())!;
+  expect(bounds.x+bounds.width).toBeLessThanOrEqual(box.x);
+  expect(Math.abs(bounds.y+bounds.height-box.y-box.height)).toBeLessThan(8);
+  expect(await strip.evaluate(e=>e.scrollWidth-e.clientWidth)).toBeLessThanOrEqual(1);
+  const tight=cells.filter({hasText:'Claude 5h'});
+  await expect(tight).toHaveAttribute('data-level','watch');
+  await expect(tight).toHaveAttribute('title',/in 75m/);
+  await expect(tight.locator('.capacity-track span')).toHaveAttribute('style',/28%/);
+  if(width===1920){
+   expect(box.width).toBe(800);expect(box.x).toBe(560);expect(box.y).toBe(1010);
+   const tracks=await cells.locator('.capacity-track').evaluateAll(nodes=>nodes.map(n=>n.getBoundingClientRect().toJSON()));
+   for(const [i,track] of tracks.entries()){
+    expect(track.x).toBe(tracks[0].x);
+    expect(track.width).toBeGreaterThan(90);
+    if(i)expect(track.y).toBeGreaterThan(tracks[i-1].bottom);
+   }
+   await expect(cells).toHaveText(['Claude 5h28%','Claude wk92%','Codex wk82%']);
+  }else expect(box.width).toBeGreaterThan(275);
+  await page.setViewportSize({width,height:width===1920?2160:height});
+  await page.getByRole('button',{name:'Pulse',exact:true}).click();
+  const pulse=page.locator('.pulse');
+  await expect(pulse.locator('canvas')).toHaveCount(5);
+  await expect(cells).toHaveCount(width===1920?3:1);
+  await expect(strip).toBeInViewport();
+  await expect(strip).toHaveCount(1);
+  const meter=(await strip.boundingBox())!,composer=(await input.boundingBox())!;
+  expect(meter.x+meter.width).toBeLessThanOrEqual(composer.x);
+  await strip.click({timeout:3000});
+  await expect(page.getByRole('dialog',{name:'Provider capacity'})).toBeVisible();
+  await page.keyboard.press('Escape');
+  const full=pulse.getByRole('button',{name:/Full history/}),close=pulse.getByText('Close',{exact:true});
+  expect(Math.abs((await full.boundingBox())!.y-(await close.boundingBox())!.y)).toBeLessThan(3);
+  await full.click();
+  await expect(page.locator('.timeline canvas')).toHaveCount(6);
+  await page.keyboard.press('Escape');
+  await close.click();
+  await page.setViewportSize({width,height});
+  if(process.env.CAP_SHOT){
+   console.log(width,box);
+   await page.screenshot({path:resolve('../test-results/capacity-'+process.env.CAP_SHOT+'-'+width+'.png')});
+  }
+ }
+ await page.locator('.capacity-strip').click();
+ const panel=page.getByRole('dialog',{name:'Provider capacity'});
+ await expect(panel).toContainText('pi/GLM: no allowance data');
+ await expect(panel).toContainText('Pi: no allowance data');
+ await page.keyboard.press('Escape');
+ await page.goto(base+'/#/agents');
+ await expect(page.locator('#queue-pane .capacity-strip')).toHaveCount(0);
+});
+
+test('capacity strip keeps stale windows unknown and prioritizes critical fresh readings',async({page})=>{
+ const at=Math.floor(Date.now()/1000);
+ const windows=[[240,5,10],[10080,15,10],[300,0,3601]].map(([minutes,left,age])=>({pool:'codex',minutes,used_percent:100-left,at:at-age,resets_at:null}));
+ await page.route('**/api/v1/command/capacity',r=>r.fulfill({json:{at,sources:[{provider:'codex',machine:'Fixture',agents:[],windows}]}}));
+ await page.setViewportSize({width:1920,height:1080});
+ await page.goto(base+'/#/command');
+ const strip=page.getByRole('button',{name:'Capacity · 5%'});
+ await expect(strip.locator('[data-level=unknown]')).toHaveText('Codex 5h—');
+ await expect(strip.locator('[data-level=unknown] .capacity-track')).toHaveCSS('background-image',/repeating-linear-gradient/);
+ await expect(strip.locator('[data-level=low]')).toContainText('15%');
+ await expect(strip.locator('[data-level=critical]')).toContainText('5%');
+ await page.setViewportSize({width:390,height:844});
+ await expect(strip.locator('.capacity-cell:visible')).toHaveText('Codex 4h5%');
+});
+
+test('capacity panel stays accessible with no reported windows',async({page})=>{
+ const sources=[{provider:'pi/unknown',machine:'Fixture',agents:[],windows:[]}];
+ await page.route('**/api/v1/command/capacity',r=>r.fulfill({json:{at:100,sources}}));
+ await page.goto(base+'/#/command');
+ const button=page.getByRole('button',{name:'Capacity · no allowance data'});
+ await button.click();
+ await expect(page.getByRole('dialog',{name:'Provider capacity'})).toContainText('Pi: no allowance data');
+ await expect(button.locator('.capacity-track')).toHaveCount(0);
+});
+
+test('weekly headroom outlives a short idle gap but never its reset or age limit',async({page})=>{
+ const at=1797360530;
+ const source=(provider:string,minutes:number,age:number,reset=1797691607)=>({
+  key:provider,provider,machine:'Fixture',agents:[],
+  windows:[{pool:provider,minutes,used_percent:20,at:at-age,resets_at:reset}]
+ });
+ const sources=[source('codex',10080,1937),source('claude',300,82)];
+ await page.route('**/api/v1/command/capacity',r=>r.fulfill({json:{at,sources}}));
+ await page.setViewportSize({width:1920,height:1080});
+ await page.goto(base+'/#/command');
+ const cells=page.locator('.capacity-cell:visible'),weekly=cells.filter({hasText:'Codex wk'});
+ await expect(cells).toHaveText(['Claude 5h80%','Codex wk80%']);
+ await expect(weekly).toHaveAttribute('title',/observed 32m ago/);
+ const refresh=async()=>{
+  await page.locator('.capacity-strip').click();
+  await page.keyboard.press('Escape');
+ };
+ sources[0]=source('codex',10080,60480);
+ await refresh();
+ await expect(weekly).toHaveAttribute('title',/observed 16h 48m ago/);
+ await expect(weekly).toHaveText('Codex wk80%');
+ sources[0]=source('codex',10080,60481);
+ await refresh();
+ await expect(weekly).toHaveText('Codex wk—');
+ sources[0]=source('codex',10080,5,at);
+ await refresh();
+ await expect(weekly).toHaveAttribute('title',/stale.*observed 0m ago/);
 });

@@ -448,6 +448,35 @@ pub(crate) async fn snapshot(State(state): State<Arc<AppState>>) -> Json<Snapsho
     Json(hydrate(&state, snapshot).await)
 }
 impl Snapshot {
+    pub(crate) fn capacity_agents(&self) -> Vec<(String, String, String, String, Value)> {
+        let mut rows = vec![];
+        for h in &self.hosts {
+            if h.error.is_some() {
+                continue;
+            }
+            for i in &h.items {
+                if !i.linked
+                    || i.activity.state == AgentState::Disconnected
+                    || i.attention.instance.is_empty()
+                {
+                    continue;
+                }
+                let metrics = &i.token_metrics;
+                let provider = if i.agent == "pi" {
+                    format!("pi/{}", metrics["upstream"].as_str().unwrap_or("unknown"))
+                } else {
+                    i.agent.clone()
+                };
+                let name = if i.card.name.is_empty() {
+                    &i.window_name
+                } else {
+                    &i.card.name
+                };
+                rows.push((h.id.clone(),h.name.clone(),h.connection_revision.clone(),provider,json!({"name":name,"state":i.activity.state,"limit":(i.activity.state==AgentState::RateLimited).then_some(&i.activity.reason),"transport":if i.acp.is_some(){"ACP"}else{"native"},"model":metrics["model"],"tokens":metrics["session"]["total"],"windows":metrics["windows"]})));
+            }
+        }
+        rows
+    }
     pub(crate) fn wake_targets(&self) -> Vec<crate::wakes::Live> {
         let mut targets = vec![];
         for h in &self.hosts {

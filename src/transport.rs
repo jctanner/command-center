@@ -321,6 +321,10 @@ impl Transport {
     // shell command (Linux limits a single argv string to about 128 KiB).
     // Restore payload stdin for existing helpers; never load source from clients.
     const HELPER_BOOTSTRAP: &'static str = "import io,json,sys\nraw=sys.stdin.buffer.read(16*1024*1024+1)\nif len(raw)>16*1024*1024: raise ValueError('helper envelope too large')\nwire=json.loads(raw)\nsys.stdin=io.TextIOWrapper(io.BytesIO(json.dumps(wire['request'],ensure_ascii=False).encode('utf-8')),encoding='utf-8')\nexec(compile(wire['source'],'<command-center-helper>','exec'),{'__name__':'__main__'})";
+    pub(crate) async fn capacity_request(&self) -> anyhow::Result<serde_json::Value> {
+        self.helper_request(include_str!("capacity_remote.py"), serde_json::json!({}))
+            .await
+    }
     async fn helper_request(
         &self,
         script: &str,

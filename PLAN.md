@@ -9,8 +9,15 @@ Read [AGENTS.md](AGENTS.md) and the [work ledger](docs/work-ledger.md) before st
 
 ## Active work
 - [Task 0259: CC-203 chat links](docs/tasks/done/0259-chat-links.md) — deployed.
+- [Task 0254: Capacity freshness and source duplicates](docs/tasks/done/0254-capacity-age.md) — deployed.
 - [Task 0253: Scheduled final reports](docs/tasks/done/0253-scheduled-reports.md) — deployed.
+- [Task 0252: Codex short window investigation](docs/tasks/done/0252-short-window.md) — complete.
+- [Task 0251: Capacity rows with evidence](docs/tasks/done/0251-capacity-evidence.md) — deployed.
+- [Task 0250: Capacity window coverage](docs/tasks/done/0250-capacity-windows.md) — deployed.
+- [Task 0249: Vertical capacity meters](docs/tasks/done/0249-capacity-column.md) — deployed.
+- [Task 0248: Command capacity widget](docs/tasks/done/0248-capacity-widget.md) — deployed.
 - [Task 0247: Scheduled run lifecycle](docs/tasks/done/0247-scheduled-lifecycle.md) — deployed.
+- [Task 0246: Capacity visibility and wake chat attribution](docs/tasks/done/0246-capacity.md) — deployed.
 - [Task 0245: Worker batching](docs/tasks/done/0245-worker-batch.md) — deployed.
 - [Task 0244: Decision image snapshots](docs/tasks/done/0244-decision-images.md) — deployed.
 - [Task 0243: Command approvals](docs/tasks/done/0243-command-approvals.md) — deployed.

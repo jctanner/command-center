@@ -1,3 +1,4 @@
+import {Capacity} from './capacity';
 import {previews,type DecisionImage} from './decision-images';
 import {CommandApprovals,type ApprovalCard} from './command-approvals';
 import {CommandWakes} from "./command-wakes";
@@ -33,6 +34,7 @@ const groups=['Your decisions','In progress','Later','Completed'];
 const group=(d:Decision)=>d.status==='open'?0:d.status==='answered'?1:d.status==='snoozed'?2:3;
 
 export class CommandWorkspace {
+ private capacity=new Capacity();
  private wakes=new CommandWakes();
  private root=document.getElementById('command-pane')!;
  private list=el('aside');
@@ -104,8 +106,8 @@ export class CommandWorkspace {
   this.error.setAttribute('role','status');
   this.panel.append(heading,this.error,this.list,this.detail);
   this.panel.onclose=()=>{this.approvals.collapse();this.main.classList.remove('reviewing');this.syncOrbit()};
-  this.main.append(this.orbit.element);
-  body.append(bar,this.main);this.root.append(this.status,body,this.panel,this.wakes.dialog);
+  this.main.append(this.orbit.element,this.capacity.toggle);
+  body.append(bar,this.main);this.root.append(this.status,body,this.panel,this.wakes.dialog,this.capacity.dialog);
  }
  private syncOrbit(){
   this.orbit.setVisible(this.visible&&!this.full&&!this.panel.open);
@@ -137,9 +139,9 @@ export class CommandWorkspace {
   this.visible=value;
   clearInterval(this.timer);this.generation++;
   if(!value){
-   this.wakes.dialog.close();
+   this.capacity.dialog.close();this.wakes.dialog.close();
    this.panel.close();
-   this.main.append(this.orbit.element);
+   this.main.append(this.orbit.element,this.capacity.toggle);
    this.syncOrbit();
    this.anchor.after(this.queue);
 
@@ -147,9 +149,10 @@ export class CommandWorkspace {
   }
   this.main.prepend(this.queue);this.syncOrbit();
   this.refresh();
-  this.timer=window.setInterval(()=>{if(!document.hidden&&!this.busy){void this.load();void this.wakes.refresh()}},12000);
+  this.timer=window.setInterval(()=>{if(!document.hidden&&!this.busy){void this.load();void this.wakes.refresh();void this.capacity.refresh()}},12000);
  }
  private refresh(){
+  void this.capacity.refresh();
   void this.wakes.refresh();
   this.status.textContent='';
   void this.load();
@@ -178,6 +181,10 @@ export class CommandWorkspace {
  }
  mount(form:HTMLFormElement|null){
   const active=!!form;
+  const strip=this.capacity.toggle;
+  if(form){
+   if(strip.parentElement!==form)form.prepend(strip);
+  }else if(strip.parentElement!==this.main)this.main.append(strip);
   this.queue.hidden=!active;
   this.main.classList.toggle('has-chat',active);
   const history=form?.parentElement?.querySelector('.agent-history');

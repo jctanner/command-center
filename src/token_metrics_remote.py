@@ -45,6 +45,8 @@ def normalized(record,kind,offset,last_id):
     node=dict(id=identifier,parent=parent,context=False,invalidate=record.get('type') in ('compaction','context_edit','model_change','branch_summary'))
     message=record.get('message',{})
     if record.get('type')=='message' and isinstance(message,dict) and message.get('role')=='assistant':
+        provider=message.get('provider')
+        if isinstance(provider,str) and 0<len(provider)<=80 and all(c.isalnum() or c in '-_./' for c in provider):node['upstream']=provider
         node.update(billable=True,usage=counts(message.get('usage'),kind),context=True,model=message.get('model') if isinstance(message.get('model'),str) else None,window=number(message.get('contextWindow'),True),recorded_at=stamp(record.get('timestamp') or message.get('timestamp')))
     elif record.get('type') in ('usage','compaction','branch_summary'):
         node['billable']=True;node['usage']=counts(record.get('usage'),kind)
@@ -186,6 +188,7 @@ def collect(path,kind,conversation,instance,association,cursor=None,leaf=False,p
             complete_line=tail.endswith(b"\n")
             if start:tail=tail.partition(b'\n')[2]
             snapshot=None;context=None;invalidated=False;at=None
+            quotas={}
             for line in tail.splitlines(keepends=True):
                 if not line.endswith(b'\n'):continue
                 try:r=json.loads(line)
@@ -194,11 +197,27 @@ def collect(path,kind,conversation,instance,association,cursor=None,leaf=False,p
                 payload=r.get('payload',{})
                 if not isinstance(payload,dict):continue
                 if r.get('type')=='event_msg' and payload.get('type')=='context_compacted':context=None;invalidated=True
-                if r.get('type')!='event_msg' or payload.get('type')!='token_count' or not isinstance(payload.get('info'),dict):continue
+                if r.get('type')!='event_msg' or payload.get('type')!='token_count':continue
+                limits=payload.get('rate_limits')
+                observed=stamp(r.get('timestamp'))
+                if observed and isinstance(limits,dict) and limits.get('limit_id') in (None,'codex'):
+                    for k in ('primary','secondary'):
+                        w=limits.get(k)
+                        if not isinstance(w,dict):continue
+                        used=w.get('used_percent')
+                        minutes=number(w.get('window_minutes'),True)
+                        if minutes and minutes<=525600 and type(used) in (int,float) and 0<=used<=100:
+                            measured=int(datetime.fromisoformat(observed).timestamp())
+                            if minutes not in quotas or measured>=quotas[minutes]['at']:
+                                quotas[minutes]=dict(pool='codex',minutes=minutes,used_percent=used,
+                                    resets_at=number(w.get('resets_at'),True),at=measured)
+                if not isinstance(payload.get('info'),dict):continue
                 info=payload['info'];total=counts(info.get('total_token_usage'),kind)
                 if total is not None:snapshot=total
                 used=counts(info.get('last_token_usage'),kind)
                 context=dict(used=used.get('total') if used else None,window=number(info.get('model_context_window'),True));at=stamp(r.get('timestamp'));invalidated=False
+            # A partial event must not erase a different duration or refresh its timestamp.
+            if quotas:base['windows']=sorted(quotas.values(),key=lambda w:w['at'],reverse=True)[:2]
             base.update(snapshot=snapshot,context=context,context_invalidated=invalidated,model=model,recorded_at=at,complete=True,bytes_read=min(size,LINE)+extra);offset=size
         else:
             if kind=='claude' and (size!=cursor.get('size') or stat.st_mtime_ns!=cursor.get('mtime_ns')):

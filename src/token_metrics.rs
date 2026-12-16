@@ -52,6 +52,7 @@ impl Counts {
 #[derive(Clone, Default, Deserialize)]
 #[serde(default)]
 struct Node {
+    upstream: Option<String>,
     billable: bool,
     id: String,
     parent: Option<String>,
@@ -66,6 +67,7 @@ struct Node {
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct Batch {
+    windows: Vec<crate::capacity::Window>,
     source: String,
     provider: String,
     conversation: String,
@@ -93,6 +95,7 @@ struct Context {
 }
 #[derive(Default)]
 struct Entry {
+    windows: Vec<crate::capacity::Window>,
     source: String,
     provider: String,
     conversation: String,
@@ -139,6 +142,7 @@ impl Entry {
         self.complete = b.complete;
         self.gap |= b.gap;
         if self.provider == "codex" {
+            crate::capacity::merge_windows(&mut self.windows, b.windows, true);
             if let Some(mut snapshot) = b.snapshot {
                 snapshot.safe();
                 self.snapshot = Some(snapshot);
@@ -192,6 +196,7 @@ impl Entry {
             if let Some(usage) = node.usage.as_mut() {
                 usage.safe();
             }
+            node.upstream = valid_model(node.upstream);
             node.model = valid_model(node.model);
             node.recorded_at = node
                 .recorded_at
@@ -384,7 +389,7 @@ impl Entry {
         } else {
             "Native reported usage; context is the last reported request, not a live estimate"
         };
-        json!({"source":format!("{}_native_usage",self.provider),"provider":self.provider,"conversation":self.conversation,"instance":self.instance,"association":self.association,"stale":false,"complete":complete,"limited":self.limited||self.gap,"session":totals,"input_includes_cache":self.provider=="codex","context":{"used":context.and_then(|c|c.usage.as_ref()).and_then(|c|c.total),"window":native_window.or(configured_window),"window_source":window_source,"reported_at":context.and_then(|c|c.recorded_at.clone()).or_else(||self.reported_at.clone())},"model":self.reported_model(),"observed_at":SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs(),"note":note})
+        json!({"windows":self.windows,"upstream":context.and_then(|n|n.upstream.as_ref()),"source":format!("{}_native_usage",self.provider),"provider":self.provider,"conversation":self.conversation,"instance":self.instance,"association":self.association,"stale":false,"complete":complete,"limited":self.limited||self.gap,"session":totals,"input_includes_cache":self.provider=="codex","context":{"used":context.and_then(|c|c.usage.as_ref()).and_then(|c|c.total),"window":native_window.or(configured_window),"window_source":window_source,"reported_at":context.and_then(|c|c.recorded_at.clone()).or_else(||self.reported_at.clone())},"model":self.reported_model(),"observed_at":SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs(),"note":note})
     }
 }
 struct Slot {

@@ -1,3 +1,4 @@
+import {ProviderSettings} from './capacity';
 import {CommandWakes} from './command-wakes';
 import {AgentLayoutSettings} from './agent-layout';
 import {ContainerProfilesSettings} from './container-profiles';
@@ -7,16 +8,18 @@ type Snapshot={revision:string;features:FeatureFlags};
 type Machines={activate():void;canLeave():boolean};
 const el=<T extends HTMLElement>(id:string)=>document.getElementById(id) as T;
 export class SettingsWorkspace {
+ private providers=new ProviderSettings();
  private coordinatorPane=document.createElement('section');
  private coordinator=new CommandWakes(this.coordinatorPane);
- private agents=new AgentLayoutSettings();private containers=new ContainerProfilesSettings();private usage=new TokenUsage();private request=0;private visible=false;private section:'machines'|'features'|'appearance'|'usage'|'containers'|'agents'|'coordinator'='machines';private saved?:Snapshot;private draftRevision='';private dirty=false;private busy=false;private conflict=false;
+ private agents=new AgentLayoutSettings();private containers=new ContainerProfilesSettings();private usage=new TokenUsage();private request=0;private visible=false;private section:'machines'|'features'|'appearance'|'usage'|'containers'|'agents'|'coordinator'|'providers'='machines';private saved?:Snapshot;private draftRevision='';private dirty=false;private busy=false;private conflict=false;
  private fields=new Map<keyof FeatureFlags,HTMLInputElement>();private feedback=el('features-feedback');
  constructor(private machines:Machines,private changed:(flags:FeatureFlags)=>void,private open:(workspace:keyof FeatureFlags)=>void){
   const agentsTab=document.createElement('button');agentsTab.id='settings-agents-tab';agentsTab.textContent='Agents';agentsTab.setAttribute('aria-pressed','false');document.querySelector('.settings-tabs')!.append(agentsTab);el('settings-pane').append(this.agents.element);agentsTab.onclick=()=>this.select('agents');
   const coordinatorTab=document.createElement('button');
   coordinatorTab.id='settings-coordinator-tab';coordinatorTab.textContent='Coordinator';coordinatorTab.setAttribute('aria-pressed','false');
   coordinatorTab.onclick=()=>this.select('coordinator');
-  agentsTab.after(coordinatorTab);el('settings-pane').append(this.coordinatorPane);
+  agentsTab.after(coordinatorTab);el('settings-pane').append(this.coordinatorPane,this.providers.pane);
+  const providerTab=document.createElement('button');providerTab.id='settings-providers-tab';providerTab.textContent='Providers';providerTab.onclick=()=>this.select('providers');coordinatorTab.after(providerTab);
   const tab=document.createElement('button');tab.id='settings-containers-tab';tab.textContent='Containers';tab.setAttribute('aria-pressed','false');document.querySelector('.settings-tabs')!.append(tab);el('settings-pane').append(this.containers.element);tab.onclick=()=>this.select('containers');
   el('settings-usage-tab').onclick=()=>this.select('usage');
   el('settings-appearance-tab').onclick=()=>this.select('appearance');
@@ -45,9 +48,10 @@ export class SettingsWorkspace {
  }
  newContainerProfile(host:string){if(!this.canLeave())return false;this.containers.requestCreate(host);this.select('containers',true);return true;}
  canLeave(){if(this.section==='agents')return this.agents.canLeave();if(this.section==='containers')return this.containers.canLeave();if(this.section==='appearance'||this.section==='usage')return true;if(this.section==='machines')return this.machines.canLeave();if(this.busy)return false;if(this.dirty&&!confirm('Discard unsaved feature changes?'))return false;this.dirty=false;if(this.saved)this.receive(this.saved,true);return true;}
- select(section:'machines'|'features'|'appearance'|'usage'|'containers'|'agents'|'coordinator',force=false){if(section!==this.section&&!force&&!this.canLeave())return;this.section=section;
+ select(section:'machines'|'features'|'appearance'|'usage'|'containers'|'agents'|'coordinator'|'providers',force=false){if(section!==this.section&&!force&&!this.canLeave())return;this.section=section;
+  void this.providers.setVisible(this.visible&&section==='providers');el('settings-providers-tab').setAttribute('aria-pressed',String(section==='providers'));
   this.coordinator.setVisible(this.visible&&section==='coordinator');
   el('settings-coordinator-tab').setAttribute('aria-pressed',String(section==='coordinator'));
   this.agents.setVisible(this.visible&&section==='agents');el('settings-agents-tab').setAttribute('aria-pressed',String(section==='agents'));this.containers.setVisible(this.visible&&section==='containers');el('settings-containers-tab').setAttribute('aria-pressed',String(section==='containers'));this.usage.setVisible(this.visible&&section==='usage');el('settings-usage').hidden=section!=='usage';el('settings-usage-tab').setAttribute('aria-pressed',String(section==='usage'));el('settings-appearance').hidden=section!=='appearance';el('settings-appearance-tab').setAttribute('aria-pressed',String(section==='appearance'));el('settings-machines').hidden=section!=='machines';el('settings-features').hidden=section!=='features';el('settings-machines-tab').setAttribute('aria-pressed',String(section==='machines'));el('settings-features-tab').setAttribute('aria-pressed',String(section==='features'));if(this.visible){if(section==='machines')this.machines.activate();else if(this.section==='features')void this.refresh();}}
- setVisible(visible:boolean){const entering=visible&&!this.visible;this.visible=visible;this.coordinator.setVisible(visible&&this.section==="coordinator");this.agents.setVisible(visible&&this.section==='agents');this.containers.setVisible(visible&&this.section==='containers');this.usage.setVisible(visible&&this.section==='usage');el('settings-pane').hidden=!visible;if(entering){if(this.section==='machines')this.machines.activate();else if(this.section==='features')void this.refresh();}}
+ setVisible(visible:boolean){const entering=visible&&!this.visible;this.visible=visible;void this.providers.setVisible(visible&&this.section==="providers");this.coordinator.setVisible(visible&&this.section==="coordinator");this.agents.setVisible(visible&&this.section==='agents');this.containers.setVisible(visible&&this.section==='containers');this.usage.setVisible(visible&&this.section==='usage');el('settings-pane').hidden=!visible;if(entering){if(this.section==='machines')this.machines.activate();else if(this.section==='features')void this.refresh();}}
 }

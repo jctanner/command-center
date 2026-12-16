@@ -7,6 +7,7 @@ mod agents;
 mod attachments;
 mod attention;
 mod board;
+mod capacity;
 pub mod config;
 mod decisions;
 mod downloads;
@@ -72,6 +73,7 @@ pub struct AppState {
     wake_dispatch: tokio::sync::Mutex<()>,
     download_slots: Arc<Semaphore>,
     queue: queue::Queue,
+    capacity: capacity::Cache,
     token_metrics: token_metrics::Metrics,
     questions: questions::Questions,
     folder_trust: folder_trust::Trust,
@@ -118,6 +120,7 @@ impl AppState {
             jira,
             board,
             queue: queue::Queue::default(),
+            capacity: Default::default(),
             token_metrics: token_metrics::Metrics::default(),
             questions: questions::Questions::default(),
             folder_trust: folder_trust::Trust::default(),
@@ -168,6 +171,7 @@ pub fn router(state: Arc<AppState>, web_dir: std::path::PathBuf) -> Router {
         .merge(outbox::routes())
         .merge(signals::routes())
         .merge(wakes::routes())
+        .merge(capacity::routes())
         .route(
             "/api/v1/hosts/{host}/agents/question",
             post(questions::answer),

@@ -181,6 +181,69 @@
 .automated-turn details {margin:auto;width:fit-content;max-width:100%;color:var(--cc-muted);overflow-wrap:anywhere;font-size:13px}
 .automated-turn summary {cursor:pointer;padding:6px 10px;border-radius:10px;background:var(--cc-accent-soft);color:var(--cc-text);line-height:1.45}
 .automated-turn details>div {white-space:pre-wrap;padding:6px;color:var(--cc-text)}
+.capacity-panel {width:min(620px,94vw);max-height:85dvh;padding:0;background:var(--cc-surface);color:var(--cc-text);border:1px solid var(--cc-border);border-radius:15px;overflow:auto}
+.capacity-panel::backdrop {background:#0008}
+.capacity-panel header {display:flex;align-items:center;justify-content:space-between;position:sticky;top:0;background:var(--cc-surface);padding:14px 18px;border-bottom:1px solid var(--cc-border)}
+.capacity-panel section {padding:0 16px 16px;font-size:14px;overflow-wrap:anywhere}
+.capacity-panel article {border:1px solid var(--cc-border);padding:14px;border-radius:12px;margin-top:12px}
+.capacity-panel small,.capacity-panel p {color:var(--cc-muted);display:block;line-height:1.45}
+.capacity-agent,.quota-window {padding-top:9px;margin-top:9px;border-top:1px solid var(--cc-border)}
+.quota-window progress {width:100%;height:8px;accent-color:var(--quota,var(--cc-accent))}
+[data-level=critical] {--quota:var(--cc-red,#ed6464)}
+[data-level=low] {--quota:var(--cc-wb-orange,#e88335)}
+[data-level=watch] {--quota:var(--cc-yellow,#daaa33)}
+.capacity-panel [data-level] b {color:var(--quota,var(--cc-text));border-color:var(--quota)}
+.provider-settings {padding:16px;overflow:auto;max-width:760px}
+.provider-settings form {display:flex;align-items:end;flex-wrap:wrap;gap:10px;margin-block:14px}
+.provider-settings label {flex:1;min-width:150px;overflow-wrap:anywhere}
+.provider-settings input {display:block;width:100%;margin-top:6px}
+
+/* Keep the conversation centered as long as the left gutter fits the meters. */
+#command-pane .cmd-main form.agent-composer:has(>.capacity-strip) {
+ display:grid;width:100%;grid-template-columns:minmax(0,1fr) min(58vw,800px) minmax(0,1fr);
+ column-gap:14px;align-items:center
+}
+#command-pane .agent-composer:has(>.capacity-strip)>* {grid-column:2;min-width:0}
+#command-pane .agent-composer>.capacity-strip {grid-column:1;grid-row:1}
+#command-pane .capacity-strip {
+ display:flex;align-items:center;gap:10px;max-width:100%;width:fit-content;overflow-x:auto;scrollbar-width:thin;
+ border:1px solid var(--cc-border);border-radius:14px;background:var(--cc-surface);color:var(--cc-text);
+ padding:10px 12px;min-height:52px;font-size:12px;font-variant-numeric:tabular-nums
+}
+#command-pane .capacity-strip:hover {border-color:var(--cc-accent)}
+.cmd-main>.capacity-strip {order:2;align-self:flex-start;margin:0 6px 8px}
+.capacity-cell {display:grid;grid-template-columns:1fr auto;align-items:center;gap:6px;min-width:90px;white-space:nowrap}
+.capacity-cell:is([data-level=normal],[data-level=unknown]) {--quota:var(--cc-accent)}
+.capacity-cell b {color:var(--quota)}
+.capacity-track {grid-column:1/-1;background:var(--cc-border);height:6px;border-radius:5px;overflow:hidden}
+.capacity-track span {display:block;height:100%;background:var(--quota);border-radius:inherit}
+.capacity-track:empty {background:repeating-linear-gradient(125deg,var(--cc-border) 0 3px,var(--cc-muted) 3px 5px)}
+@media(width >= 1100px){
+ #command-pane .capacity-strip {
+  flex-direction:column;align-items:stretch;justify-content:safe center;gap:6px;
+  width:280px;max-height:24dvh;overflow:auto;line-height:16px
+ }
+ .capacity-cell {grid-template-columns:80px minmax(0,1fr) 36px;text-align:left;gap:9px}
+ .capacity-cell>span:first-child {overflow:hidden;text-overflow:ellipsis}
+ .capacity-cell b {grid-column:3;text-align:right}
+ .capacity-track {grid-column:2;grid-row:1}
+}
+@media(min-width:1450px){
+ /* Let additional rows grow upward in the unused gutter, outside chat flow. */
+ #command-pane .cmd-main:not(.full-history) .agent-composer:has(>.capacity-strip) {position:relative}
+ #command-pane .cmd-main:not(.full-history) .agent-composer>.capacity-strip {position:absolute;left:0;bottom:0}
+}
+@media(max-width:1449px){
+ #command-pane .cmd-main form.agent-composer:has(>.capacity-strip) {grid-template-columns:minmax(0,1fr) min(60vw,800px)}
+}
+@media(width<1100px){
+ #command-pane .cmd-main form.agent-composer:has(>.capacity-strip) {grid-template-columns:74px minmax(0,1fr);column-gap:6px}
+ #command-pane .capacity-strip {padding:4px 6px;min-height:46px;border-radius:12px}
+ .capacity-cell:not([data-primary]) {display:none}
+ .capacity-cell {min-width:60px;max-width:60px;grid-template-columns:100%;font-size:11px;gap:2px;text-align:center}
+ .capacity-cell>span:first-child {overflow:hidden;text-overflow:ellipsis}
+ .capacity-track {height:4px}
+}
 .schedule-report {min-width:0;overflow-wrap:anywhere}
 .schedule-report>summary {cursor:pointer}
 .schedule-report>div,.schedule-report>pre {
