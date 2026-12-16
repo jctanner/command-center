@@ -141,6 +141,7 @@ test('a revised proposal cannot silently consume a stale draft',async({page})=>{
 });
 
 test('Command hosts native and ACP chats, keeps worker drafts and refuses replacement targets',async({page})=>{
+ await page.route('**/schedules/watch/runs?launch_id=run',route=>route.fulfill({json:[{launch_id:'run',final_reply:{cursor:'reply',text:'Saved <script>report</script>'}}]}));
  const at=Date.now()/1000,errors:string[]=[];
  page.on('pageerror',e=>errors.push(e.message));
  const id=randomUUID();
@@ -218,6 +219,10 @@ test('Command hosts native and ACP chats, keeps worker drafts and refuses replac
   await expect(scrollback.locator('[data-message-id=from] summary')).toContainText('CC-coordinator.pi');
   await expect(wake.locator('details>div')).toBeHidden();
   await wake.locator(':scope > details > summary').click();await expect(wake.locator('details>div')).toHaveText('Command Center wake test');
+  const report=wake.locator('.schedule-report');
+  await report.locator('summary').click();
+  await expect(report.locator('pre')).toHaveText('Saved <script>report</script>');
+  await report.locator('summary').click();
   await wake.locator(':scope > details > summary').click();
   expect(await wake.evaluate(e=>e.scrollWidth<=e.clientWidth)).toBe(true);
   const visible=await scrollback.evaluate(el=>el.clientHeight);
@@ -700,4 +705,22 @@ test('watched live approvals use native and ACP guards, never coordinator decisi
  await page.locator('.cmd-bar').getByText('Refresh').click();
  await expect(toggle).toHaveCount(0);
  expect(posts).toHaveLength(2);
+});
+
+test('scheduled windows share a group and an orbit while preserving individual attention targets',async({page})=>{
+ const item=(n:number,state:string)=>({session:'$'+n,session_name:'s'+n,window:'@'+n,pane:'%'+n,id:'a'+n,project:'/test',window_name:'Watch',agent:'pi',status:'live',context:'',prompt:'',activity:{state,source:'pi_bridge',observed_at:Date.now()/1000},attention:{instance:'run-'+n},schedule:{id:'same',title:'Hourly watcher',due:100*n,launch:'launch'+n}});
+ const peer={...item(4,'ready'),schedule:undefined};
+ await page.route('**/api/v1/queue',r=>r.fulfill({json:{hosts:[{id:'fixture',name:'Fixture',connection_revision:'rev',items:[item(1,'approval'),item(2,'ready'),item(3,'working'),peer]}]}}));
+ await page.route('**/agents/conversation?*',r=>r.fulfill({json:{messages:[],conversations:[],context:'',association:'none',provider:'pi'}}));
+ await page.goto(base+'/#/queue');
+ const button=page.locator('.queue-schedule');
+ await expect(button).toContainText('Hourly watcher · 3 runs');
+ await expect(page.locator('.queue-card')).toHaveCount(2);
+ await button.click();await expect(page.locator('.queue-card')).toHaveCount(4);
+ await expect(page.locator('[data-agent-id=a1]')).toBeVisible();
+ await page.goto(base+'/#/command');
+ await expect(page.locator('.cmd-butterfly')).toHaveCount(2);
+ const group=page.locator('.cmd-butterfly[data-name="3 runs · Hourly watcher"]');
+ await expect(group).toHaveAttribute('data-waiting','true');
+ await group.click();await expect(page.locator('.queue-card.selected')).toHaveAttribute('data-agent-id','a1');
 });

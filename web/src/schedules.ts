@@ -1,8 +1,8 @@
 import type {QueueTarget} from './queue';
 type Timing={kind:'cron';expression:string;timezone:string}|{kind:'once';local:string;timezone:string};
-type Fields={title:string;timing:Timing;enabled:boolean;singleton:boolean;host:string;path:string;provider:string;model:string|null;python_venv:string|null;prompt:string};
+type Fields={title:string;timing:Timing;enabled:boolean;singleton:boolean;close_when_done:boolean;host:string;path:string;provider:string;model:string|null;python_venv:string|null;prompt:string};
 type Schedule=Fields&{id:string;revision:number;retired?:boolean;completed?:boolean;next_at:number|null;cadence?:string;latest_run?:Run|null};
-type Run={instance?:string;host:string;endpoint:string;due:number;manual_id?:string;phase:string;note:string;launch_id:string|null;window:string|null;pane:string|null};
+type Run={final_reply?:{text:string;truncated:boolean;native_session?:string;conversation:string};close_when_done?:boolean;close_status?:string;instance?:string;host:string;endpoint:string;due:number;manual_id?:string;phase:string;note:string;launch_id:string|null;window:string|null;pane:string|null};
 type Host={id:string;name:string};
 const el=<K extends keyof HTMLElementTagNameMap>(tag:K,text='')=>{const n=document.createElement(tag);n.textContent=text;return n;};
 const button=(text:string,action:()=>void)=>{const n=el('button',text);n.type='button';n.onclick=action;return n;};
@@ -16,7 +16,7 @@ function uuid(){
 }
 const time=(seconds:number,timeZone:string)=>new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeStyle:'short',timeZone}).format(new Date(seconds*1000));
 const phases:Record<string,string>={missed:'Missed',claimed:'Claimed',attempted:'Launch attempted',skipped:'Skipped',failed:'Launch failed',uncertain:'Launch uncertain',launched:'Launched',finished:'No longer active'};
-const runPhase=(r:Run)=>phases[r.phase]||'Unknown';
+const runPhase=(r:Run)=>r.close_status==='closed'?'Auto-closed':r.close_status?'Check close':phases[r.phase]||'Unknown';
 const label=(t:Timing)=>t.kind==='cron'?t.expression+' · '+t.timezone:t.local.replace('T',' ')+' · '+t.timezone;
 export class SchedulesWorkspace {
  private root=document.getElementById('schedules-pane')!;
@@ -46,7 +46,7 @@ export class SchedulesWorkspace {
     const cadence=item.timing.kind==='once'?'Once · '+label(item.timing):(item.cadence||item.timing.expression)+' · '+item.timing.timezone;
     identity.append(el('h3',item.title),el('p',cadence));
     const details=el('details');details.append(el('summary','Details'),el('p',[
-     hosts.find(h=>h.id===item.host)?.name||item.host,item.provider,item.model,item.singleton?'Singleton':'Overlap allowed'
+     hosts.find(h=>h.id===item.host)?.name||item.host,item.provider,item.model,item.singleton?'Singleton':'Overlap allowed',item.close_when_done?'Close when done':''
     ].filter(Boolean).join(' · ')),el('p',item.path),el('p',label(item.timing)));identity.append(details);
     const next=el('div');next.className='schedule-fact';
     next.append(el('span','Next run'),el('strong',item.retired?'Retired':item.completed?'Completed':item.next_at!=null?time(item.next_at,item.timing.timezone):item.enabled?'Not scheduled':'Paused'));
@@ -90,6 +90,12 @@ export class SchedulesWorkspace {
    const feedback=el('p');feedback.setAttribute('role','status');
    this.historyBody.replaceChildren(el('h3',item.title),feedback,...rows.map(r=>{
     const row=el('article');row.className='schedule-run';row.append(this.runBadge(r),el('p',time(r.due,item.timing.timezone)+(r.manual_id?' · Manual':' · Scheduled')),el('p',r.note),...this.openAction(r,feedback));
+    if(r.final_reply){
+     const report=el('details'),reply=r.final_reply;
+     report.append(el('summary',reply.truncated?'Final reply (excerpt)':'Final reply'),el('div',reply.text),
+      el('small','Session · '+(reply.native_session||reply.conversation)));
+     report.className='schedule-report';row.append(report);
+    }
     if(r.launch_id){const details=el('details');details.append(el('summary','Launch receipt'),el('p',r.launch_id));row.append(details);}
     return row;
    }));
@@ -161,6 +167,8 @@ export class SchedulesWorkspace {
   const venv=input('Python venv (blank inherits project default)',item?.python_venv||'').node;
   const prompt=el('textarea');prompt.rows=6;prompt.required=true;prompt.maxLength=24000;prompt.value=item?.prompt||'';field('Prompt for each new agent',prompt);
   const singleton=input('Singleton (skip while an earlier run is active)', '', 'checkbox').node;singleton.checked=item?.singleton??true;
+  const close=input('Close when done (scheduled launches only)', '', 'checkbox').node;close.checked=item?.close_when_done??false;
+  form.append(el('small','Saves up to 16,000 characters of the final reply in run history. Requires verified Ready and waits at least 10 minutes after coordinator acknowledgement. Manual runs stay open.'));
   const enabled=input('Enabled (allow CC to launch at the configured times)', '', 'checkbox').node;enabled.checked=item?.enabled??false;
   const save=el('button','Save schedule'), cancel=button('Cancel',()=>this.dialog.close());form.append(feedback,save,cancel);
   this.dialog.replaceChildren(el('h2',item?'Edit schedule':'New schedule'),form);this.dialog.showModal();
@@ -169,7 +177,7 @@ export class SchedulesWorkspace {
   form.onsubmit=async e=>{
    e.preventDefault();if(saving)return;saving=true;check++;save.disabled=cancel.disabled=true;feedback.textContent='Saving…';
    try{
-    const entry:Fields={title:title.value.trim(),timing:timing(),enabled:enabled.checked,singleton:singleton.checked,host:host.value,path:path.value.trim(),provider:provider.value,model:model.value.trim()||null,python_venv:venv.value.trim()||null,prompt:prompt.value};
+    const entry:Fields={title:title.value.trim(),timing:timing(),enabled:enabled.checked,singleton:singleton.checked,close_when_done:close.checked,host:host.value,path:path.value.trim(),provider:provider.value,model:model.value.trim()||null,python_venv:venv.value.trim()||null,prompt:prompt.value};
     await api('schedules',{id,revision:item?.revision??null,entry});this.dialog.close();await this.refresh();
    }catch(e){feedback.textContent=String(e);}finally{saving=false;save.disabled=cancel.disabled=false;}
   };

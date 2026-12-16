@@ -104,6 +104,10 @@ impl Activity {
 }
 #[derive(Clone, Serialize)]
 struct Item {
+    #[serde(skip)]
+    original_launch: Option<(String, String)>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    schedule: Option<crate::schedules::RunGroup>,
     #[serde(skip_serializing_if = "Option::is_none")]
     wake_watch: Option<&'static str>,
     #[serde(skip)]
@@ -245,17 +249,34 @@ async fn hydrate(state: &AppState, mut snapshot: Snapshot) -> Snapshot {
             item.card = card;
         }
     }
-    if let Ok((layout, policy)) = state
+    let launches: Vec<_> = snapshot
+        .hosts
+        .iter()
+        .flat_map(|h| &h.items)
+        .filter_map(|i| i.original_launch.as_ref().map(|(_, id)| id.clone()))
+        .collect();
+    if let Ok((layout, policy, groups)) = state
         .board
         .with(move |c| {
             Ok((
                 crate::agent_layout::read(c).ok(),
                 crate::wakes::policy(c).ok(),
+                crate::schedules::groups(c, launches)?,
             ))
         })
         .await
     {
         snapshot.layout = layout;
+        for h in &mut snapshot.hosts {
+            for i in &mut h.items {
+                if let Some((endpoint, id)) = &i.original_launch
+                    && let Some(group) = groups.get(id)
+                    && group.matches(&h.id, endpoint, &i.window, &i.pane, &i.attention.instance)
+                {
+                    i.schedule = Some(group.clone());
+                }
+            }
+        }
         if let Some(policy) = policy.filter(|p| p.enabled()) {
             let coverage = policy.coverage(&snapshot.wake_targets());
             for item in snapshot.hosts.iter_mut().flat_map(|h| &mut h.items) {
@@ -322,7 +343,7 @@ pub(crate) async fn snapshot(State(state): State<Arc<AppState>>) -> Json<Snapsho
                         let activity=Activity::from_value(&observed["activity"],"");
                         let attention=serde_json::from_value(observed["read_state"].clone()).unwrap_or_default();
                         let ticket_number=tickets.lookup(&crate::attention::scope(&machine.config,"","","").0,agent["provider"].as_str().unwrap_or(""),agent["session_id"].as_str(),"",None);
-                        result.items.push(Item{wake_watch:None,linked:agent["session_id"].is_string(),ticket_number,acp:Some(json!({"wake_ready":agent["wake_ready"],"command_running":agent["command_running"]==true,"broker":agent["broker"],"instance":agent["instance"],"conversation":agent["session_id"],"endpoint":crate::attention::scope(&machine.config,"","","").0})),id:format!("{}/{}/{}/{}/{}",host.id,host.connection_revision,session.id,window.id,pane.id),session:session.id.clone(),session_name:session.name.clone(),window:window.id.clone(),window_name:window.name.clone(),pane:pane.id.clone(),project:agent["path"].as_str().unwrap_or("").into(),agent:agent["provider"].as_str().unwrap_or("claude").into(),prompt:agent["permission_title"].as_str().unwrap_or("ACP agent").into(),context:String::new(),status:if activity.state==AgentState::Approval{"attention"}else if activity.state==AgentState::Disconnected{"disconnected"}else{"live"}.into(),activity,last_seen:now(),runtime_seconds:agent["runtime_seconds"].as_u64(),attention,card:Default::default(),background_tasks:Value::Null,folder_trust:Value::Null,token_metrics:observed["token_metrics"].clone()});
+                        result.items.push(Item{original_launch:None,schedule:None,wake_watch:None,linked:agent["session_id"].is_string(),ticket_number,acp:Some(json!({"wake_ready":agent["wake_ready"],"command_running":agent["command_running"]==true,"broker":agent["broker"],"instance":agent["instance"],"conversation":agent["session_id"],"endpoint":crate::attention::scope(&machine.config,"","","").0})),id:format!("{}/{}/{}/{}/{}",host.id,host.connection_revision,session.id,window.id,pane.id),session:session.id.clone(),session_name:session.name.clone(),window:window.id.clone(),window_name:window.name.clone(),pane:pane.id.clone(),project:agent["path"].as_str().unwrap_or("").into(),agent:agent["provider"].as_str().unwrap_or("claude").into(),prompt:agent["permission_title"].as_str().unwrap_or("ACP agent").into(),context:String::new(),status:if activity.state==AgentState::Approval{"attention"}else if activity.state==AgentState::Disconnected{"disconnected"}else{"live"}.into(),activity,last_seen:now(),runtime_seconds:agent["runtime_seconds"].as_u64(),attention,card:Default::default(),background_tasks:Value::Null,folder_trust:Value::Null,token_metrics:observed["token_metrics"].clone()});
                     }} else { result.limited=true; }
                 } else { result.limited=true; }
                 let discovery=machine.transport.agent_request(json!({"action":"discover_agents"})).await;
@@ -351,7 +372,7 @@ pub(crate) async fn snapshot(State(state): State<Arc<AppState>>) -> Json<Snapsho
                             let (watch,version)=state.attention.observation_args(&attention_key).await;
                             let observation = state.token_metrics.observe(&machine.connection_revision,&machine.transport,json!({"action":"status", "session":session.id,"window":window.id,"pane":pane.id,"conversation":watch,"known_reply_version":version})).await;
                             let mut ticket_number=None;
-                            let mut linked=false;
+                            let mut linked=false;let mut original_launch=None;
                             let (context, activity, instance, reply, background_tasks, folder_trust, token_metrics, runtime_seconds) = match observation {
                                 // A dead/replaced foreground process is retained below
                                 // with its original last-seen time, never refreshed as live.
@@ -361,6 +382,7 @@ pub(crate) async fn snapshot(State(state): State<Arc<AppState>>) -> Json<Snapsho
                                     let text = value["context"].as_str().unwrap_or("").to_owned();
                                     let activity = Activity::from_value(&value["activity"], &text);
                                     let instance=value["instance"].as_str().map(str::to_owned);
+                                    original_launch=value["original_launch"].as_str().map(|id|(endpoint.clone(),id.to_owned()));
                                     let link=crate::agent_cards::verified_link(&endpoint,&provider,&attention_key,value);
                                     let conversation=link.as_ref().and_then(|_|value["card_link"]["session"].as_str());
                                     linked=link.is_some() && value["reply"]["conversation"]==value["card_link"]["candidate_id"];
@@ -382,7 +404,7 @@ pub(crate) async fn snapshot(State(state): State<Arc<AppState>>) -> Json<Snapsho
                             };
                             let detected = if activity.source=="terminal_question" {Some(activity.reason.chars().take(240).collect())} else {prompt(&context)};
                             result.items.push(Item {
-                                wake_watch:None,linked,ticket_number,
+                                original_launch,schedule:None,wake_watch:None,linked,ticket_number,
                                 id:format!("{}/{}/{}/{}/{}",host.id,host.connection_revision,session.id,window.id,pane.id),
                                 session:session.id.clone(), session_name:session.name.clone(), window:window.id.clone(), window_name:window.name.clone(),
                                 pane:pane.id, project:pane.cwd, agent:provider,
@@ -474,6 +496,7 @@ impl Snapshot {
                         known_branch: None,
                     },
                 );
+                live.schedule = item.schedule.clone().filter(|g| g.auto);
                 if item.acp.is_none() && !matches!(item.agent.as_str(), "pi" | "claude" | "codex") {
                     live.supported = false;
                 }
@@ -495,6 +518,8 @@ mod tests {
     fn disconnection_keeps_last_seen_and_expires_without_refreshing_it() {
         let item = Item {
             wake_watch: None,
+            original_launch: None,
+            schedule: None,
             ticket_number: None,
             id: "target".into(),
             session: "$0".into(),
@@ -540,6 +565,8 @@ mod tests {
     fn confirmed_deleted_targets_are_not_retained_but_probe_failures_are() {
         let old = Item {
             wake_watch: None,
+            original_launch: None,
+            schedule: None,
             ticket_number: None,
             id: "old".into(),
             session: "$1".into(),

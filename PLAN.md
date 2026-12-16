@@ -9,6 +9,8 @@ Read [AGENTS.md](AGENTS.md) and the [work ledger](docs/work-ledger.md) before st
 
 ## Active work
 - [Task 0259: CC-203 chat links](docs/tasks/done/0259-chat-links.md) — deployed.
+- [Task 0253: Scheduled final reports](docs/tasks/done/0253-scheduled-reports.md) — deployed.
+- [Task 0247: Scheduled run lifecycle](docs/tasks/done/0247-scheduled-lifecycle.md) — deployed.
 - [Task 0245: Worker batching](docs/tasks/done/0245-worker-batch.md) — deployed.
 - [Task 0244: Decision image snapshots](docs/tasks/done/0244-decision-images.md) — deployed.
 - [Task 0243: Command approvals](docs/tasks/done/0243-command-approvals.md) — deployed.

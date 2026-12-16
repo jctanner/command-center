@@ -22,7 +22,7 @@ type AgentState = 'working' | 'ready' | 'approval' | 'awaiting_trust' | 'rate_li
 type Activity = { state: AgentState; source: string; reason: string; evidence_at?: number; observed_at: number; transition?: string };
 export type AgentFileTarget={host:string;connection:string;path:string};
 export type QueueTarget = { instance?:string|null;host: string; connection: string; session: string; window: string; pane: string };
-type Item = {wake_watch?:'watched'|'paused';ticket_number?:number;runtime_seconds?:number|null;acp?:{command_running?:boolean;broker:string;instance:string;endpoint?:string;conversation?:string};token_metrics?:TokenMetrics|null; folder_trust?:InputQuestion|null; background_tasks?:BackgroundSnapshot|null;card?:AgentCard;attention?: ReadState; id: string; session: string; session_name: string; window: string; window_name: string; pane: string; project: string; agent: string; prompt: string; context: string; status?: 'attention' | 'live' | 'disconnected'; activity?: Activity; last_seen?: number };
+type Item = {schedule?:{id:string;title:string;due:number;launch:string};wake_watch?:'watched'|'paused';ticket_number?:number;runtime_seconds?:number|null;acp?:{command_running?:boolean;broker:string;instance:string;endpoint?:string;conversation?:string};token_metrics?:TokenMetrics|null; folder_trust?:InputQuestion|null; background_tasks?:BackgroundSnapshot|null;card?:AgentCard;attention?: ReadState; id: string; session: string; session_name: string; window: string; window_name: string; pane: string; project: string; agent: string; prompt: string; context: string; status?: 'attention' | 'live' | 'disconnected'; activity?: Activity; last_seen?: number };
 type Host = { id: string; name: string; connection_revision: string; error?: string; limited: boolean; items: Item[] };
 type Snapshot = { layout?:AgentLayout|null;checked_at: number; hosts: Host[] };
 type Message = { kind?:'command'|'command_output'; id: string; role: 'user' | 'assistant'; text: string; timestamp: string; order?: number; truncated?: boolean };
@@ -453,6 +453,7 @@ export class AttentionQueue {
     if(selected?.getClientRects().length)selected.scrollIntoView({block:'nearest',inline:'nearest'});
     return true;
   }
+  private expandedSchedules=new Set<string>();
   private draftKey() { return `${this.selected}/${this.detailData?.instance || 'unverified'}`; }
   private render() {
     if (!this.visible||this.dragging) return;
@@ -492,7 +493,7 @@ export class AttentionQueue {
         const used=context?.used,capacity=context?.window;
         const fill=!metrics?.stale&&metrics?.association!=='project'&&(!metrics?.instance||metrics.instance===instance)&&
           used!=null&&used>=0&&capacity!=null&&capacity>0?Math.min(1,used/capacity):undefined;
-        return [{watch:item.wake_watch,name:agentTitle(item),machine:h.name,state:h.error?'disconnected':state,
+        return [{schedule:item.schedule,watch:item.wake_watch,name:agentTitle(item),machine:h.name,state:h.error?'disconnected':state,
           runtime:item.runtime_seconds,fill,ticket:item.ticket_number,
           target:{host:h.id,connection:h.connection_revision,session:item.session,window:item.window,pane:item.pane,instance}}];
       }));
@@ -520,7 +521,7 @@ export class AttentionQueue {
       if(item.card?.color&&/^#[0-9a-f]{6}$/i.test(item.card.color)){b.classList.add('has-custom-color');b.style.setProperty('--agent-card-color',item.card.color);}
       folder.className='queue-card-path';
       const machine=node('small',`${h.name} / ${item.agent}`);machine.className='queue-card-machine';
-      const name=node('strong',item.card?.name||(waiting(item)?item.prompt:agentTitle(item)));
+      const name=node('strong',item.card?.name||(waiting(item)?item.prompt:agentTitle(item)));if(item.schedule)name.append(' · '+new Date(item.schedule.due*1000).toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}));
       name.className='queue-card-name';name.title=name.textContent||'';
       const metrics=item.token_metrics;const model=metrics?.association==='process'&&metrics.provider===item.agent&&(!metrics.instance||metrics.instance===item.attention?.instance)?metrics.model?.trim():'';const harness=model?`${item.agent} / ${model}`:item.agent;
       const context=node('small');context.className='queue-card-context';if(item.acp){const badge=node('span','ACP');badge.className='agent-protocol';context.append(badge,document.createTextNode(' · '));}context.title=`${h.name} · ${harness} · ${item.project} · ${item.session_name} / ${item.window_name} / ${item.pane}`;
@@ -558,7 +559,26 @@ export class AttentionQueue {
         });
       }; return b;
     });
-    this.list.replaceChildren(...cards);
+    const groups=new Map<string,number[]>();
+    cards.forEach((_,i)=>{const key=entries[i].item.schedule?.id;if(key){const members=groups.get(key)||[];members.push(i);groups.set(key,members)}});
+    const list:HTMLElement[]=[];
+    for(const [i,b] of cards.entries()){
+      const group=entries[i].item.schedule;
+      if(!group){list.push(b);continue}
+      const members=groups.get(group.id)!;if(i!==members[0])continue;
+      const expanded=this.expandedSchedules.has(group.id)||members.length===1;
+      const blocked=members.filter(n=>waiting(entries[n].item)).length;
+      const count=members.length+' run'+(members.length===1?'':'s');
+      const toggle=node('button',(expanded?'▾ ':'▸ ')+group.title+' · '+count+(blocked?' · '+blocked+' waiting':''));
+      toggle.className='queue-schedule';toggle.dataset.schedule=group.id;toggle.disabled=members.length===1;
+      toggle.setAttribute('aria-expanded',String(expanded));
+      toggle.onclick=()=>{if(expanded)this.expandedSchedules.delete(group.id);else this.expandedSchedules.add(group.id);this.render();this.list.querySelector<HTMLButtonElement>('[data-schedule="'+CSS.escape(group.id)+'"]')?.focus({preventScroll:true})};
+      list.push(toggle);
+      const sorted=[...members].sort((a,b)=>Number(waiting(entries[b].item))-Number(waiting(entries[a].item))||entries[b].item.schedule!.due-entries[a].item.schedule!.due);
+      if(expanded)list.push(...sorted.map(n=>cards[n]));
+      else list.push(cards[sorted.find(n=>entries[n].item.id===this.selected)??sorted[0]]);
+    }
+    this.list.replaceChildren(...list);
     if(focusedCard)[...this.list.querySelectorAll<HTMLButtonElement>('.queue-card')].find(b=>b.dataset.agentId===focusedCard)?.focus({preventScroll:true});
     this.list.scrollTop = scroll;
     if (!entries.length) this.list.append(node('p', this.snapshot ? 'No agents match these filters.' : 'Checking machines…'));

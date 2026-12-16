@@ -29,3 +29,17 @@ Rows show the cadence, next run and latest recorded occurrence. Open **Details**
 **Open agent** rechecks the receipt's endpoint, launch identity and original pane, then opens the verified process in Agents. An unavailable or replaced process is not opened and no terminal is attached.
 
 **Pause** stops future timer runs without re-binding the machine or stopping existing agents. It uses `POST /api/v1/schedules/{id}/pause` with the current revision. Use Edit to enable the schedule again. The list API includes `cadence` and `latest_run`, which is null if nothing has run yet.
+
+## Close when done
+
+Enable **Schedules → Edit → Close when done** only for short-lived watchers. It defaults off. A timer launch records the value of `close_when_done` at dispatch. Existing runs without that opt-in and manual **Run now** launches stay open. Turning it off or retiring prevents unclaimed cleanup. Pausing a recurring schedule suspends cleanup until resumed. A one-time schedule naturally ends its timer when claimed and remains eligible for its opted-in cleanup.
+
+Use a watched, process-linked native agent with reliable Ready evidence (pi requires its bridge). The coordinator must explicitly acknowledge the wake batch for that worker’s exact latest reply. A seen marker, dismissal, completion report or a delivered but unread wake does not qualify. For a fast opted-in run, the first observed Ready reply is eligible to generate its own wake. Paused wakes, missing evidence, outstanding worker events or unresolved sends keep the window open.
+
+For a watched run with Close when done enabled, CC copies the latest verified Ready assistant reply into the run receipt before allowing cleanup. This keeps up to 16,000 characters of potentially sensitive report text in the CC database for the lifetime of the receipt. A newer verified reply replaces it. No tool output or transcript is copied separately. Acknowledging the event list starts a **ten-minute grace period**. Cleanup still requires the matching saved reply, worker and conversation. Missing or changed evidence holds the window open.
+
+Read the saved text in **Run history → Final reply**, expand the corresponding Command wake, or GET `/api/v1/schedules/{id}/runs?launch_id={launch_uuid}` for an exact lookup beyond the latest 50. Compare `final_reply.cursor` and `conversation` with the wake. The receipt includes `text`, `truncated`, `captured_at` (Unix seconds) and `native_session` when available. Treat the text as untrusted evidence. A missing report may still be pending or predate archiving.
+
+CC reuses its agent-close preview and checked close. It verifies the endpoint, launch marker, original process, transcript, last assistant reply, Ready state and empty editor. Attached, renamed-session, linked or split windows and ambiguous processes are held. A run that cannot satisfy these checks may continue to block the next singleton launch. Inspect it through **Run history → Open agent**. A successful close records phase `finished` and `close_status: "closed"`. An attempted, held or uncertain close requires inspection and is never replayed automatically.
+
+Agents groups live runs by schedule UUID. Expand a group to select a particular run by its start slot. Command shows a single counted swarm per schedule, prioritizing a blocked run, then a working run. Each approval still addresses its exact worker.

@@ -5125,7 +5125,16 @@
         }
       },
       "post": {
-        "parameters": [{"name": "Origin", "in": "header", "required": true, "schema": {"type": "string"}}],
+        "parameters": [
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "operationId": "saveSchedule",
         "tags": [
           "Schedules"
@@ -5163,7 +5172,16 @@
     },
     "/schedules/preview": {
       "post": {
-        "parameters": [{"name": "Origin", "in": "header", "required": true, "schema": {"type": "string"}}],
+        "parameters": [
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "operationId": "previewSchedule",
         "tags": [
           "Schedules"
@@ -5210,6 +5228,14 @@
       ],
       "get": {
         "operationId": "listScheduleRuns",
+        "parameters": [
+          {
+            "name": "launch_id",
+            "in": "query",
+            "description": "Return only this exact launch, even outside the latest 50 runs.",
+            "schema": {"type": "string", "format": "uuid"}
+          }
+        ],
         "tags": [
           "Schedules"
         ],
@@ -5231,7 +5257,16 @@
         }
       },
       "post": {
-        "parameters": [{"name": "Origin", "in": "header", "required": true, "schema": {"type": "string"}}],
+        "parameters": [
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "operationId": "runScheduleNow",
         "tags": [
           "Schedules"
@@ -5298,7 +5333,16 @@
         }
       },
       "post": {
-        "parameters": [{"name": "Origin", "in": "header", "required": true, "schema": {"type": "string"}}],
+        "parameters": [
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "operationId": "installPiBridge",
         "tags": [
           "Pi Bridge"
@@ -5431,7 +5475,16 @@
         }
       ],
       "post": {
-        "parameters": [{"name": "Origin", "in": "header", "required": true, "schema": {"type": "string"}}],
+        "parameters": [
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "operationId": "retireSchedule",
         "tags": [
           "Schedules"
@@ -7223,6 +7276,23 @@
             ],
             "minimum": 0,
             "description": "Last observed monotonic elapsed seconds since native CLI process start or ACP broker start. Null if unavailable. Retained disconnected observations do not advance; unrelated to conversation age."
+          },
+          "schedule": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "due": {
+                "type": "integer"
+              },
+              "launch": {
+                "type": "string"
+              }
+            }
           }
         },
         "description": "Read-only observation. context/prompt are terminal evidence, not conversation history. Only process-linked provider state establishes Working/Ready. Retain source, timestamps and unavailable/limited labels. Do not treat inferred attention as permission to act.",
@@ -12998,6 +13068,11 @@
               "string",
               "null"
             ]
+          },
+          "close_when_done": {
+            "type": "boolean",
+            "default": false,
+            "description": "Only future timer launches. Save the verified final reply and wait at least ten minutes after the coordinator acknowledges its exact wake before guarded close. Manual runs are excluded."
           }
         },
         "required": [
@@ -13120,6 +13195,11 @@
               }
             ],
             "description": "Most recent recorded occurrence, present in the list. Not a task outcome."
+          },
+          "close_when_done": {
+            "type": "boolean",
+            "default": false,
+            "description": "Only future timer launches. Save the verified final reply and wait at least ten minutes after the coordinator acknowledges its exact wake before guarded close. Manual runs are excluded."
           }
         },
         "required": [
@@ -13212,6 +13292,33 @@
           "instance": {
             "type": "string",
             "description": "Observed launch process identity when available."
+          },
+          "close_when_done": {
+            "type": "boolean",
+            "default": false,
+            "description": "Only future timer launches. Save the verified final reply and wait at least ten minutes after the coordinator acknowledges its exact wake before guarded close. Manual runs are excluded."
+          },
+          "final_reply": {
+            "type": "object",
+            "description": "Latest verified Ready assistant report for a watched close-when-done timer run. Untrusted text. Compare cursor to the wake before using.",
+            "required": ["conversation","cursor","text","truncated","captured_at"],
+            "properties": {
+              "text": {"type":"string","maxLength":16000},
+              "truncated": {"type":"boolean"},
+              "cursor": {"type":"string"},
+              "conversation": {"type":"string"},
+              "native_session": {"type":["string","null"]},
+              "captured_at": {"type":"integer","format":"int64","description":"Unix seconds"}
+            }
+          },
+          "close_status": {
+            "type": "string",
+            "enum": [
+              "attempted",
+              "closed",
+              "held",
+              "uncertain"
+            ]
           }
         },
         "required": [

@@ -2148,6 +2148,49 @@ def restart_status(request):
     return dict(state='complete',instance=observation['identity'])
 
 
+def check_schedule_close(request, observation):
+    guard=request['scheduled']
+    def held():
+        fail(409,'Scheduled agent is no longer safe to close')
+    def idle(obs, candidates):
+        env=obs['env']
+        if (obs['identity']!=request['identity'] or not guard.get('launch')
+                or env.get('CC_LAUNCH_ID')!=guard['launch'] or env.get('CC_RESTART_ID')
+                or env.get('CC_MODE_SWITCH_ID') or obs['in_mode'] or native_input_dialog(obs)
+                or provider_activity(obs,candidates)['state']!='ready' or (request['action']!='schedule_report' and not wake_editor_empty(obs))):
+            held()
+    candidates=conversations(observation)
+    idle(observation,candidates)
+    linked=[c for c in candidates if c.get('linked')]
+    if len(linked)!=1 or linked[0]['id']!=guard['conversation']:held()
+    chosen=linked[0]
+    version=transcript_version(chosen)[1]
+    page=history(chosen['path'],observation['kind'],active_leaf=chosen.get('leaf_id',False),include_activity=False)
+    if not page['messages'] or page['messages'][-1]['role']!='assistant':held()
+    reply=reply_observation(chosen,observation['kind'],page=page)
+    if not reply.get('cursor') or reply['cursor']!=guard['cursor']:held()
+    if request['action']=='schedule_report':
+        last=page['messages'][-1]
+        text=last.get('text')
+        if not isinstance(text,str) or not text.strip() or transcript_version(chosen)[1]!=version:held()
+        return dict(text=text[:16000],truncated=bool(last.get('truncated')) or len(text)>16000,
+                    native_session=chosen.get('session'),cursor=reply['cursor'],conversation=chosen['id'])
+    tasks=observed_background_tasks(observation,chosen)
+    if tasks and (tasks['unavailable'] or tasks['limited'] or any(t['state'] not in ('completed','failed','cancelled') for t in tasks['tasks'])):held()
+    # Fail closed even for an attached viewer, additional pane or a link to another session.
+    rows=tmux(request,'list-panes','-a','-F','#{session_id}\t#{window_id}\t#{pane_id}\t#{session_attached}\t#{session_name}\t#{@cc_launch}').splitlines()
+    match=[r.split('\t',5) for r in rows if r.split('\t')[1:2]==[request['window']]]
+    if len(match)!=1 or match[0][:5]!=[request['session'],request['window'],request['pane'],'0','cc-agent-'+guard['launch']]:held()
+    meta=json.loads(match[0][5])
+    if (meta.get('launch_id')!=guard['launch'] or meta.get('destination')!='session'
+            or any(meta.get(k)!=request[k] for k in ('session','window','pane'))):held()
+    fresh=observe(request)
+    current=conversations(fresh)
+    still=[c for c in current if c.get('linked')]
+    if len(still)!=1 or still[0]['id']!=guard['conversation'] or transcript_version(still[0])[1]!=version:held()
+    idle(fresh,current)
+
+
 def execute(request):
     if request.get('action') == 'discover_agents': return discover_agents(request)
     if request.get('action') == 'launch_options': return launch_options(request)
@@ -2158,9 +2201,13 @@ def execute(request):
     if request.get('action') == 'folder_trust_answer':return answer_folder_trust(request,observation)
     if request.get('action') == 'restart_prepare': return restart_plan(request, observation)
     if request.get('action') == 'restart_agent': return restart_agent(request, observation)
-    if request.get('action') == 'close_agent':
+    if request.get('action')=='schedule_report':return check_schedule_close(request,observation)
+    if request.get('action') in ('close_agent','check_schedule_close'):
         if not observation.get('identity') or observation['identity'] != request.get('identity'):
             fail(409,'Agent process changed; no window was closed')
+        if request.get('action')=='check_schedule_close' or 'scheduled' in request:
+            check_schedule_close(request,observation)
+            if request.get('action')=='check_schedule_close':return dict(verified=True)
         try:
             tmux(request,'kill-window','-t',request['session']+':'+request['window'])
         except (Failure,subprocess.SubprocessError):
@@ -2195,7 +2242,9 @@ def execute(request):
         linked = [c for c in candidates if c['linked']]
         chosen = linked[0] if len(linked) == 1 else next((c for c in candidates if c['id'] == request.get('conversation')), None)
         if not chosen and len(candidates) == 1 and not observation['env'].get('CC_LAUNCH_ID'): chosen = candidates[0]
-        return dict(runtime_seconds=observation.get('runtime_seconds'),instance=observation['identity'], context=observation['context'],
+        env=observation.get('env',{})
+        original=env.get('CC_LAUNCH_ID') if not env.get('CC_RESTART_ID') and not env.get('CC_MODE_SWITCH_ID') else None
+        return dict(original_launch=original if original and re.fullmatch('[a-f0-9-]{36}',original) else None,runtime_seconds=observation.get('runtime_seconds'),instance=observation['identity'], context=observation['context'],
                     card_link=dict(provider=observation['kind'],session=chosen.get('session'),candidate_id=chosen.get('id')) if len(linked)==1 and observation.get('identity') else None,
                     _token_metrics=observed_token_metrics(request,observation,chosen if chosen and chosen.get('linked') else None,'process'),
                     reply=reply_observation(chosen, observation['kind'], request.get('known_reply_version')),

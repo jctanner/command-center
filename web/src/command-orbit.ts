@@ -64,7 +64,16 @@ export class CommandOrbit {
   this.coordinator=coordinator;
   const mode=state==='working'?'thinking':needsInput(state)?'waiting':state==='offline'?'offline':'idle';
   if(mode!==this.mode){this.mode=mode;this.scene.set(mode,0)}
-  const current=new Map(all.map(a=>[key(a.target),a]));
+  const current=new Map<string,Agent>();
+  const priority=(a:Agent)=>needsInput(a.state)?4:a.state==='working'?3:a.state==='rate_limited'?2:a.state==='disconnected'?0:1;
+  for(const agent of all){
+   const group=agent.schedule;
+   if(!group){current.set(key(agent.target),agent);continue}
+   const id='schedule:'+group.id,prior=current.get(id);
+   const members=[...(prior?.members||[]),agent.target];
+   const best=prior&&(priority(prior)>priority(agent)||priority(prior)===priority(agent)&&prior.schedule!.due>group.due)?prior:agent;
+   current.set(id,{...best,members,name:members.length+' run'+(members.length===1?'':'s')+' · '+group.title});
+  }
   // Absence on a failed or partial scan is not evidence of closure.
   for(const [id,f] of this.flights){
    if(current.has(id))continue;

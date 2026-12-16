@@ -1,14 +1,16 @@
 //! Durable schedule occurrences. Claim before launch, never replay a claimed occurrence.
+mod lifecycle;
 use crate::{ApiError, AppState, launch};
 use axum::{
     Json, Router,
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::StatusCode,
     routing::{get, post},
 };
 use chrono::{LocalResult, NaiveDateTime, TimeZone, Utc};
 use chrono_tz::Tz;
 use croner::Cron;
+pub(crate) use lifecycle::{Closing, RunGroup, groups};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -17,6 +19,7 @@ use std::{sync::Arc, time::Duration};
 pub(crate) fn init(c: &Connection) -> rusqlite::Result<()> {
     c.execute_batch("CREATE TABLE IF NOT EXISTS schedules(id TEXT PRIMARY KEY, revision INTEGER NOT NULL, next_at INTEGER, data TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS schedule_runs(id TEXT NOT NULL, due INTEGER NOT NULL, phase TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY(id,due));
+    CREATE INDEX IF NOT EXISTS schedule_launch_lookup ON schedule_runs(json_extract(data,'$.launch_id'));
     CREATE INDEX IF NOT EXISTS schedule_runs_by_time ON schedule_runs(id,CAST(json_extract(data,'$.due') AS INTEGER) DESC);
     CREATE UNIQUE INDEX IF NOT EXISTS schedule_runs_manual_id ON schedule_runs(json_extract(data,'$.manual_id')) WHERE json_extract(data,'$.manual_id') IS NOT NULL;")
 }
@@ -94,6 +97,8 @@ struct Fields {
     timing: Timing,
     enabled: bool,
     singleton: bool,
+    #[serde(default)]
+    close_when_done: bool,
     host: String,
     path: String,
     provider: String,
@@ -119,7 +124,22 @@ struct Write {
     entry: Fields,
 }
 #[derive(Clone, Serialize, Deserialize)]
+struct FinalReply {
+    conversation: String,
+    cursor: String,
+    text: String,
+    truncated: bool,
+    captured_at: i64,
+    native_session: Option<String>,
+}
+#[derive(Clone, Serialize, Deserialize)]
 struct Run {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    final_reply: Option<FinalReply>,
+    #[serde(default)]
+    close_when_done: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    close_status: Option<String>,
     due: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     manual_id: Option<String>,
@@ -216,13 +236,21 @@ async fn list(State(s): State<Arc<AppState>>) -> Result<Json<Vec<Value>>, ApiErr
                   Ok(item)}).collect()
     }).await?))
 }
+#[derive(Deserialize)]
+struct RunQuery {
+    launch_id: Option<uuid::Uuid>,
+}
 async fn history(
     State(s): State<Arc<AppState>>,
     Path(id): Path<String>,
+    Query(q): Query<RunQuery>,
 ) -> Result<Json<Vec<Run>>, ApiError> {
     Ok(Json(
         s.board
             .with(move |c| {
+                if let Some(launch)=q.launch_id {
+                    return read_rows(c,"SELECT data FROM schedule_runs WHERE id=? AND json_extract(data,'$.launch_id')=? LIMIT 1",params![id,launch.to_string()]);
+                }
                 read_rows(
                     c,
                     "SELECT data FROM schedule_runs WHERE id=? ORDER BY CAST(json_extract(data,'$.due') AS INTEGER) DESC, rowid DESC LIMIT 50",
@@ -312,6 +340,9 @@ fn claim(c: &mut Connection, at: i64) -> Result<Option<(Schedule, Run)>, ApiErro
         config.revision += 1;
     }
     let run = Run {
+        close_when_done: config.fields.close_when_done,
+        close_status: None,
+        final_reply: None,
         due,
         manual_id: None,
         phase: if missed { "missed" } else { "claimed" }.into(),
@@ -478,7 +509,9 @@ async fn dispatch(s: &Arc<AppState>, cfg: &Schedule, run: &mut Run) -> Result<()
     run.window = v["window"].as_str().map(str::to_owned);
     run.pane = v["pane"].as_str().map(str::to_owned);
     run.phase = "launched".into();
-    run.note = if v["folder_trust"].is_object() {
+    run.note = if run.close_when_done && !v["folder_trust"].is_object() {
+        "Waiting for a verified final reply and coordinator acknowledgement."
+    } else if v["folder_trust"].is_object() {
         "Agent needs human folder trust."
     } else {
         "Launch accepted. See Agents for live state."
@@ -612,6 +645,9 @@ async fn run_now(
                 return Err(conflict("This one-time singleton is already complete"));
             }
             let run = Run {
+                close_when_done: false,
+                close_status: None,
+                final_reply: None,
                 due: now(),
                 manual_id: Some(b.id),
                 phase: "claimed".into(),
@@ -743,6 +779,7 @@ mod tests {
                     },
                     enabled: true,
                     singleton: true,
+                    close_when_done: false,
                     host: "local".into(),
                     path: "/tmp".into(),
                     provider: "codex".into(),

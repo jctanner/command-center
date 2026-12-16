@@ -181,3 +181,9 @@
 .automated-turn details {margin:auto;width:fit-content;max-width:100%;color:var(--cc-muted);overflow-wrap:anywhere;font-size:13px}
 .automated-turn summary {cursor:pointer;padding:6px 10px;border-radius:10px;background:var(--cc-accent-soft);color:var(--cc-text);line-height:1.45}
 .automated-turn details>div {white-space:pre-wrap;padding:6px;color:var(--cc-text)}
+.schedule-report {min-width:0;overflow-wrap:anywhere}
+.schedule-report>summary {cursor:pointer}
+.schedule-report>div,.schedule-report>pre {
+ white-space:pre-wrap;overflow-wrap:anywhere;max-height:40dvh;overflow:auto;
+ padding:8px;margin:4px 0;font:inherit;color:var(--cc-text);text-align:left
+}

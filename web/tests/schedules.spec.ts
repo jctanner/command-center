@@ -46,12 +46,14 @@ test('mobile preview, save paused by default, and read run history',async({page}
  await edit.getByRole('button',{name:'Preview next runs'}).click();
  await expect(edit.getByRole('listitem')).toHaveCount(5);
  await expect(edit.getByLabel(/Singleton/)).toBeChecked();
+ await expect(edit.getByLabel(/Close when done/)).not.toBeChecked();await edit.getByLabel(/Close when done/).check();
  await expect(edit.getByLabel(/Enabled/)).not.toBeChecked();
  await edit.getByLabel('Absolute project directory').fill(dir);
  await edit.getByLabel('Prompt for each new agent').fill('Prepare the weekday report.');
  await edit.getByRole('button',{name:'Save schedule'}).click();
  await expect(edit).toBeHidden();
  await expect(pane).toContainText('Paused');
+ await expect(pane).toContainText('Close when done');
  await pane.getByRole('button',{name:'Run history'}).click();
  const history=page.getByRole('dialog',{name:'Schedule run history'});
  await expect(history).toContainText('No runs yet.');
@@ -157,4 +159,70 @@ test('next and latest run are visible and the original agent opens without termi
  await open.click();
  await expect(page).toHaveURL(/#\/queue$/);
  expect(terminalSockets).toBe(0);
+});
+
+test('automatic pi run archives before cleanup and waits ten minutes after coordinator ack',async({page})=>{
+ test.setTimeout(85000);
+ const id=randomUUID(),bin=join(dir,'bin','pi'),db=join(dir,'config.board.sqlite3');
+ // A fake harness in an isolated tmux server. Never call a provider or a real agent.
+ writeFileSync(bin,`#!/bin/bash
+exec -a pi /usr/bin/python3 "${dir}/pi_fixture.py" "$@"`,{mode:0o700});
+ writeFileSync(join(dir,'pi_fixture.py'),String.raw`import os,sys,time,json,uuid
+from pathlib import Path
+root=Path(__file__).parent
+os.umask(0o077)
+pid=os.getpid()
+Path('/proc/self/comm').write_text('pi')
+session=str(uuid.uuid4())
+log=root/(session+'.jsonl')
+log.write_text(json.dumps(dict(type='session',version=3,id=session,cwd=os.getcwd()))+'\n'+json.dumps(dict(type='message',id='one',parentId=None,message=dict(role='assistant',content='Report complete')))+'\n')
+status=root/'.pi/agent/command-center-status'/f'{pid}.json'
+status.parent.mkdir(parents=True,exist_ok=True)
+record=dict(schema=1,pid=pid,proc_start=Path('/proc/self/stat').read_text().rsplit(')',1)[1].split()[19],boot_id=Path('/proc/sys/kernel/random/boot_id').read_text().strip(),cwd=os.getcwd(),tmux_pane=os.environ['TMUX_PANE'],session_id=session,session_file=str(log),leaf_id='one',state='working' if 'owner' in sys.argv else 'ready',transition=str(uuid.uuid4()))
+print(chr(10)*40+'─'*25+'\n\n'+'─'*25+'\n/tmp',flush=True)
+while True:
+ record['updated_at']=time.time()
+ status.with_suffix('.tmp').write_text(json.dumps(record))
+ status.with_suffix('.tmp').replace(status)
+ time.sleep(1)
+`);
+ tmux('new-session','-d','-s','test-owner','-n','CC-coordinator.pi','-c',dir,'-e','PI_CODING_AGENT_DIR='+join(dir,'.pi/agent'),bin,'owner');
+ const owner=async()=>((await (await api('command/wakes/targets')).json()) as any[]).find(x=>x.coordinator);
+ await expect.poll(owner,{timeout:15000}).toBeTruthy();
+ const key=(await owner()).key;
+ const config=await api('command/wakes',{action:'configure',revision:0,watch_all:true,workers:[],owner:key});
+ expect(config.status,await config.clone().text()).toBe(200);
+ const entry={title:'Test watcher',timing:{kind:'cron',expression:'0 9 * * *',timezone:'UTC'},enabled:true,singleton:true,close_when_done:true,host:'local',path:dir,provider:'pi',prompt:'Report'};
+ expect((await api('schedules',{id,revision:null,entry})).status).toBe(200);
+ execFileSync('python3',['-c',`import sqlite3,sys,time
+with sqlite3.connect(sys.argv[1]) as c:c.execute("UPDATE schedules SET next_at=? WHERE id=?",(int(time.time()),sys.argv[2]))`,db,id]);
+ const latest=async()=> (await (await api('schedules/'+id+'/runs')).json())[0];
+ await expect.poll(async()=>(await latest())?.phase,{timeout:15000}).toBe('launched');
+ const run=await latest();
+ const pending=async()=> (await (await api('command/wakes')).json()).pending.find((p:any)=>p.details.scheduled_launch===run.launch_id);
+ await expect.poll(pending,{timeout:24000}).toBeTruthy();
+ expect((await latest()).close_status).toBeUndefined();
+ const wake=await pending(),batch=randomUUID();
+ // Stand in for successful delivery, then use the actual ack endpoint.
+ execFileSync('python3',['-c',`import sqlite3,sys,time
+with sqlite3.connect(sys.argv[1]) as c:
+ c.execute("UPDATE wake_inbox SET batch=? WHERE seq=?",(sys.argv[2],sys.argv[3]))
+ c.execute("INSERT INTO wake_audit SELECT ?,?,json_extract(data,'$.owner'),'submitted',1 FROM wake_policy",(sys.argv[2],int(time.time())))`,db,batch,String(wake.seq)]);
+ expect((await api('command/wakes',{action:'ack',owner:key,batch})).status).toBe(200);
+ expect(wake.details.schedule_id).toBe(id);
+ await expect.poll(latest,{timeout:20000}).toMatchObject({phase:'launched',final_reply:{text:'Report complete',truncated:false,cursor:wake.details.reply_cursor,conversation:wake.details.worker.conversation}});
+ expect(tmux('list-sessions','-F','#{session_name}')).toContain('cc-agent-'+run.launch_id);
+ // Age only this isolated fixture's ack instead of waiting ten real minutes.
+ execFileSync('python3',['-c',`import sqlite3,sys
+with sqlite3.connect(sys.argv[1]) as c:c.execute("UPDATE wake_inbox SET ack=ack-601 WHERE batch=?",(sys.argv[2],))`,db,batch]);
+ await expect.poll(async()=>await latest(),{timeout:26000}).toMatchObject({phase:'finished',close_status:'closed'});
+ const [closed]=await (await api('schedules/'+id+'/runs?launch_id='+run.launch_id)).json();
+ expect(closed.final_reply.text).toBe('Report complete');
+ expect(await (await api('schedules/'+id+'/runs?launch_id='+randomUUID())).json()).toEqual([]);
+ await page.goto(base+'/#/schedules');
+ await page.locator('article').filter({hasText:'Test watcher'}).getByRole('button',{name:'Run history'}).click();
+ await page.locator('.schedule-report summary').click();
+ await expect(page.locator('.schedule-report>div')).toHaveText('Report complete');
+ const sessions=tmux('list-sessions','-F','#{session_name}');
+ expect(sessions).not.toContain('cc-agent-'+run.launch_id);expect(sessions).toContain('test-owner');expect(sessions).toContain('original');
 });

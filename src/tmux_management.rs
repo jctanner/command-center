@@ -739,6 +739,48 @@ pub(crate) async fn close_window(
     Path(host): Path<String>,
     Json(b): Json<CloseWindow>,
 ) -> Result<Json<Value>, ApiError> {
+    close_checked(state, host, b, None).await
+}
+
+pub(crate) async fn scheduled_close(
+    s: &Arc<AppState>,
+    host: &str,
+    run: &crate::schedules::Closing,
+) -> Result<(), ApiError> {
+    let t = &run.target;
+    let preview = ClosePreview {
+        connection_revision: t.connection_revision.clone(),
+        session: t.session.clone(),
+        window: t.window.clone(),
+        agent_pane: Some(t.pane.clone()),
+        agent_instance: Some(run.instance.clone()),
+    };
+    let Json(v) = close_preview(State(s.clone()), Path(host.to_owned()), Query(preview)).await?;
+    if v["panes"] != 1 || v["affected_sessions"].as_array().map(Vec::len) != Some(1) {
+        return Err(ApiError(
+            StatusCode::CONFLICT,
+            "Scheduled window has additional panes or links".into(),
+        ));
+    }
+    let request = CloseWindow {
+        connection_revision: t.connection_revision.clone(),
+        session: t.session.clone(),
+        window: t.window.clone(),
+        agent_pane: Some(t.pane.clone()),
+        agent_instance: Some(run.instance.clone()),
+        expected: v["expected"].as_str().unwrap_or_default().to_owned(),
+    };
+    close_checked(s.clone(), host.to_owned(), request, Some(run))
+        .await
+        .map(|_| ())
+}
+
+async fn close_checked(
+    state: Arc<AppState>,
+    host: String,
+    b: CloseWindow,
+    scheduled: Option<&crate::schedules::Closing>,
+) -> Result<Json<Value>, ApiError> {
     let _slot = state.file_slots.try_acquire().map_err(|_| {
         ApiError(
             StatusCode::TOO_MANY_REQUESTS,
@@ -770,7 +812,18 @@ pub(crate) async fn close_window(
     *cache = None;
     state.queue.invalidate();
     if let (Some(pane), Some(instance)) = (b.agent_pane, b.agent_instance) {
-        crate::agents::result(machine.transport.agent_request(json!({"action":"close_agent","session":b.session,"window":b.window,"pane":pane,"identity":instance})).await?)?;
+        let mut request = json!({"action":"close_agent","session":b.session,"window":b.window,"pane":pane,"identity":instance});
+        if let Some(run) = scheduled {
+            request["scheduled"] = run.guard();
+            let mut verify = request.clone();
+            verify["action"] = json!("check_schedule_close");
+            crate::agents::result(machine.transport.agent_request(verify).await?)?;
+            if *state.shutdown.borrow() {
+                return Err(ApiError(StatusCode::CONFLICT, "Stopping".into()));
+            }
+            run.claim(&state).await?;
+        }
+        crate::agents::result(machine.transport.agent_request(request).await?)?;
     } else {
         machine.transport.run(&["kill-window","-t",&format!("{}:{}",b.session,b.window)]).await.map_err(|_|ApiError(StatusCode::BAD_GATEWAY,"Close outcome is uncertain. Check the windows before taking another action; the close will not be retried".into()))?;
     }

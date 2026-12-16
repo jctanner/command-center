@@ -1404,3 +1404,6 @@ button:disabled { opacity: .5; cursor: default; }
 .keyboard-shortcuts-dialog dt { overflow-wrap:anywhere; }
 .keyboard-shortcuts-dialog dd button { padding:4px 8px;min-height:30px; }
 .keyboard-shortcuts-dialog [role=status]:not(:empty) { position:sticky;top:0;background:var(--cc-surface);padding:8px;color:var(--cc-text); }
+
+.queue-schedule {display:block;width:100%;text-align:left;color:var(--cc-accent);font-size:12px;font-weight:600;padding:8px;margin-bottom:4px;background:var(--cc-accent-soft);overflow-wrap:anywhere}
+.queue-schedule:disabled {opacity:1;cursor:default}
