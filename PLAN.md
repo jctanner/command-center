@@ -8,6 +8,7 @@ Read [AGENTS.md](AGENTS.md) and the [work ledger](docs/work-ledger.md) before st
 - [Milestone 0001: maintainable project records](docs/milestones/0001-maintainable-project-records.md) — complete.
 
 ## Active work
+- [Task 0277: Mobile Command design](docs/tasks/done/0277-mobile-command.md) — [three options](docs/plans/0006-mobile-command.md), awaiting selection.
 - [Task 0275: Direct scoped transfer grants](docs/tasks/done/0275-direct-transfers.md) — CC-211 active, one pinned route.
 - [Task 0274: Guarded host transfers](docs/tasks/done/0274-host-transfers.md) — signed review superseded by task 0275.
 - [Task 0273: Second isolated comparison](docs/tasks/done/0273-second-shadow.md) — compared ten targets, partial coverage.
@@ -489,6 +490,7 @@ Read [AGENTS.md](AGENTS.md) and the [work ledger](docs/work-ledger.md) before st
 - [Task 0001: adopt the ledger and repair documentation](docs/tasks/done/0001-adopt-work-ledger.md)
 
 ## Open bugs
+- [Bug 0074: Cramped mobile Command](docs/bugs/open/0074-mobile-command-space.md)
 
 
 
