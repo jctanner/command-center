@@ -8,6 +8,8 @@ Read [AGENTS.md](AGENTS.md) and the [work ledger](docs/work-ledger.md) before st
 - [Milestone 0001: maintainable project records](docs/milestones/0001-maintainable-project-records.md) — complete.
 
 ## Active work
+- [Task 0266: Offline PR watcher](docs/tasks/done/0266-offline-pr-watch.md) — offline replay verified. [Plan 0005](docs/plans/0005-markov-step-connections.md) proposes SSH steps.
+- [Task 0265: Markov workflow exploration](docs/tasks/done/0265-markov-workflows.md) — [Plan 0004](docs/plans/0004-markov-workflows.md) — five choices recorded, live shadow pending approval.
 - [Task 0263: Local feature commits](docs/tasks/done/0263-local-commits.md) — complete.
 - [Task 0262: Pulse transcript alignment](docs/tasks/done/0262-pulse-alignment.md) — deployed.
 - [Task 0261: Stable Pulse composer](docs/tasks/done/0261-pulse-composer.md) — deployed.

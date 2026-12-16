@@ -43,3 +43,7 @@ Read the saved text in **Run history → Final reply**, expand the corresponding
 CC reuses its agent-close preview and checked close. It verifies the endpoint, launch marker, original process, transcript, last assistant reply, Ready state and empty editor. Attached, renamed-session, linked or split windows and ambiguous processes are held. A run that cannot satisfy these checks may continue to block the next singleton launch. Inspect it through **Run history → Open agent**. A successful close records phase `finished` and `close_status: "closed"`. An attempted, held or uncertain close requires inspection and is never replayed automatically.
 
 Agents groups live runs by schedule UUID. Expand a group to select a particular run by its start slot. Command shows a single counted swarm per schedule, prioritizing a blocked run, then a working run. Each approval still addresses its exact worker.
+
+## Offline workflow replay
+
+[PR watch](../../workflows/pr-watch/README.md) exercises a second schedule execution kind in an isolated database. Live HTTP save, Run now and agent dispatch reject workflows. Existing agent entries omit execution and have unchanged behavior. No live workflow route, timer, event delivery or UI is enabled. [Plan 0004](../plans/0004-markov-workflows.md) separates the proposed live contract from this fixture-only implementation.

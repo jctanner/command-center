@@ -1,0 +1,7 @@
+{
+  "kind": "workflow",
+  "profile": "pr-watch",
+  "revision": 1,
+  "notify": "exceptions",
+  "targets": {"sample-a": 101, "sample-b": 102}
+}

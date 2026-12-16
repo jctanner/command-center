@@ -1,0 +1,42 @@
+# Offline only. Run in an empty private working directory with fixture.json.
+entrypoint: main
+workflows:
+  - name: main
+    steps:
+      - name: snapshot
+        type: script_exec
+        params:
+          interpreter: python3
+          path: fixture.py
+          args: [snapshot]
+        register: snapshot
+      - name: manifest
+        type: set_fact
+        vars:
+          batch: "{{ snapshot.stdout | fromjson }}"
+      - name: normalize
+        for_each: batch.items
+        for_each_key: target
+        as: pr
+        concurrency: 2
+        type: script_exec
+        params:
+          interpreter: python3
+          path: fixture.py
+          args: [normalize]
+          stdin: "{{ pr }}"
+        register: readings
+      - name: assemble
+        type: script_exec
+        params:
+          interpreter: python3
+          path: fixture.py
+          args: [assemble, "{{ batch.slot }}"]
+          stdin: "{{ readings }}"
+        register: report
+      - name: publish
+        type: write_file
+        params:
+          path: report.json
+          mode: "0600"
+          content: "{{ report.stdout }}"

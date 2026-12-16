@@ -1,0 +1,591 @@
+//! Offline PR watcher. No host transport, workflow subprocess, or HTTP importer.
+//! The replay owns an isolated SQLite connection, never an AppState.
+use super::*;
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet};
+use uuid::Uuid;
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub(super) enum Execution {
+    Workflow {
+        profile: Profile,
+        revision: u64,
+        #[serde(default)]
+        notify: Notify,
+        targets: BTreeMap<String, u32>,
+    },
+}
+#[derive(Clone, Serialize, Deserialize)]
+pub(super) enum Profile {
+    #[serde(rename = "pr-watch")]
+    PrWatch,
+}
+#[derive(Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Notify {
+    #[default]
+    Digest,
+    Exceptions,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub(super) struct Receipt {
+    id: Uuid,
+    schedule_revision: i64,
+    profile_revision: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    result_sha256: Option<String>,
+    digest: Vec<Entry>,
+    event_recorded: bool,
+}
+impl Receipt {
+    pub(super) fn claimed(schedule_revision: i64, execution: &Execution) -> Self {
+        let Execution::Workflow { revision, .. } = execution;
+        Self {
+            id: Uuid::new_v4(),
+            schedule_revision,
+            profile_revision: *revision,
+            result_sha256: None,
+            digest: Vec::new(),
+            event_recorded: false,
+        }
+    }
+}
+#[derive(Clone, Serialize, Deserialize)]
+struct Entry {
+    target: String,
+    ticket: u32,
+    current: Option<Observation>,
+    gaps: Vec<String>,
+    changes: Vec<String>,
+    exceptions: Vec<String>,
+    last_complete: Option<i64>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Report {
+    version: u32,
+    slot: i64,
+    rows: Vec<Observation>,
+}
+#[derive(Clone, Copy, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+enum State {
+    Open,
+    Merged,
+    Closed,
+}
+#[derive(Clone, Copy, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+enum Checks {
+    Pending,
+    Passed,
+    Failed,
+}
+#[derive(Clone, Copy, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+enum Verdict {
+    Approved,
+    ChangesRequested,
+    Commented,
+    Dismissed,
+}
+#[derive(Clone, Copy, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+enum Failure {
+    ExpiredLogin,
+    Forbidden,
+    Throttled,
+    Unavailable,
+}
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct Review {
+    id: u64,
+    revision: u64,
+    verdict: Verdict,
+}
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct Comment {
+    id: u64,
+    revision: u64,
+}
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct Bot {
+    head: String,
+    id: u64,
+    revision: u64,
+    verdict: Verdict,
+    findings: u32,
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Observation {
+    target: String,
+    error: Option<Failure>,
+    head: Option<String>,
+    state: Option<State>,
+    checks: Option<Checks>,
+    queue: Option<bool>,
+    reviews: Option<Vec<Review>>,
+    comments: Option<Vec<Comment>>,
+    bots: Option<Vec<Bot>>,
+}
+#[derive(Default, Serialize, Deserialize)]
+struct Baseline {
+    good: Observation,
+    gaps: Vec<String>,
+    last_complete: Option<i64>,
+}
+
+fn valid_head(s: &str) -> bool {
+    (7..=64).contains(&s.len())
+        && s.bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+}
+fn unique(ids: impl Iterator<Item = (u64, u64)>) -> bool {
+    let mut seen = BTreeSet::new();
+    ids.into_iter()
+        .all(|(id, revision)| id > 0 && revision > 0 && seen.insert(id))
+}
+impl Observation {
+    fn validate(&mut self) -> Result<(), ApiError> {
+        if self.error.is_some() {
+            if self.head.is_some()
+                || self.state.is_some()
+                || self.checks.is_some()
+                || self.queue.is_some()
+                || self.reviews.is_some()
+                || self.comments.is_some()
+                || self.bots.is_some()
+            {
+                return Err(bad("Provider error mixed with facts"));
+            }
+            return Ok(());
+        }
+        if !self.head.as_deref().is_some_and(valid_head) || self.state.is_none() {
+            return Err(bad("Missing head or pull request state"));
+        }
+        if let Some(items) = &mut self.reviews {
+            items.sort_by_key(|r| r.id);
+            if !unique(items.iter().map(|r| (r.id, r.revision))) {
+                return Err(bad("Invalid review IDs"));
+            }
+        }
+        if let Some(items) = &mut self.comments {
+            items.sort_by_key(|r| r.id);
+            if !unique(items.iter().map(|r| (r.id, r.revision))) {
+                return Err(bad("Invalid comment IDs"));
+            }
+        }
+        if let Some(items) = &mut self.bots {
+            if !unique(items.iter().map(|r| (r.id, r.revision)))
+                || items.iter().any(|b| !valid_head(&b.head))
+            {
+                return Err(bad("Invalid bot observation"));
+            }
+            let had_verdicts = !items.is_empty();
+            items.retain(|b| Some(&b.head) == self.head.as_ref());
+            items.sort_by_key(|r| r.id);
+            // An old-head verdict alone cannot attest to current coverage.
+            if had_verdicts && items.is_empty() {
+                self.bots = None;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn compare(
+    target: &str,
+    ticket: u32,
+    current: Option<Observation>,
+    prior: &mut Baseline,
+    slot: i64,
+) -> Entry {
+    let mut row = Entry {
+        target: target.into(),
+        ticket,
+        current,
+        gaps: vec![],
+        changes: vec![],
+        exceptions: vec![],
+        last_complete: prior.last_complete,
+    };
+    let old = &mut prior.good;
+    match row.current.as_ref() {
+        None => row.gaps.push("missing_target".into()),
+        Some(o) if o.error.is_some() => row.gaps.push(
+            serde_json::to_value(o.error)
+                .unwrap()
+                .as_str()
+                .unwrap()
+                .into(),
+        ),
+        Some(o) => {
+            let first = old.head.is_none();
+            let open = o.state == Some(State::Open);
+            if first {
+                row.changes.push("baseline".into());
+            }
+            if !first && old.head != o.head {
+                if open {
+                    row.exceptions.push("head_changed".into());
+                }
+                old.checks = None;
+                old.queue = None;
+                old.bots = None;
+            }
+            if !first && old.state != o.state {
+                match o.state {
+                    Some(State::Merged) => row.changes.push("merged".into()),
+                    Some(State::Closed) => row.changes.push("closed".into()),
+                    _ => row.exceptions.push("reopened".into()),
+                }
+            }
+            old.head.clone_from(&o.head);
+            old.state = o.state;
+            if let Some(checks) = o.checks {
+                if open && old.checks != o.checks {
+                    if checks == Checks::Failed {
+                        row.exceptions.push("checks_failed".into());
+                    } else if !first {
+                        row.changes.push("checks_changed".into());
+                    }
+                }
+                old.checks = Some(checks);
+            } else {
+                row.gaps.push("checks".into());
+            }
+            if let Some(queued) = o.queue {
+                if open && old.queue == Some(true) && !queued {
+                    row.exceptions.push("queue_dropped".into());
+                }
+                if open && old.queue == Some(false) && queued {
+                    row.changes.push("queued".into());
+                }
+                old.queue = Some(queued);
+            } else {
+                row.gaps.push("queue".into());
+            }
+            // A present list represents complete coverage. Missing fields retain
+            // their own baseline, never an invented empty observation.
+            if let Some(reviews) = &o.reviews {
+                let previous = old.reviews.as_deref().unwrap_or_default();
+                for r in reviews {
+                    let before = previous
+                        .binary_search_by_key(&r.id, |v| v.id)
+                        .ok()
+                        .map(|i| &previous[i]);
+                    if before == Some(r) {
+                        continue;
+                    }
+                    if open
+                        && r.verdict != Verdict::Approved
+                        && (!first || r.verdict == Verdict::ChangesRequested)
+                    {
+                        row.exceptions.push(
+                            if before.is_some() {
+                                "review_edited"
+                            } else {
+                                "review_received"
+                            }
+                            .into(),
+                        );
+                    } else if !first {
+                        row.changes.push("review_changed".into());
+                    }
+                }
+                if open
+                    && previous
+                        .iter()
+                        .any(|r| reviews.binary_search_by_key(&r.id, |x| x.id).is_err())
+                {
+                    row.exceptions.push("review_removed".into());
+                }
+                old.reviews.clone_from(&o.reviews);
+            } else {
+                row.gaps.push("reviews".into());
+            }
+            if let Some(comments) = &o.comments {
+                if open && !first && old.comments.as_deref().unwrap_or_default() != comments {
+                    row.exceptions.push("discussion_changed".into());
+                }
+                old.comments.clone_from(&o.comments);
+            } else {
+                row.gaps.push("comments".into());
+            }
+            if let Some(bots) = &o.bots {
+                let previous = old.bots.as_deref().unwrap_or_default();
+                for bot in bots {
+                    if previous
+                        .binary_search_by_key(&bot.id, |b| b.id)
+                        .is_ok_and(|i| previous[i] == *bot)
+                    {
+                        continue;
+                    }
+                    if open && (bot.verdict != Verdict::Approved || bot.findings > 0) {
+                        row.exceptions.push("bot_findings".into());
+                    } else if !first {
+                        row.changes.push("bot_verdict".into());
+                    }
+                }
+                old.bots.clone_from(&o.bots);
+            } else {
+                row.gaps.push("bots".into());
+            }
+        }
+    }
+    if row.gaps.is_empty() {
+        prior.last_complete = Some(slot);
+        row.last_complete = Some(slot);
+    }
+    if row.gaps != prior.gaps {
+        row.changes.push(
+            if row.gaps.is_empty() {
+                "coverage_restored"
+            } else {
+                "coverage_gap"
+            }
+            .into(),
+        );
+        prior.gaps.clone_from(&row.gaps);
+    }
+    row.exceptions.sort();
+    row.exceptions.dedup();
+    row.changes.sort();
+    row.changes.dedup();
+    row
+}
+
+const OFFLINE_ID: &str = "00000000-0000-4000-8000-000000000001";
+const LIMIT: usize = 256 * 1024;
+
+// Only private replay databases get this schema. HTTP save and dispatch
+// reject workflows even if a future schedule is opened by this version.
+fn setup(c: &Connection, execution: Execution, first: i64) -> Result<(), ApiError> {
+    let Execution::Workflow {
+        revision, targets, ..
+    } = &execution;
+    if *revision != 1
+        || targets.is_empty()
+        || targets.len() > 64
+        || targets.iter().any(|(k, t)| {
+            *t == 0
+                || k.is_empty()
+                || k.len() > 64
+                || !k
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
+        })
+    {
+        return Err(bad("Invalid offline profile or manifest"));
+    }
+    let timing = Timing::Cron {
+        expression: "5 * * * *".into(),
+        timezone: "America/New_York".into(),
+    };
+    if first <= 0 || timing.next(first - 1)? != Some(first) {
+        return Err(bad("Expected hourly slot at minute 05"));
+    }
+    init(c).map_err(db)?;
+    crate::signals::init(c).map_err(db)?;
+    crate::wakes::init(c).map_err(db)?;
+    c.execute_batch("CREATE TABLE workflow_baseline(schedule TEXT PRIMARY KEY, slot INTEGER NOT NULL, data TEXT NOT NULL)").map_err(db)?;
+    let cfg = Schedule {
+        id: OFFLINE_ID.into(),
+        endpoint: "offline".into(),
+        revision: 1,
+        retired: false,
+        fields: Fields {
+            title: "PR watch replay".into(),
+            timing,
+            execution: Some(execution),
+            enabled: true,
+            singleton: true,
+            close_when_done: false,
+            host: "offline".into(),
+            provider: String::new(),
+            path: String::new(),
+            prompt: String::new(),
+            model: None,
+            python_venv: None,
+        },
+    };
+    c.execute(
+        "INSERT INTO schedules VALUES(?,?,?,?)",
+        params![cfg.id, cfg.revision, first, checked(&cfg)?],
+    )
+    .map_err(db)?;
+    Ok(())
+}
+
+fn parse(bytes: &[u8]) -> Result<Report, ApiError> {
+    if bytes.len() > LIMIT {
+        return Err(bad("Oversized workflow result"));
+    }
+    let mut report: Report =
+        serde_json::from_slice(bytes).map_err(|_| bad("Malformed workflow result"))?;
+    if report.version != 1 || report.rows.len() > 64 || report.slot <= 0 {
+        return Err(bad("Invalid workflow version, size or time"));
+    }
+    for row in &mut report.rows {
+        row.validate()?;
+    }
+    report.rows.sort_by(|a, b| a.target.cmp(&b.target));
+    if report.rows.windows(2).any(|w| w[0].target == w[1].target) {
+        return Err(bad("Duplicate observation"));
+    }
+    Ok(report)
+}
+
+fn import(c: &mut Connection, id: &str, expected: Uuid, report: Report) -> Result<Run, ApiError> {
+    let slot = report.slot;
+    let tx = c.transaction().map_err(db)?;
+    let cfg = read_schedule(&tx, id)?;
+    let Some(Execution::Workflow {
+        targets,
+        notify,
+        revision,
+        ..
+    }) = &cfg.fields.execution
+    else {
+        return Err(conflict("Not a workflow"));
+    };
+    let mut run: Run = decode(
+        tx.query_row(
+            "SELECT data FROM schedule_runs WHERE id=? AND due=?",
+            params![id, slot],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(db)?
+        .ok_or_else(|| conflict("Unclaimed workflow slot"))?,
+    )?;
+    let receipt = run
+        .workflow
+        .as_mut()
+        .ok_or_else(|| conflict("Expected a workflow receipt"))?;
+    if expected != receipt.id
+        || cfg.revision != receipt.schedule_revision
+        || *revision != receipt.profile_revision
+        || cfg.endpoint != run.endpoint
+        || cfg.retired
+    {
+        return Err(conflict("Workflow identity changed"));
+    }
+    let hash = format!("{:x}", Sha256::digest(checked(&report)?.as_bytes()));
+    if let Some(saved) = &receipt.result_sha256 {
+        if saved == &hash {
+            return Ok(run);
+        }
+        return Err(conflict("Conflicting result for completed workflow"));
+    }
+    if run.phase != "claimed" || report.rows.iter().any(|r| !targets.contains_key(&r.target)) {
+        return Err(conflict("Inactive slot or target outside manifest"));
+    }
+    let previous: Option<(i64, String)> = tx
+        .query_row(
+            "SELECT slot,data FROM workflow_baseline WHERE schedule=?",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .map_err(db)?;
+    let mut baseline: BTreeMap<String, Baseline> = match previous {
+        Some((at, _)) if at >= slot => return Err(conflict("Stale workflow result")),
+        Some((_, data)) => decode(data)?,
+        None => BTreeMap::new(),
+    };
+    let mut items: BTreeMap<_, _> = report
+        .rows
+        .into_iter()
+        .map(|o| (o.target.clone(), o))
+        .collect();
+    let mut exceptions = vec![];
+    let mut complete = 0;
+    for (target, ticket) in targets {
+        let row = compare(
+            target,
+            *ticket,
+            items.remove(target),
+            baseline.entry(target.clone()).or_default(),
+            slot,
+        );
+        if row.gaps.is_empty() {
+            complete += 1;
+        }
+        if !row.exceptions.is_empty() {
+            exceptions.push(json!({"target":target,"ticket":ticket,"reasons":row.exceptions}));
+        }
+        receipt.digest.push(row);
+    }
+    tx.execute(
+        "INSERT OR REPLACE INTO workflow_baseline VALUES(?,?,?)",
+        params![id, slot, checked(&baseline)?],
+    )
+    .map_err(db)?;
+    if *notify == Notify::Exceptions && !exceptions.is_empty() {
+        receipt.event_recorded =
+            crate::wakes::workflow_exception(&tx, id, slot, expected, Value::Array(exceptions))?;
+    }
+    receipt.result_sha256 = Some(hash);
+    run.phase = if complete == targets.len() {
+        "finished"
+    } else {
+        "partial"
+    }
+    .into();
+    run.note = format!("{complete}/{} targets complete", targets.len());
+    if tx
+        .execute(
+            "UPDATE schedule_runs SET phase=?,data=? WHERE id=? AND due=? AND phase='claimed'",
+            params![run.phase, checked(&run)?, id, slot],
+        )
+        .map_err(db)?
+        != 1
+    {
+        return Err(conflict("Workflow claim changed"));
+    }
+    tx.commit().map_err(db)?;
+    Ok(run)
+}
+
+/// Replay synthetic Markov reports against a disposable scheduler. No app
+/// configuration, transport, wake worker or persistent database is opened.
+pub fn replay_pr_watch(profile: &[u8], reports: &[Vec<u8>]) -> Result<Value, String> {
+    fn run(profile: &[u8], reports: &[Vec<u8>]) -> Result<Value, ApiError> {
+        if profile.len() > 16384 || reports.is_empty() || reports.len() > 48 {
+            return Err(bad("Expected a profile and 1–48 hourly reports"));
+        }
+        let mut c = Connection::open_in_memory().map_err(db)?;
+        let mut out = Vec::new();
+        for (i, bytes) in reports.iter().enumerate() {
+            let report = parse(bytes)?;
+            if i == 0 {
+                setup(
+                    &c,
+                    serde_json::from_slice(profile).map_err(|_| bad("Invalid workflow profile"))?,
+                    report.slot,
+                )?;
+            }
+            let (cfg, r) = claim(&mut c, report.slot)?
+                .ok_or_else(|| conflict("Supply consecutive hourly reports"))?;
+            let receipt = r
+                .workflow
+                .ok_or_else(|| conflict("Missing workflow identity"))?;
+            out.push(import(&mut c, &cfg.id, receipt.id, report)?);
+        }
+        serde_json::to_value(out).map_err(db)
+    }
+    run(profile, reports).map_err(|e| e.1)
+}
+
+#[cfg(test)]
+#[path = "workflow_tests.rs"]
+mod tests;

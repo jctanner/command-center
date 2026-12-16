@@ -1,0 +1,7 @@
+{
+  "slot": 1770001500,
+  "items": [
+    {"target": "sample-a", "headRefOid": "aa111111", "state": "OPEN", "checks": "passed", "queue": true, "reviews": [{"id": 8, "revision": 1, "verdict": "approved"}], "comments": [], "bots": []},
+    {"target": "sample-b", "headRefOid": "bb222222", "state": "OPEN", "checks": "pending", "queue": false, "reviews": [], "comments": [], "bots": []}
+  ]
+}

@@ -291,6 +291,28 @@ fn event(
     c.execute("DELETE FROM wake_inbox WHERE seq IN (SELECT seq FROM wake_inbox WHERE ack IS NOT NULL ORDER BY seq DESC LIMIT -1 OFFSET 4096)",[]).map_err(db)?;
     Ok(())
 }
+// Called in the schedule import transaction. Watch-all does not opt a
+// workflow in. The offline replay database has no owner outside tests.
+pub(crate) fn workflow_exception(
+    c: &Connection,
+    schedule: &str,
+    slot: i64,
+    run: Uuid,
+    exceptions: Value,
+) -> Result<bool> {
+    let Some(owner) = policy(c)?.owner else {
+        return Ok(false);
+    };
+    event(
+        c,
+        &owner,
+        &format!("workflow/{schedule}/{slot}"),
+        "workflow.exception",
+        json!({"schedule":schedule,"run":run,"due":slot,"exceptions":exceptions}),
+        now(),
+    )?;
+    Ok(true)
+}
 pub fn answer(c: &Connection, id: &str, revision: u64, time: u64) -> Result<()> {
     if let Some(owner) = policy(c)?.owner {
         event(
@@ -1110,7 +1132,7 @@ pub fn worker(s: Arc<AppState>) -> tokio::task::JoinHandle<()> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     fn agent(name: &str, id: &str) -> Live {
         Live::new(
@@ -1130,6 +1152,40 @@ mod tests {
             )
             .unwrap(),
         )
+    }
+    // Test-only coordinator binding. No transport or worker is started.
+    pub(crate) fn bind_replay(c: &Connection) {
+        let owner = agent("CC-coordinator.pi", "offline");
+        apply(
+            c,
+            Control::Configure {
+                watch_all: true,
+                revision: 0,
+                owner: owner.binding.key.clone(),
+                workers: vec![],
+            },
+            &[owner],
+            101,
+        )
+        .unwrap();
+    }
+    pub(crate) fn acknowledge_replay(c: &Connection) {
+        let owner = policy(c).unwrap().owner.unwrap();
+        let time = now() + 3600;
+        let (id, n) = claim(c, time, &owner).unwrap();
+        assert_eq!(n, 1);
+        c.execute("UPDATE wake_audit SET status='submitted' WHERE id=?", [&id])
+            .unwrap();
+        apply(
+            c,
+            Control::Ack {
+                batch: id.parse().unwrap(),
+                owner: owner.key,
+            },
+            &[],
+            time + 1,
+        )
+        .unwrap();
     }
     fn fixture() -> (Connection, Vec<Live>) {
         let c = Connection::open_in_memory().unwrap();

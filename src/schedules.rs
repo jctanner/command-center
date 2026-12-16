@@ -1,5 +1,6 @@
 //! Durable schedule occurrences. Claim before launch, never replay a claimed occurrence.
 mod lifecycle;
+mod workflow;
 use crate::{ApiError, AppState, launch};
 use axum::{
     Json, Router,
@@ -15,6 +16,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
+pub use workflow::replay_pr_watch;
 
 pub(crate) fn init(c: &Connection) -> rusqlite::Result<()> {
     c.execute_batch("CREATE TABLE IF NOT EXISTS schedules(id TEXT PRIMARY KEY, revision INTEGER NOT NULL, next_at INTEGER, data TEXT NOT NULL);
@@ -93,6 +95,8 @@ impl Timing {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Fields {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    execution: Option<workflow::Execution>,
     title: String,
     timing: Timing,
     enabled: bool,
@@ -134,6 +138,8 @@ struct FinalReply {
 }
 #[derive(Clone, Serialize, Deserialize)]
 struct Run {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    workflow: Option<workflow::Receipt>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     final_reply: Option<FinalReply>,
     #[serde(default)]
@@ -262,6 +268,11 @@ async fn history(
 }
 fn validate(w: &Write) -> Result<(), ApiError> {
     let e = &w.entry;
+    if e.execution.is_some() {
+        return Err(bad(
+            "Workflow schedules are offline-only. No live schedule saved.",
+        ));
+    }
     if !uuid::Uuid::parse_str(&w.id).is_ok_and(|u| u.to_string() == w.id)
         || e.title.trim().is_empty()
         || e.title.len() > 120
@@ -340,6 +351,11 @@ fn claim(c: &mut Connection, at: i64) -> Result<Option<(Schedule, Run)>, ApiErro
         config.revision += 1;
     }
     let run = Run {
+        workflow: config
+            .fields
+            .execution
+            .as_ref()
+            .map(|execution| workflow::Receipt::claimed(config.revision, execution)),
         close_when_done: config.fields.close_when_done,
         close_status: None,
         final_reply: None,
@@ -386,6 +402,10 @@ async fn record(s: &AppState, id: String, r: Run) -> Result<(), ApiError> {
         .await
 }
 async fn dispatch(s: &Arc<AppState>, cfg: &Schedule, run: &mut Run) -> Result<(), ApiError> {
+    // Never fall through to a native agent on an unsupported workflow.
+    if cfg.fields.execution.is_some() || run.workflow.is_some() {
+        return Err(conflict("Workflow dispatch is disabled"));
+    }
     let schedule = cfg.clone();
     if s.board
         .with(move |c| completed_singleton(c, &schedule))
@@ -644,7 +664,11 @@ async fn run_now(
             if completed_singleton(&tx, &cfg)? {
                 return Err(conflict("This one-time singleton is already complete"));
             }
+            if cfg.fields.execution.is_some() {
+                return Err(conflict("Workflow dispatch is disabled"));
+            }
             let run = Run {
+                workflow: None,
                 close_when_done: false,
                 close_status: None,
                 final_reply: None,
@@ -772,6 +796,7 @@ mod tests {
                 endpoint: "local".into(),
                 retired: false,
                 fields: Fields {
+                    execution: None,
                     title: id.into(),
                     timing: Timing::Once {
                         local: "2026-03-06T14:00".into(),
