@@ -8,6 +8,7 @@ Read [AGENTS.md](AGENTS.md) and the [work ledger](docs/work-ledger.md) before st
 - [Milestone 0001: maintainable project records](docs/milestones/0001-maintainable-project-records.md) — complete.
 
 ## Active work
+- [Task 0280: CC-204 review coverage](docs/tasks/pending/0280-pr-review-coverage.md) — backlog for Markov migration.
 - [Task 0279: Mobile Command tabs](docs/tasks/done/0279-mobile-command-tabs.md) — local, awaiting review.
 - [Task 0278: Mobile Command round two](docs/tasks/done/0278-mobile-command-round-two.md) — bottom tabs and short orbit.
 - [Task 0277: Mobile Command design](docs/tasks/done/0277-mobile-command.md) — [three options](docs/plans/0006-mobile-command.md), refined in 0278.
