@@ -8,6 +8,7 @@ Read [AGENTS.md](AGENTS.md) and the [work ledger](docs/work-ledger.md) before st
 - [Milestone 0001: maintainable project records](docs/milestones/0001-maintainable-project-records.md) — complete.
 
 ## Active work
+- [Task 0259: CC-203 chat links](docs/tasks/done/0259-chat-links.md) — deployed.
 - [Task 0237: Decision briefs](docs/tasks/done/0237-decision-briefs.md) — deployed.
 - [Task 0236: CC-88 Shortcut registry and remapping](docs/tasks/done/0236-keyboard-bindings.md) — verified locally.
 - [Task 0235: CC-55 Canvas tools and import](docs/tasks/blocked/0235-canvas-tools.md) — pi checked, Claude needs a trusted directory.

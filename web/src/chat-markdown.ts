@@ -58,10 +58,22 @@ function listDirectory(node:HTMLElement,href:string,project:string,literal=false
   const paragraph=list.previousElementSibling;
   if(paragraph?.tagName!=='P')return;
   const folders=[...paragraph.querySelectorAll('code')].filter(code=>code.textContent?.endsWith('/'));
-  if(folders.length!==1)return;
+  if(!folders.length||folders.length>2)return;
   const folder=folders[0].textContent||'';
-  const [prefix,suffix,extra]=(paragraph.textContent||'').split(folder);
-  if(extra!==undefined||!/^\s*[:.!]?\s*$/.test(suffix||'')||!/\b(?:in|under|inside|to)\s*$/i.test(prefix))return;
+  let intro=(paragraph.textContent||'').trim();
+  // A trailing project description is separate from the list's output location.
+  // Only discard an explicitly labelled project clause, never a second destination.
+  if(folders.length===2){
+    const projectFolder=folders[1].textContent||'';
+    const start=intro.lastIndexOf(projectFolder);
+    if(start<0||!/^\s*[:.!]?$/.test(intro.slice(start+projectFolder.length)))return;
+    const before=intro.slice(0,start);
+    const clause=/[;.]\s*(?:the\s+)?project(?:\s+(?:itself|directory|folder|root))?\s+(?:is|lives in)\s*$/i.exec(before);
+    if(!clause)return;
+    intro=before.slice(0,clause.index);
+  }
+  const [prefix,suffix,extra]=intro.split(folder);
+  if(extra!==undefined||suffix===undefined||!/^\s*(?:\(mode\s+0?[0-7]{3}\)\s*)?[:.!]?$/i.test(suffix)||!/\b(?:in|under|inside|to)\s*$/i.test(prefix))return;
   if(folder.split('/').includes('..'))return;
   return filePath(folder,project,true)||undefined;
 }

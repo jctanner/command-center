@@ -188,3 +188,24 @@ for(const acp of [false,true])test(`CC-186 versioned files use one known directo
  expect(new URL(download.url()).searchParams.get('path')).toBe(join(folder,'demo.v2.mp4'));
  expect((await import('node:fs')).readFileSync((await download.path())!)).toEqual(bytes);
 });
+
+for(const [acp,width] of [[false,1440],[true,393]] as const)test(`private output list keeps the output folder separate from the project at ${width}px`,async({page})=>{
+ const folder=join(dir,'private/builds/demo');
+ mkdirSync(folder,{recursive:true,mode:0o700});
+ const names=['demo.draft.mp4','demo.final.mp4'];
+ names.forEach((name,i)=>writeFileSync(join(folder,name),Buffer.from([42,i]),{mode:0o600}));
+ const messages=[{id:'cuts',role:'assistant',text:'**Demo:** both cuts are 33 s and in `~/private/builds/demo/` (mode 700); the project itself is `var/recordings/demo/`.\n\n- `demo.draft.mp4`: first cut\n- `demo.final.mp4`: second cut\n- `other/video.mp4`\n\nFiles in `~/one/` and `~/two/`:\n- `ambiguous.mp4`'}];
+ await page.setViewportSize({width,height:852});
+ await fixture(page,{acp,provider:'claude',artifacts:true,contextMessages:messages,expectedLinks:4});
+ for(const [index,name] of names.entries()){
+  await page.getByRole('button',{name:`Open file actions for ${name} on Remote machine`,exact:true}).click();
+  const event=page.waitForEvent('download');
+  await page.getByRole('menuitem',{name:'Download file'}).click();
+  const download=await event;
+  expect(new URL(download.url()).searchParams.get('path')).toBe('~/private/builds/demo/'+name);
+  expect((await import('node:fs')).readFileSync((await download.path())!)).toEqual(Buffer.from([42,index]));
+ }
+ for(const name of ['other/video.mp4','ambiguous.mp4']){
+  await expect(page.locator('.chat-file-link').filter({hasText:name})).toHaveAttribute('title','Remote machine › /remote/project/'+name);
+ }
+});
