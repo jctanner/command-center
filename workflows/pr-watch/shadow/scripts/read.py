@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 QUERY = """query($owner:String!, $name:String!, $number:Int!) {
+ rateLimit { cost }
  repository(owner:$owner,name:$name) {
   pullRequest(number:$number) {
    headRefOid state mergeQueueEntry { position }
@@ -69,6 +70,7 @@ def normalize(target, pr):
 
 def read(request):
     target = request["target"]
+    cost = {}
     try:
         home = Path(pwd.getpwuid(os.getuid()).pw_dir)
         owner, name = request["repo"].split("/")
@@ -79,16 +81,20 @@ def read(request):
             [str(home / "bin/gh"), "api", "--hostname", "github.com", "graphql", "--input", "-"],
             input=json.dumps(payload).encode(), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
             timeout=20, check=False, env=env, cwd=home)
-        if result.returncode or len(result.stdout) > 524288:
-            return dict(target=target, error="unavailable")
+        if len(result.stdout) > 524288:
+            return dict(target=target, error="unavailable", **cost)
         body = json.loads(result.stdout)
-        if body.get("errors"):
-            return dict(target=target, error="unavailable")
-        return normalize(target, body["data"]["repository"]["pullRequest"])
+        data = body.get("data") or {}
+        value = (data.get("rateLimit") or {}).get("cost")
+        if type(value) is int and 0 <= value <= 10000:
+            cost = {"graphql_cost": value}
+        if result.returncode or body.get("errors"):
+            return dict(target=target, error="unavailable", **cost)
+        return dict(normalize(target, data["repository"]["pullRequest"]), **cost)
     except PermissionError:
         return dict(target=target, error="forbidden")
     except Exception:
-        return dict(target=target, error="unavailable")
+        return dict(target=target, error="unavailable", **cost)
 
 
 if __name__ == "__main__":

@@ -22,6 +22,10 @@ from pathlib import Path
 assert 'SSH_AUTH_SOCK' not in os.environ
 cmd = os.environ['SSH_ORIGINAL_COMMAND']
 if cmd == "exec '/usr/bin/python3' '--version'":
+    if Path(__file__).with_name("fail").exists():
+        print('Authorization: Bearer private-canary',file=sys.stderr)
+        print('Permission denied: private-canary',file=sys.stderr)
+        sys.exit(23)
     print('Python 3.12')
     sys.exit()
 assert cmd.startswith('python3') and 'MKV1' in cmd
@@ -36,7 +40,7 @@ time.sleep(1)
 def frame(k, data):
     sys.stdout.buffer.write(struct.pack('>cI', k, len(data))+data)
 frame(b'D', b'private-canary')
-frame(b'O', json.dumps(dict(target=target, state='open', head='aabbccdd', queue=False,
+frame(b'O', json.dumps(dict(target=target, graphql_cost=1, state='open', head='aabbccdd', queue=False,
                             checks='passed', reviews=[], comments=[], bots=[])).encode())
 frame(b'X', bytes(4))
 """
@@ -156,6 +160,8 @@ ssh_jump="{route[4]}"
         self.assertTrue(observed and not observed[0]['sealed'])
         self.assertIn('Started inspect', str(observed))
         self.assertEqual(row['complete'],2)
+        self.assertEqual(row['query_costs'],{'pr-1':1,'pr-2':1})
+        self.assertEqual(row['cli_exit_code'],0)
         self.assertFalse(row['workflow']['event_recorded'])
         self.assertTrue(data['sealed'])
         self.assertNotIn('private-canary',str((row,data)))
@@ -163,8 +169,50 @@ ssh_jump="{route[4]}"
         proc,_,again=launch()
         self.assertEqual(rows,again)
         stop(proc)
+        def failure():
+            shadow.update(id=str(uuid.uuid4()),slot=int(time.time()//60)*60)
+            proc,url,rows=launch()
+            row,=rows
+            out=url+'/'+row['workflow']['id']+'/output'
+            with urlopen(Request(out,headers={'X-CC-Workflow-View':'1'})) as r:
+                data=json.load(r)
+            stop(proc)
+            self.assertEqual(row['phase'],'failed')
+            self.assertEqual(row['failed_step'],'preflight')
+            self.assertEqual(row['cli_exit_code'],1)
+            self.assertNotIn('private-canary',str((row,data)))
+            self.assertTrue(data['sealed'])
+            return row,str(data['lines'])
+
+        (d/'fail').touch()
+        bad,log=failure()
+        self.assertEqual(bad['step_exit_code'],23)
+        self.assertIn('Step stderr: Permission denied',log)
+        self.assertIn('[redacted]',log)
+        (d/'fail').unlink()
+        # Simulate losing the configured identity after the preclaim check.
+        empty=d/'empty'
+        daemon(['ssh-agent','-D','-a',empty])
+        for _ in range(100):
+            if empty.exists(): break
+            time.sleep(.02)
+        (d/'ssh.conf').write_text('Host *\n IdentityAgent '+str(empty)+'\n IdentityFile none\n'+config)
+        bad,log=failure()
+        self.assertNotIn('step_exit_code',bad)
+        self.assertIn('CLI stderr: SSH authentication: no usable identity',log)
+        (d/'ssh.conf').write_text(config)
         (d/'pins').write_text(pins.replace((d/'target.pub').read_text(),(d/'relay.pub').read_text()))
-        shadow.update(id=str(uuid.uuid4()),slot=int(time.time()//60)*60)
-        proc,_,bad=launch()
-        self.assertEqual(bad[0]['phase'],'failed')
+        bad,log=failure()
+        self.assertIn('SSH host key unknown or changed',log)
         self.assertEqual(sorted((d/'requests').read_text().splitlines()),['pr-1','pr-2'])
+        # Empty inherited agent prevents the slot claim itself.
+        env['SSH_AUTH_SOCK']=str(empty)
+        shadow.update(id=str(uuid.uuid4()),slot=int(time.time()//60)*60)
+        (d/'policy').write_text(json.dumps(shadow))
+        addr='127.0.0.1:'+str(port())
+        proc=daemon([Path(os.environ['CC_BINARY']).resolve(),'--config',d/'cc.toml',
+                     '--listen',addr,'--web-dir',ROOT/'web/dist'],CC_MARKOV_SHADOW=str(d/'policy'))
+        time.sleep(.6)
+        with urlopen('http://'+addr+'/api/v1/schedules/'+shadow['id']+'/runs') as r:
+            self.assertEqual(json.load(r),[])
+        stop(proc)

@@ -150,6 +150,14 @@ impl Policy {
 #[serde(default)]
 pub(crate) struct Progress {
     #[serde(skip_serializing_if = "Option::is_none")]
+    failed_step: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    step_exit_code: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cli_exit_code: Option<i32>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) query_costs: BTreeMap<String, u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) started: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) ended: Option<i64>,
@@ -211,6 +219,55 @@ pub(crate) async fn output(
     Ok(([("Cache-Control", "no-store")], Json(data)))
 }
 
+// CLI diagnostics can include arbitrary provider output. Preserve only known
+// error classes. Never retain a raw chunk, an interpolated path or a command.
+fn diagnostic(line: &str) -> &'static str {
+    const KNOWN: &[&str] = &[
+        "SSH authentication: no usable identity",
+        "SSH handshake or public key authentication failed",
+        "SSH host key unknown or changed",
+        "SSH host key unknown or no permitted algorithm",
+        "SSH host key unknown",
+        "SSH known_hosts unavailable",
+        "cannot resolve trusted SSH configuration",
+        "invalid or unsupported SSH endpoint configuration",
+        "SSH connection failed",
+        "SSH session unavailable",
+        "SSH jump relay failed",
+        "SSH setup deadline exceeded",
+        "SSH bootstrap requires python3",
+        "SSH bootstrap failed",
+        "SSH protocol failure",
+        "SSH channel lost",
+        "SSH submission failed",
+        "SSH script: child timeout",
+        "SSH script: interpreter or directory unavailable",
+        "context deadline exceeded",
+        "Permission denied",
+        "No such file or directory",
+        "ssh_shell_exec: remote exit",
+        "ssh_script_exec: remote exit",
+    ];
+    KNOWN
+        .iter()
+        .copied()
+        .find(|v| line.contains(v))
+        .unwrap_or("[redacted]")
+}
+
+// Drain continuously so a full pipe cannot stall the workflow. Keep only
+// the last 2 KiB in memory, and never send raw diagnostic text to SQLite.
+async fn stderr_tail(mut pipe: impl tokio::io::AsyncRead + Unpin) -> Vec<u8> {
+    use tokio::io::AsyncReadExt;
+    let mut tail = Vec::with_capacity(2048);
+    let mut buf = [0u8; 2048];
+    while let Ok(n @ 1..) = pipe.read(&mut buf).await {
+        tail.drain(..(tail.len() + n).saturating_sub(2048));
+        tail.extend_from_slice(&buf[..n]);
+    }
+    tail
+}
+
 struct Observer {
     run: Run,
     id: Uuid,
@@ -234,7 +291,26 @@ impl Observer {
             offset: 0,
         }
     }
-    fn poll(&mut self, path: &FsPath, p: &Policy) -> Checked<bool> {
+    fn diagnostics(&mut self, source: &str, bytes: &[u8]) {
+        let mut prior = None;
+        for line in String::from_utf8_lossy(&bytes[bytes.len().saturating_sub(2048)..])
+            .lines()
+            .rev()
+            .take(6)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+        {
+            let safe = diagnostic(line);
+            if prior != Some(safe) {
+                self.output
+                    .push(Stream::Stderr, format!("{source}: {safe}\n").as_bytes());
+                prior = Some(safe);
+            }
+        }
+    }
+
+    fn poll(&mut self, path: &FsPath, p: &Policy, exited: bool) -> Checked<bool> {
         use std::io::{Seek, SeekFrom};
         let Ok(mut f) = fs::File::open(path) else {
             return Ok(false);
@@ -247,7 +323,7 @@ impl Observer {
         loop {
             buf.clear();
             lines.read_until(b'\n', &mut buf)?;
-            if buf.last() != Some(&b'\n') {
+            if buf.is_empty() || (!exited && buf.last() != Some(&b'\n')) {
                 break;
             }
             self.offset += buf.len() as u64;
@@ -262,6 +338,24 @@ impl Observer {
             else {
                 continue;
             };
+            if e["event_type"] == "step_failed" && self.run.progress.failed_step.is_none() {
+                self.run.progress.failed_step = Some(step.into());
+                self.run.progress.step_exit_code = e["output"]["exit_code"]
+                    .as_i64()
+                    .and_then(|n| i32::try_from(n).ok());
+                self.output.push(
+                    Stream::Stderr,
+                    format!(
+                        "Failed {step}: {}\n",
+                        diagnostic(e["error"].as_str().unwrap_or(""))
+                    )
+                    .as_bytes(),
+                );
+                if let Some(stderr) = e["output"]["stderr"].as_str() {
+                    self.diagnostics("Step stderr", stderr.as_bytes());
+                }
+                changed = true;
+            }
             let progress = &mut self.run.progress;
             if e["event_type"] == "step_started" && progress.step.as_deref() != Some(step) {
                 progress.step = Some(step.into());
@@ -278,6 +372,9 @@ impl Observer {
                 && p.targets.iter().any(|t| t.target == key)
                 && self.done.insert(key.to_owned())
             {
+                if let Some(cost) = row["graphql_cost"].as_u64().filter(|n| *n <= 10000) {
+                    progress.query_costs.insert(key.to_owned(), cost as u32);
+                }
                 progress.complete = Some(self.done.len());
                 changed = true;
                 self.output.push(
@@ -453,7 +550,7 @@ async fn execute(s: &AppState, p: Arc<Policy>, o: &mut Observer) -> Checked<Repo
         ])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .process_group(0)
         .kill_on_drop(true);
     // A backend crash must not leave an unbounded job running on Linux.
@@ -469,13 +566,14 @@ async fn execute(s: &AppState, p: Arc<Policy>, o: &mut Observer) -> Checked<Repo
         });
     }
     let mut child = cmd.spawn()?;
+    let mut stderr = tokio::spawn(stderr_tail(child.stderr.take().expect("piped stderr")));
     let deadline = tokio::time::Instant::now() + Duration::from_secs(240);
     let mut stop = s.shutdown.subscribe();
-    loop {
+    let status = loop {
         tokio::select! {
-        status=child.wait()=>{ensure!(status?.success());break}
-        _=tokio::time::sleep(Duration::from_millis(250))=>{},
-        _=stop.changed()=>{}
+            status=child.wait()=>break status?,
+            _=tokio::time::sleep(Duration::from_millis(250))=>{},
+            _=stop.changed()=>{}
         }
         if *stop.borrow()
             || tokio::time::Instant::now() >= deadline
@@ -486,16 +584,26 @@ async fn execute(s: &AppState, p: Arc<Policy>, o: &mut Observer) -> Checked<Repo
                     libc::kill(-(pid as i32), libc::SIGKILL);
                 }
             }
-            let _ = child.wait().await;
-            anyhow::bail!("Run stopped")
+            break child.wait().await?;
         }
-        if tokio::task::block_in_place(|| o.poll(&events, &p))? {
+        if tokio::task::block_in_place(|| o.poll(&events, &p, false))? {
             o.flush(s, p.id, None)
                 .await
                 .map_err(|_| anyhow::anyhow!("Lost claim"))?
         }
+    };
+    o.run.progress.cli_exit_code = status.code();
+    // A fast failure can occur before even the first poll. Always drain
+    // committed callback records before evaluating CLI success.
+    let events_result = tokio::task::block_in_place(|| o.poll(&events, &p, true));
+    match tokio::time::timeout(Duration::from_millis(500), &mut stderr).await {
+        Ok(Ok(bytes)) if !status.success() => o.diagnostics("CLI stderr", &bytes),
+        Err(_) => stderr.abort(),
+        _ => {}
     }
-    tokio::task::block_in_place(|| o.poll(&events, &p))?;
+    events_result?;
+    ensure!(status.success() && !*stop.borrow());
+
     ensure!(endpoint(s, &p).await.is_some());
     let id = o.id;
     tokio::task::spawn_blocking(move || read_report(dir.path(), id, p.slot)).await?
@@ -533,6 +641,20 @@ pub(crate) async fn worker(s: Arc<AppState>, p: Arc<Policy>) {
     while now() < p.slot {
         tokio::select! {_=stop.changed()=>return,_=tokio::time::sleep(Duration::from_secs(1))=>{}}
     }
+    // ssh-add prints a line even when the agent is empty. Only its exit
+    // status establishes availability. Never enumerate alternative sockets.
+    let agent = tokio::process::Command::new("/usr/bin/ssh-add")
+        .arg("-l")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .status();
+    if !matches!(tokio::time::timeout(Duration::from_secs(3),agent).await,Ok(Ok(status)) if status.success())
+    {
+        tracing::warn!("Shadow not claimed: configured SSH agent unavailable or empty");
+        return;
+    }
     let policy = p.clone();
     let run = match s.board.with(move |c| policy.claim(c, now())).await {
         Ok(Some(r)) => r,
@@ -557,11 +679,20 @@ pub(crate) async fn worker(s: Arc<AppState>, p: Arc<Policy>) {
         Err(_) => {
             o.output
                 .push(Stream::Stderr, b"Shadow stopped without verified results\n");
-            o.output.finish();
         }
     }
     o.run.phase = "failed".into();
-    o.run.note = "Shadow incomplete. No retry.".into();
+    let progress = &o.run.progress;
+    let code = |n: Option<i32>| n.map(|n| n.to_string()).unwrap_or_else(|| "unknown".into());
+    o.run.note = format!(
+        "Shadow incomplete. Failed step {} (exit {}), CLI exit {}. No retry.",
+        progress.failed_step.as_deref().unwrap_or("unknown"),
+        code(progress.step_exit_code),
+        code(progress.cli_exit_code)
+    );
+    o.output
+        .push(Stream::Stderr, format!("{}\n", o.run.note).as_bytes());
+    o.output.finish();
     o.run.progress.ended = Some(now());
     if o.flush(&s, p.id, None).await.is_err() {
         tracing::warn!("Shadow receipt unavailable")
@@ -588,6 +719,35 @@ mod tests {
             }],
         }
     }
+    #[tokio::test]
+    async fn bounded_stderr_and_final_unterminated_failure_preserve_cost() {
+        let mut db = Connection::open_in_memory().unwrap();
+        init(&db).unwrap();
+        let p = policy();
+        let mut o = Observer::new(p.claim(&mut db, p.slot).unwrap().unwrap(), 1);
+        let events = tempfile::NamedTempFile::new().unwrap();
+        let row = json!({"target":"alpha","graphql_cost":2});
+        let completed = json!({"run_id":o.id,"event_type":"step_completed","step_name":"inspect","output":{"stdout":row.to_string()}});
+        let failed = json!({"run_id":o.id,"event_type":"step_failed","step_name":"assemble","output":{"exit_code":7,"stderr":"private-canary"}});
+        fs::write(events.path(), format!("{completed}\n{failed}")).unwrap();
+        o.poll(events.path(), &p, false).unwrap();
+        assert!(o.run.progress.failed_step.is_none());
+        o.poll(events.path(), &p, true).unwrap();
+        assert_eq!(o.run.progress.failed_step.as_deref(), Some("assemble"));
+        assert_eq!(o.run.progress.step_exit_code, Some(7));
+        assert_eq!(o.run.progress.query_costs["alpha"], 2);
+        let raw = format!(
+            "Permission denied\n{}\nSSH channel lost",
+            "private-canary".repeat(4096)
+        );
+        let tail = stderr_tail(raw.as_bytes()).await;
+        assert_eq!(tail.len(), 2048);
+        o.diagnostics("CLI stderr", &tail);
+        let out = checked(&o.output).unwrap();
+        assert!(out.contains("SSH channel lost"));
+        assert!(!out.contains("Permission denied") && !out.contains("private-canary"));
+    }
+
     #[test]
     fn scope_is_literal_and_bounded() {
         let mut p = policy();
@@ -621,9 +781,9 @@ mod tests {
         let file = dir.path().join("events");
         let started = json!({"run_id":o.id,"event_type":"step_started","step_name":"inspect","vars":"private"});
         fs::write(&file, format!("{started}")).unwrap();
-        assert!(!o.poll(&file, &p).unwrap());
+        assert!(!o.poll(&file, &p, false).unwrap());
         fs::write(&file, format!("{started}\n{started}\n")).unwrap();
-        assert!(o.poll(&file, &p).unwrap());
+        assert!(o.poll(&file, &p, false).unwrap());
         assert_eq!(o.run.progress.step_index, 1);
         assert!(!checked(&o.output).unwrap().contains("private"));
         let id = p.id.to_string();

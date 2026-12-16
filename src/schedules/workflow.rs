@@ -128,6 +128,8 @@ struct Bot {
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Observation {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    graphql_cost: Option<u32>,
     target: String,
     error: Option<Failure>,
     head: Option<String>,
@@ -157,6 +159,9 @@ fn unique(ids: impl Iterator<Item = (u64, u64)>) -> bool {
 }
 impl Observation {
     fn validate(&mut self) -> Result<(), ApiError> {
+        if self.graphql_cost.is_some_and(|v| v > 10000) {
+            return Err(bad("Invalid query cost"));
+        }
         if self.error.is_some() {
             if self.head.is_some()
                 || self.state.is_some()
@@ -517,6 +522,9 @@ fn import_tx(tx: &Connection, id: &str, expected: Uuid, report: Report) -> Resul
     let mut exceptions = vec![];
     let mut complete = 0;
     for (target, ticket) in targets {
+        if let Some(cost) = items.get(target).and_then(|o| o.graphql_cost) {
+            run.progress.query_costs.insert(target.clone(), cost);
+        }
         let row = compare(
             target,
             *ticket,

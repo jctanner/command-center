@@ -43,9 +43,11 @@ class Reader(unittest.TestCase):
         with patch.object(reader.pwd, 'getpwuid') as account, patch.object(reader.subprocess, 'run') as run:
             account.return_value.pw_dir = "/test"
             run.return_value.returncode = 0
-            run.return_value.stdout = json.dumps({"data":{"repository":{"pullRequest":snapshot()}}}).encode()
+            run.return_value.stdout = json.dumps({"data":{"rateLimit":{"cost":1},"repository":{"pullRequest":snapshot()}}}).encode()
             request = dict(target='a', repo='demo/repo', number=7)
-            self.assertEqual(reader.read(request)['state'], 'open')
+            row=reader.read(request)
+            self.assertEqual(row['state'], 'open')
+            self.assertEqual(row['graphql_cost'], 1)
             args, options = run.call_args
             self.assertNotIn('canary', str(args))
             self.assertNotIn('GH_TOKEN', options['env'])
@@ -57,3 +59,7 @@ class Reader(unittest.TestCase):
             self.assertEqual(reader.read(request), dict(target='a', error='unavailable'))
             run.return_value.stdout = b'{"errors":[{"message":"canary"}]}'
             self.assertEqual(reader.read(request), dict(target='a', error='unavailable'))
+            run.return_value.returncode=1
+            run.return_value.stdout=b'{"errors":[{"message":"canary"}],"data":{"rateLimit":{"cost":3}}}'
+            self.assertEqual(reader.read(request), dict(target='a',error='unavailable',graphql_cost=3))
+            self.assertEqual(run.call_count,4)

@@ -14051,6 +14051,22 @@
           "step": {
             "type": "string"
           },
+          "failed_step": {
+            "enum": ["preflight", "manifest", "inspect", "assemble", "publish"]
+          },
+          "step_exit_code": {
+            "type": "integer",
+            "description": "First failed step's reported code. Absent on transport failures without an exit status."
+          },
+          "cli_exit_code": {
+            "type": "integer",
+            "description": "Local Markov exit status when available."
+          },
+          "query_costs": {
+            "type": "object",
+            "description": "Observed GitHub GraphQL points by target. Missing means unknown.",
+            "additionalProperties": {"type":"integer","minimum":0,"maximum":10000}
+          },
           "step_index": {
             "type": "integer"
           },

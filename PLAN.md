@@ -8,6 +8,8 @@ Read [AGENTS.md](AGENTS.md) and the [work ledger](docs/work-ledger.md) before st
 - [Milestone 0001: maintainable project records](docs/milestones/0001-maintainable-project-records.md) — complete.
 
 ## Active work
+- [Task 0272: Markov failure diagnostics](docs/tasks/done/0272-shadow-diagnostics.md) — verified offline, fresh approval required.
+- [Task 0271: Single PR shadow comparison](docs/tasks/done/0271-pr-shadow.md) — one failed attempt, no retry.
 - [Task 0270: Markov dispatch and observer](docs/tasks/done/0270-markov-dispatch.md) — verified offline, shadow approval pending.
 - [Task 0269: Read-only workflow runs](docs/tasks/done/0269-workflow-ui.md) — offline UI verified, live workflows disabled.
 - [Task 0268: Six-link orbit fidelity](docs/tasks/done/0268-orbit-fidelity.md) — [SSH brief finalized](docs/plans/0005-markov-step-connections.md), handed to Gordon.
