@@ -28,7 +28,7 @@ class EnvironmentEnvelope(unittest.TestCase):
    path=Path(directory)/'session.jsonl';records=[dict(type='response_item',payload=self.payload()),dict(type='response_item',payload=dict(type='message',role='user',content='Human input')),dict(type='response_item',payload=dict(type='message',role='assistant',content='Reply'))];path.write_text(''.join(json.dumps(r)+'\n' for r in records))
    candidate=dict(id='linked',session='session',path=str(path),linked=True);observation=dict(kind='codex',identity='process',base=None,cwd=directory,env={},args=[],target='$0:@0.%0',visible='',context='',screen='screen',in_mode=False)
    old=a.reply_observation(candidate,'codex')
-   with patch.object(a,'observe',return_value=observation),patch.object(a,'conversations',return_value=[candidate]),patch.object(a,'provider_activity',return_value=dict(state='ready')),patch.object(a,'observed_background_tasks',return_value=None):
+   with patch.object(a,'observe',return_value=observation),patch.object(a,'conversations',return_value=[candidate]),patch.object(a,'provider_activity',return_value=dict(state='ready',source='codex_event')),patch.object(a,'observed_background_tasks',return_value=None):
     page=a.execute(dict(action='conversation',known_version='codex-visible-v1:'+old['version']))
     self.assertTrue(page['history_reset']);self.assertTrue(page['history_version'].startswith('codex-visible-v2:'));self.assertEqual([m['text'] for m in page['messages']],['Human input','Reply'])
     self.assertEqual(page['_outbox_observation']['users'][0]['digest'],a.input_hash('Human input'));self.assertEqual(len(page['_outbox_observation']['users']),1)

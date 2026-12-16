@@ -8,6 +8,7 @@ Read [AGENTS.md](AGENTS.md) and the [work ledger](docs/work-ledger.md) before st
 - [Milestone 0001: maintainable project records](docs/milestones/0001-maintainable-project-records.md) — complete.
 
 ## Active work
+- [Task 0263: Local feature commits](docs/tasks/done/0263-local-commits.md) — complete.
 - [Task 0262: Pulse transcript alignment](docs/tasks/done/0262-pulse-alignment.md) — deployed.
 - [Task 0261: Stable Pulse composer](docs/tasks/done/0261-pulse-composer.md) — deployed.
 - [Task 0260: Compact Pulse header](docs/tasks/done/0260-pulse-header.md) — deployed.
