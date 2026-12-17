@@ -108,6 +108,8 @@ impl Activity {
 struct Item {
     #[serde(skip)]
     original_launch: Option<(String, String)>,
+    #[serde(skip)]
+    reply_turn: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     schedule: Option<crate::schedules::RunGroup>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -352,7 +354,7 @@ pub(crate) async fn snapshot(State(state): State<Arc<AppState>>) -> Json<Snapsho
                         let activity=Activity::from_value(&observed["activity"],"");
                         let attention=serde_json::from_value(observed["read_state"].clone()).unwrap_or_default();
                         let ticket_number=tickets.lookup(&crate::attention::scope(&machine.config,"","","").0,agent["provider"].as_str().unwrap_or(""),agent["session_id"].as_str(),"",None);
-                        result.items.push(Item{original_launch:None,schedule:None,wake_watch:None,linked:agent["session_id"].is_string(),ticket_number,acp:Some(json!({"wake_ready":agent["wake_ready"],"command_running":agent["command_running"]==true,"broker":agent["broker"],"instance":agent["instance"],"conversation":agent["session_id"],"endpoint":crate::attention::scope(&machine.config,"","","").0})),id:format!("{}/{}/{}/{}/{}",host.id,host.connection_revision,session.id,window.id,pane.id),session:session.id.clone(),session_name:session.name.clone(),window:window.id.clone(),window_name:window.name.clone(),pane:pane.id.clone(),project:agent["path"].as_str().unwrap_or("").into(),agent:agent["provider"].as_str().unwrap_or("claude").into(),prompt:agent["permission_title"].as_str().unwrap_or("ACP agent").into(),context:String::new(),status:if activity.state==AgentState::Approval{"attention"}else if activity.state==AgentState::Disconnected{"disconnected"}else{"live"}.into(),activity,last_seen:now(),runtime_seconds:agent["runtime_seconds"].as_u64(),attention,card:Default::default(),background_tasks:Value::Null,folder_trust:Value::Null,token_metrics:observed["token_metrics"].clone()});
+                        result.items.push(Item{reply_turn:if agent["reply_cursor"]==observed["read_state"]["reply_cursor"]{agent["_reply_turn"].as_str().map(str::to_owned)}else{None},original_launch:None,schedule:None,wake_watch:None,linked:agent["session_id"].is_string(),ticket_number,acp:Some(json!({"wake_ready":agent["wake_ready"],"command_running":agent["command_running"]==true,"broker":agent["broker"],"instance":agent["instance"],"conversation":agent["session_id"],"endpoint":crate::attention::scope(&machine.config,"","","").0})),id:format!("{}/{}/{}/{}/{}",host.id,host.connection_revision,session.id,window.id,pane.id),session:session.id.clone(),session_name:session.name.clone(),window:window.id.clone(),window_name:window.name.clone(),pane:pane.id.clone(),project:agent["path"].as_str().unwrap_or("").into(),agent:agent["provider"].as_str().unwrap_or("claude").into(),prompt:agent["permission_title"].as_str().unwrap_or("ACP agent").into(),context:String::new(),status:if activity.state==AgentState::Approval{"attention"}else if activity.state==AgentState::Disconnected{"disconnected"}else{"live"}.into(),activity,last_seen:now(),runtime_seconds:agent["runtime_seconds"].as_u64(),attention,card:Default::default(),background_tasks:Value::Null,folder_trust:Value::Null,token_metrics:observed["token_metrics"].clone()});
                     }} else { result.limited=true; }
                 } else { result.limited=true; }
                 let discovery=machine.transport.agent_request(json!({"action":"discover_agents"})).await;
@@ -413,7 +415,7 @@ pub(crate) async fn snapshot(State(state): State<Arc<AppState>>) -> Json<Snapsho
                             };
                             let detected = if activity.source=="terminal_question" {Some(activity.reason.chars().take(240).collect())} else {prompt(&context)};
                             result.items.push(Item {
-                                original_launch,schedule:None,wake_watch:None,linked,ticket_number,
+                                reply_turn:None,original_launch,schedule:None,wake_watch:None,linked,ticket_number,
                                 id:format!("{}/{}/{}/{}/{}",host.id,host.connection_revision,session.id,window.id,pane.id),
                                 session:session.id.clone(), session_name:session.name.clone(), window:window.id.clone(), window_name:window.name.clone(),
                                 pane:pane.id, project:pane.cwd, agent:provider,
@@ -564,6 +566,8 @@ impl Snapshot {
                         known_branch: None,
                     },
                 );
+                live.turn = item.reply_turn.clone();
+                live.launch = item.schedule.as_ref().map(|g| g.launch.clone());
                 live.schedule = item.schedule.clone().filter(|g| g.auto);
                 if item.acp.is_none() && !matches!(item.agent.as_str(), "pi" | "claude" | "codex") {
                     live.supported = false;
@@ -586,6 +590,7 @@ mod tests {
     fn disconnection_keeps_last_seen_and_expires_without_refreshing_it() {
         let item = Item {
             wake_watch: None,
+            reply_turn: None,
             original_launch: None,
             schedule: None,
             ticket_number: None,
@@ -633,6 +638,7 @@ mod tests {
     fn confirmed_deleted_targets_are_not_retained_but_probe_failures_are() {
         let old = Item {
             wake_watch: None,
+            reply_turn: None,
             original_launch: None,
             schedule: None,
             ticket_number: None,

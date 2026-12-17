@@ -11006,6 +11006,16 @@
                         "worker": {
                           "$ref": "#/components/schemas/WakeBinding"
                         },
+                        "reply_origin": {
+                          "enum": ["human", "coordinator", "schedule", "unknown"],
+                          "description": "Advisory source of the replied-to input. Older events may omit it."
+                        },
+                        "schedule_id": {
+                          "type": ["string", "null"]
+                        },
+                        "scheduled_launch": {
+                          "type": ["string", "null"]
+                        },
                         "reply_cursor": {
                           "type": "string"
                         }
@@ -11097,6 +11107,11 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
+          "human": {
+            "type": "boolean",
+            "default": false,
+            "description": "CC browser composer attribution for a durable prompt. Mutually exclusive with sender. Advisory only, never authorization."
+          },
           "sender": {
             "$ref": "#/components/schemas/CommandSender"
           },
@@ -11844,6 +11859,11 @@
             "type": "object",
             "additionalProperties": false,
             "properties": {
+              "human": {
+                "type": "boolean",
+                "default": false,
+                "description": "CC browser composer attribution for a durable prompt. Mutually exclusive with sender. Advisory only, never authorization."
+              },
               "sender": {
                 "$ref": "#/components/schemas/CommandSender"
               },

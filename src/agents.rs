@@ -185,6 +185,9 @@ pub(crate) async fn conversation(
             .await?;
         value["read_state"] = json!(view);
     }
+    if let Some(reply) = value["reply"].as_object_mut() {
+        reply.remove("_reply_input");
+    }
     if let Some(observation) = value
         .as_object_mut()
         .and_then(|v| v.remove("_outbox_observation"))
@@ -316,6 +319,8 @@ pub(crate) async fn conversation(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Message {
+    #[serde(default)]
+    human: bool,
     sender: Option<crate::signals::Sender>,
     token: String,
     text: String,
@@ -339,6 +344,12 @@ pub(crate) async fn message(
             "Message must be 1–12000 UTF-8 bytes without control characters".into(),
         ));
     }
+    if message.human && (message.sender.is_some() || message.id.is_none()) {
+        return Err(ApiError(
+            StatusCode::BAD_REQUEST,
+            "Human attribution requires a durable UUID and no agent sender".into(),
+        ));
+    }
     if let Some(sender) = &message.sender {
         sender.validate()?;
         if message.id.is_none() {
@@ -356,7 +367,7 @@ pub(crate) async fn message(
             message.token,
             message.text,
             message.attachments,
-            message.sender,
+            (message.sender, message.human),
         )
         .await;
     }

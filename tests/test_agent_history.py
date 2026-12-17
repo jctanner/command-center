@@ -15,6 +15,20 @@ agent = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(agent)
 
 class AgentHistory(unittest.TestCase):
+    def test_reply_input_tracks_latest_answer_not_trailing_input(self):
+        info=os.stat(self.root)
+        chosen=dict(linked=True)
+        page=dict(messages=[dict(role='user',id='5',input_hash='proof'),dict(role='assistant'),dict(role='assistant'),dict(role='user',id='12',input_hash='queued')])
+        evidence=agent.reply_input(chosen,info,page)
+        self.assertTrue(evidence['first'])
+        self.assertEqual(5,evidence['position'])
+        mixed=dict(messages=[dict(role='user',id='2',input_hash='other')]+page['messages'])
+        self.assertIsNone(agent.reply_input(chosen,info,mixed))
+        self.assertFalse(agent.reply_input(chosen,info,dict(page,limited=True))['first'])
+        self.assertIsNone(agent.reply_input({},info,page))
+        page['messages'].extend([dict(role='user',id='14'),dict(role='assistant')])
+        self.assertIsNone(agent.reply_input(chosen,info,page))
+
     def test_answered_inputs_follow_the_nearest_linked_user(self):
         chosen=dict(id='thread', linked=True)
         page=dict(messages=[dict(role='user',id='4',input_hash='a'),dict(role='user',id='8',input_hash='b'),

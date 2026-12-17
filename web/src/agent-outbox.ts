@@ -66,7 +66,7 @@ export class AgentOutbox {
   try{this.persist();}catch(error){this.local=this.local.filter(r=>r.id!==entry.id);throw new OutboxSendError(reason(error),false);}
   this.receipt(entry);this.update();
   try{
-   const response=await fetch(`/api/v1/hosts/${encodeURIComponent(target.host)}/agents/message`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:entry.id,token,text}),signal:AbortSignal.timeout(25000)});
+   const response=await fetch(`/api/v1/hosts/${encodeURIComponent(target.host)}/agents/message`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:entry.id,token,text,human:true}),signal:AbortSignal.timeout(25000)});
    const body=await response.json();
    if(!response.ok){entry.status=[400,403,409,413,422,429].includes(response.status)?'blocked':'uncertain';entry.note=body.error||'Message could not be queued.';throw Error(entry.note);}
    if(body.outbox){this.accept(body.outbox);return body.outbox as OutboxEntry;}

@@ -93,6 +93,8 @@ enum NativeShellExecution {
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 enum Action {
     Prompt {
+        #[serde(default)]
+        human: bool,
         sender: Option<crate::signals::Sender>,
         text: String,
     },
@@ -357,11 +359,18 @@ async fn command(
             ..
         }
     );
+    let human = matches!(request.action, Action::Prompt { human: true, .. });
     let sender = if let Action::Prompt {
         sender: Some(sender),
         ..
     } = &request.action
     {
+        if human {
+            return Err(ApiError(
+                StatusCode::BAD_REQUEST,
+                "Choose human or sender, not both".into(),
+            ));
+        }
         sender.validate()?;
         action["sender"] = json!(sender);
         Some(sender.clone())
@@ -435,6 +444,18 @@ async fn command(
             .await?,
     )?;
     machine(&state, &host, &request.connection_revision).await?;
+    if human && value["id"] == request.id && value["kind"] == "prompt" {
+        let (host, identity, id) = (
+            host.clone(),
+            instance(&broker, &request.instance),
+            request.id.clone(),
+        );
+        // Already accepted by the broker. Never convert a metadata failure into a failed send.
+        let _=state.board.with(move|c|{
+            c.execute("INSERT OR IGNORE INTO wake_origins(kind,host,instance,proof) VALUES('acp',?,?,?)",rusqlite::params![host,identity,id])
+              .map_err(|_|ApiError(StatusCode::INTERNAL_SERVER_ERROR,"Attribution unavailable".into()))
+        }).await;
+    }
     if sender.is_some() && value["id"] == request.id {
         crate::signals::acp(
             &state.board,
@@ -686,6 +707,7 @@ pub(crate) async fn enrich(
     let mut result = value.clone();
     if let Some(fields) = result.as_object_mut() {
         fields.remove("_signals");
+        fields.remove("_reply_turn");
     }
     result["activity"] = serde_json::to_value(activity).unwrap();
     result["read_state"] = serde_json::to_value(read).unwrap();

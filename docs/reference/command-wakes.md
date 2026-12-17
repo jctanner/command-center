@@ -32,6 +32,19 @@ Settings → Coordinator allows 1–60 worker attempts per rolling hour (default
 
 Each notice contains a UUID, event count and fixed review instructions. One outstanding batch blocks further delivery until reviewed. Unknown, busy, limited, approval, trust and disconnected states hold dispatch. The ACP broker checks idle state, session and outstanding operations under its lock. Native delivery requires an exact conversation, fresh grant, clean outbox and recognized empty input boundary on supported Claude, Codex or pi editors. Unfamiliar layouts can remain pending. Definite pre-input refusals may be checked again subject to the same batching and worker limit rules. An uncertain attempt, including interruption during dispatch, is held for human review without automatic replay.
 
+## Who prompted a worker reply
+
+New `worker.reply` events include `details.reply_origin` in the wake API and `cc_wakes.py review`. It describes the input behind the answer, not who is currently looking at the chat.
+
+- `human` means the CC composer explicitly marked the submitted turn. Avoid repeating routine answers the human is already getting directly.
+- `coordinator` means the declared sender matches the designated coordinator host and process instance.
+- `schedule` means the first input in a complete native history matches the original scheduled launch and prompt digest recorded at dispatch. Later turns in that same window get their own attribution.
+- `unknown` covers missing, ambiguous or late evidence, including direct terminal typing that CC cannot distinguish from automation. Treat omitted fields on older events the same way.
+
+Native evidence uses the linked transcript, device, inode, message position and digest of the user input before the latest assistant reply. A trailing user message cannot take credit. ACP uses the completed broker turn UUID. Evidence can expire or arrive after the event. CC keeps up to 4,096 auxiliary ACP and launch proofs and includes no prompt text in the event. No extra agent reads are required.
+
+Attribution is advisory and self-reported. It never grants authority, suppresses events, changes acknowledgement or close eligibility, or proves a human read a reply.
+
 ## API and worker instructions
 
 Use the trusted CC API base and exact Origin header on writes. GET `/api/v1/command/wakes` reads policy, the first 64 outstanding events, count, last wake and latest 40 audit records. GET `/api/v1/command/wakes/targets` lists linked identities with process and conversation keys. Keys are opaque and tied to the observed endpoint, tmux scope, process and conversation. This shared API has no authenticated roles. Live matching guards against stale targets. A caller-supplied actor or worker key is attribution and cannot prove who made a request. Never extend access or expose credentials to enable reports.

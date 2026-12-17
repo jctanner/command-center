@@ -1734,6 +1734,22 @@ def answered_inputs(chosen, info, page):
             pending=None
     return anchors[-8:]
 
+def reply_input(chosen, info, page):
+    # Anchor the latest reply, never a trailing queued user message or a
+    # previous answer when the current turn is missing its parent.
+    if not chosen.get('linked'): return None
+    messages=page['messages']
+    i=next((i for i in reversed(range(len(messages))) if messages[i]['role']=='assistant'),None)
+    if i is None: return None
+    for j in reversed(range(i)):
+        m=messages[j]
+        if m['role']!='user': continue
+        # A run of consecutive inputs can mix senders in one answer.
+        if not m.get('input_hash') or (j and messages[j-1]['role']=='user'): return None
+        return dict(device=info.st_dev,inode=info.st_ino,position=int(m['id']),
+                    digest=m['input_hash'],first=j==0 and not page.get('older_cursor') and not page.get('limited'))
+    return None
+
 def reply_observation(chosen, kind, known_version=None, page=None):
     if not chosen: return None
     info, version = transcript_version(chosen)
@@ -1743,6 +1759,7 @@ def reply_observation(chosen, kind, known_version=None, page=None):
         return result
     page = history(chosen['path'], kind, active_leaf=chosen.get('leaf_id',False), include_activity=False) if page is None else page
     result['_answered']=answered_inputs(chosen,info,page)
+    result['_reply_input']=reply_input(chosen,info,page)
     latest = next((m for m in reversed(page['messages']) if m['role'] == 'assistant'), None)
     if latest:
         result['position'] = int(latest['id'])

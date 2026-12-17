@@ -37,6 +37,9 @@ const DECISION_MAX_WAIT: u64 = 90;
 const BATCH: u64 = 30;
 pub fn init(c: &Connection) -> rusqlite::Result<()> {
     c.execute_batch("CREATE TABLE IF NOT EXISTS wake_policy(id INTEGER PRIMARY KEY,data TEXT);
+ CREATE TABLE IF NOT EXISTS wake_origins(seq INTEGER PRIMARY KEY, kind TEXT, host TEXT, instance TEXT, proof TEXT, UNIQUE(kind,host,instance,proof));
+ CREATE TRIGGER IF NOT EXISTS wake_origin_bound AFTER INSERT ON wake_origins BEGIN
+ DELETE FROM wake_origins WHERE seq<=NEW.seq-4096; END;
  CREATE TABLE IF NOT EXISTS wake_inbox(seq INTEGER PRIMARY KEY,source TEXT UNIQUE,kind TEXT,at INTEGER,details TEXT,batch TEXT,ack INTEGER);
  CREATE INDEX IF NOT EXISTS wake_batch ON wake_inbox(batch,seq); CREATE INDEX IF NOT EXISTS wake_pending ON wake_inbox(ack,batch,seq);
  CREATE TABLE IF NOT EXISTS wake_audit(id TEXT PRIMARY KEY,at INTEGER,target TEXT,status TEXT,n INTEGER);
@@ -159,6 +162,14 @@ pub(crate) struct Live {
     #[serde(skip)]
     cursor: Option<String>,
     #[serde(skip)]
+    scope: String,
+    #[serde(skip)]
+    input: Option<crate::attention::ReplyInput>,
+    #[serde(skip)]
+    pub(crate) launch: Option<String>,
+    #[serde(skip)]
+    pub(crate) turn: Option<String>,
+    #[serde(skip)]
     acp: Option<Value>,
     #[serde(skip)]
     target: agents::Target,
@@ -198,6 +209,10 @@ impl Live {
             transport: if acp.is_some() { "acp" } else { "native" },
             approval: None,
             cursor: attention.reply_cursor.clone(),
+            scope: format!("{}/{}", attention.key, attention.instance),
+            input: attention.reply_input.clone(),
+            turn: None,
+            launch: None,
             acp,
             target,
         }
@@ -413,6 +428,72 @@ impl Policy {
         true
     }
 }
+// Attribution is presentation evidence only. Missing or stale metadata must
+// never prevent a wake, promote an untagged message, or grant permission.
+fn reply_origin(c: &Connection, owner: &Binding, worker: &Live) -> rusqlite::Result<&'static str> {
+    let b = &worker.binding;
+    let classify = |sender: &Value, human: bool| {
+        if sender["host"] == owner.host && sender["instance"] == owner.instance {
+            "coordinator"
+        } else if sender.is_null() && human {
+            "human"
+        } else {
+            "unknown"
+        }
+    };
+    if worker.acp.is_some() {
+        let Some(turn) = worker.turn.as_deref().filter(|t| !t.is_empty()) else {
+            return Ok("unknown");
+        };
+        let sender=c.query_row("SELECT sender FROM command_events WHERE transport='acp' AND host=? AND instance=? AND message=? AND phase='send'",
+            params![b.host,b.instance,turn],|r|r.get::<_,String>(0)).optional()?;
+        if let Some(sender) = sender {
+            return Ok(classify(
+                &serde_json::from_str(&sender).unwrap_or_default(),
+                false,
+            ));
+        }
+        let human=c.query_row("SELECT EXISTS(SELECT 1 FROM wake_origins WHERE kind='acp' AND host=? AND instance=? AND proof=?)",
+            params![b.host,b.instance,turn],|r|r.get::<_,bool>(0))?;
+        return Ok(classify(&Value::Null, human));
+    }
+    let Some(input) = &worker.input else {
+        return Ok("unknown");
+    };
+    let mut stmt=c.prepare_cached("SELECT json_extract(data,'$.sender'),coalesce(json_extract(data,'$.human'),0)
+        FROM agent_outbox WHERE scope=? AND phase IN ('seen','archived')
+        AND json_extract(data,'$.host')=? AND json_extract(data,'$.instance')=?
+        AND json_extract(data,'$.baseline.conversation')=? AND json_extract(data,'$.baseline.device')=?
+        AND json_extract(data,'$.baseline.inode')=? AND json_extract(data,'$.seen_message')=?
+        AND json_extract(data,'$.digest')=? LIMIT 2")?;
+    let mut rows = stmt.query(params![
+        worker.scope,
+        b.host,
+        b.instance,
+        b.conversation,
+        input.device,
+        input.inode,
+        input.position,
+        input.digest
+    ])?;
+    if let Some(row) = rows.next()? {
+        let sender = row
+            .get::<_, Option<String>>(0)?
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default();
+        let origin = classify(&sender, row.get(1)?);
+        return Ok(if rows.next()?.is_none() {
+            origin
+        } else {
+            "unknown"
+        });
+    }
+    if input.first && let Some(launch)=&worker.launch && c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM wake_origins WHERE kind='schedule' AND host=? AND instance=? AND proof=?)",
+        params![b.host,launch,input.digest],|r|r.get::<_,bool>(0))? {return Ok("schedule")}
+    Ok("unknown")
+}
+
 fn observe(c: &Connection, p: &mut Policy, live: &[Live], time: u64) -> Result<()> {
     let mut changed = p.reconcile(live);
     let Some(owner) = &p.owner else { return Ok(()) };
@@ -457,7 +538,7 @@ fn observe(c: &Connection, p: &mut Policy, live: &[Live], time: u64) -> Result<(
             owner,
             &format!("reply/{}/{}", w.worker.key, cursor),
             "worker.reply",
-            json!({"worker":w.worker,"reply_cursor":cursor,"schedule_id":worker.schedule.as_ref().map(|g|&g.id),"scheduled_launch":worker.schedule.as_ref().map(|g|&g.launch)}),
+            json!({"worker":w.worker,"reply_cursor":cursor,"reply_origin":reply_origin(c,owner,worker).unwrap_or("unknown"),"schedule_id":worker.schedule.as_ref().map(|g|&g.id),"scheduled_launch":worker.schedule.as_ref().map(|g|&g.launch)}),
             time,
         )?;
         w.cursor = Some(cursor.clone());
@@ -1211,6 +1292,80 @@ pub(crate) mod tests {
         .unwrap();
         (c, live)
     }
+    #[test]
+    fn reply_wakes_preserve_exact_native_turn_and_do_not_suppress_humans() {
+        let (c, mut live) = fixture();
+        c.execute_batch("CREATE TABLE agent_outbox(scope TEXT, phase TEXT, data TEXT)")
+            .unwrap();
+        let worker = &mut live[1];
+        worker.input = Some(crate::attention::ReplyInput {
+            device: 1,
+            inode: 2,
+            position: 42,
+            digest: "proof".into(),
+            first: true,
+        });
+        worker.cursor = Some("answer".into());
+        let mut data = json!({"host":"local","instance":"worker","baseline":{"conversation":"thread","device":1,"inode":2},"seen_message":42,"digest":"proof","human":true});
+        c.execute(
+            "INSERT INTO agent_outbox VALUES('scope/worker','seen',?)",
+            [data.to_string()],
+        )
+        .unwrap();
+        let mut policy = policy(&c).unwrap();
+        observe(&c, &mut policy, &live, 102).unwrap();
+        observe(&c, &mut policy, &live, 103).unwrap();
+        let events = read(&c).unwrap();
+        assert_eq!(events["count"], 1);
+        assert_eq!(events["pending"][0]["details"]["reply_origin"], "human");
+        assert!(!events.to_string().contains("proof"));
+        let owner = &live[0].binding;
+        let worker = &live[1];
+        data["human"] = json!(false);
+        data["sender"] = json!({"host":"local","instance":"coordinator"});
+        c.execute(
+            "UPDATE agent_outbox SET phase='archived',data=?",
+            [data.to_string()],
+        )
+        .unwrap();
+        assert_eq!(reply_origin(&c, owner, worker).unwrap(), "coordinator");
+        data["baseline"]["inode"] = json!(3);
+        c.execute("UPDATE agent_outbox SET data=?", [data.to_string()])
+            .unwrap();
+        assert_eq!(reply_origin(&c, owner, worker).unwrap(), "unknown");
+        live[1].launch = Some("launch".into());
+        c.execute("INSERT INTO wake_origins(kind,host,instance,proof) VALUES('schedule','local','launch','proof')",[]).unwrap();
+        assert_eq!(
+            reply_origin(&c, &live[0].binding, &live[1]).unwrap(),
+            "schedule"
+        );
+        live[1].input.as_mut().unwrap().first = false;
+        assert_eq!(
+            reply_origin(&c, &live[0].binding, &live[1]).unwrap(),
+            "unknown"
+        );
+    }
+
+    #[test]
+    fn acp_reply_uses_completed_turn_not_latest_send() {
+        let (c, mut live) = fixture();
+        let owner = live[0].binding.clone();
+        let w = &mut live[1];
+        w.acp = Some(json!({}));
+        w.turn = Some("a".into());
+        c.execute("INSERT INTO command_events(transport,host,instance,message,phase,sender) VALUES('acp','local','worker','a','send',?)",[json!({"host":"local","instance":"coordinator"}).to_string()]).unwrap();
+        c.execute(
+            "INSERT INTO wake_origins(kind,host,instance,proof) VALUES('acp','local','worker','b')",
+            [],
+        )
+        .unwrap();
+        assert_eq!(reply_origin(&c, &owner, w).unwrap(), "coordinator");
+        w.turn = Some("b".into());
+        assert_eq!(reply_origin(&c, &owner, w).unwrap(), "human");
+        w.binding.instance = "other".into();
+        assert_eq!(reply_origin(&c, &owner, w).unwrap(), "unknown");
+    }
+
     #[test]
     fn watched_approval_notice_is_read_only_and_deduplicated() {
         let (c, mut live) = fixture();

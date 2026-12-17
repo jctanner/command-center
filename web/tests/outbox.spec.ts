@@ -127,6 +127,8 @@ test('plain HTTP browsers without crypto.randomUUID can enqueue exactly once',as
  await composer.fill('CC_OUTBOX_HTTP_FALLBACK');await composer.press('Enter');await expect(composer).toHaveValue('');
  await expect(page.locator('.agent-history .agent-outbox-message').filter({hasText:'CC_OUTBOX_HTTP_FALLBACK'})).toContainText('Queued in CC');
  const stored=(await entries()).filter(r=>r.text==='CC_OUTBOX_HTTP_FALLBACK');expect(stored).toHaveLength(1);
+ expect(fixtureSql(`import sqlite3,sys
+print(sqlite3.connect(sys.argv[1]).execute("select json_extract(data,'$.human') from agent_outbox").fetchone()[0])`)).toBe('1');
  expect(stored[0].id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
  expect(tmux('capture-pane','-p','-t',pane)).not.toContain('CC_OUTBOX_HTTP_FALLBACK');
 });

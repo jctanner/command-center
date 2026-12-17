@@ -105,7 +105,7 @@ for(const provider of ['claude','codex','goose'])for(const width of [1440,393])t
   await input.fill(multiline);
   const sent=page.waitForRequest(r=>/\/acp\/[0-9a-f-]+$/.test(r.url())&&r.method()==='POST');
   await input.press('Enter');
-  expect((await sent).postDataJSON().text).toBe(multiline);
+  expect((await sent).postDataJSON()).toMatchObject({text:multiline,human:true});
   const bubble=chat.locator('.agent-message.user').last();
   await expect(bubble.locator('div').first()).toHaveJSProperty('textContent',multiline);
   await expect(bubble.locator('div').first()).toHaveCSS('white-space','pre-wrap');

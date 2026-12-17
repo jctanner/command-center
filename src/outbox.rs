@@ -39,6 +39,8 @@ struct Log {
 #[derive(Clone, Serialize, Deserialize)]
 struct Record {
     #[serde(default)]
+    human: bool,
+    #[serde(default)]
     sender: Option<crate::signals::Sender>,
     id: String,
     host: String,
@@ -77,7 +79,7 @@ fn now() -> u64 {
         .unwrap_or_default()
         .as_millis() as u64
 }
-fn digest(text: &str) -> String {
+pub(crate) fn digest(text: &str) -> String {
     format!(
         "{:x}",
         Sha256::digest(text.replace("\r\n", "\n").trim().as_bytes())
@@ -379,7 +381,7 @@ pub(crate) async fn enqueue(
     token: String,
     text: String,
     attachments: Option<Vec<crate::attachments::Source>>,
-    sender: Option<crate::signals::Sender>,
+    (sender, human): (Option<crate::signals::Sender>, bool),
 ) -> Result<Json<Value>, ApiError> {
     if uuid::Uuid::parse_str(&id).is_err() || id.len() != 36 {
         return Err(ApiError(
@@ -390,7 +392,7 @@ pub(crate) async fn enqueue(
     let _enqueue = s.outbox.enqueue.lock().await;
     if let Some(existing) = lookup(&s, id.clone()).await? {
         duplicate(&existing, &host, &text)?;
-        if existing.sender != sender {
+        if existing.sender != sender || existing.human != human {
             return Err(conflict("Message UUID belongs to a different sender"));
         }
         let stored_sources: Vec<_> = existing
@@ -451,6 +453,7 @@ pub(crate) async fn enqueue(
         &target.pane,
     );
     let record = Record {
+        human,
         sender,
         id,
         host,
@@ -566,6 +569,7 @@ pub async fn wake(
         &target.pane,
     );
     let mut record = Record {
+        human: false,
         sender: None,
         id: id.into(),
         host: host.into(),
@@ -1732,6 +1736,7 @@ mod tests {
 
     fn fixture() -> Record {
         Record {
+            human: false,
             sender: None,
             id: uuid::Uuid::new_v4().to_string(),
             host: "fixture".into(),

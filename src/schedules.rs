@@ -535,6 +535,13 @@ async fn dispatch(s: &Arc<AppState>, cfg: &Schedule, run: &mut Run) -> Result<()
         run.note = "Schedule changed or CC stopped before launch.".into();
         return Ok(());
     }
+    // Freeze only the prompt digest at dispatch. Later schedule edits cannot
+    // reclassify a run, and only a verified original launch can use this proof.
+    if let Some(launch) = run.launch_id.clone() {
+        let host = run.host.clone();
+        let proof = crate::outbox::digest(&e.prompt);
+        let _=s.board.with(move|c|c.execute("INSERT OR IGNORE INTO wake_origins(kind,host,instance,proof) VALUES('schedule',?,?,?)",params![host,launch,proof]).map_err(db)).await;
+    }
     let Json(v) = launch::start(
         State(s.clone()),
         Path(run.host.clone()),

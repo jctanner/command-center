@@ -114,5 +114,6 @@ class RemoteTests(unittest.TestCase):
   first=M.decorate(dict(value),request,str(self.home));second=M.decorate(dict(value,sequence=200),request,str(self.home))
   signals=M.decorate(dict(value,receipts=[dict(kind='prompt',id=turn,state='completed'),dict(kind='permission',id=other,state='submitted')]),request,str(self.home))['_signals']
   self.assertEqual(signals,[dict(kind='prompt',id=turn,state='completed',answered=True)])
+  self.assertEqual(turn,first['_reply_turn'])
   self.assertEqual(message,first['reply_cursor']);self.assertEqual(1,first['reply_position']);self.assertEqual(first['reply_position'],second['reply_position'])
 if __name__=='__main__':unittest.main()
