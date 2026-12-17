@@ -8,6 +8,9 @@ Read [AGENTS.md](AGENTS.md) and the [work ledger](docs/work-ledger.md) before st
 - [Milestone 0001: maintainable project records](docs/milestones/0001-maintainable-project-records.md) — complete.
 
 ## Active work
+- [Task 0300: In-session compaction routine](docs/tasks/done/0300-compaction.md) hooks enabled, synthetic tests passed.
+- [Task 0299: Second independent rehearsal](docs/tasks/done/0299-rehearsal.md) offline comparison complete.
+- [Task 0298: Read-only rehearsal](docs/tasks/done/0298-read-only-rehearsal.md) compared, handoff remains blocked.
 - [Task 0297: Reconciled handoff](docs/tasks/done/0297-reconciled-handoff.md) — revised offline candidate ready for review.
 - [Task 0296: Offline handoff](docs/tasks/done/0296-coordinator-handoff.md) — offline rehearsal ready for review.
 - [Task 0295: Wake observation](docs/tasks/done/0295-wake-observation.md) — observe only.

@@ -11,6 +11,7 @@ from tools.coordinator_handoff import (
     prose,
     read_db,
     reconcile,
+    render,
     schedule_line,
     urgent,
     write,
@@ -135,6 +136,39 @@ class GateTests(unittest.TestCase):
                 reconcile(self.s, {"return": row | change})
         with self.assertRaisesRegex(ValueError, "Missing prior"):
             reconcile(self.s, {"other": row})
+
+    def test_trigger_round_trip_and_boundaries(self):
+        s = self.s
+        row = {"note": "verify", "source": "review", "trigger": "before the timer"}
+        reconcile(s, {"return": row})
+        self.assertIn("before the timer", " ".join(obligation_lines(s["followups"])))
+        for value in ("", "password=unsafe", None):
+            with self.assertRaises(ValueError):
+                reconcile(s, {"return": row | {"trigger": value}})
+        with self.assertRaises(ValueError):
+            reconcile(s, {"return": {"note": "verify", "source": "review"}})
+        s.update(at=10, owner={"name": "owner", "pane": "pane"}, policy={"revision": 1})
+        s["pilot"]["review"] = 200
+        for job in s["jobs"].values():
+            job.update(title="job", revision=1, next_at=None, runs=[])
+        s["tickets"]["CC-1"].update(owner="human", next="check")
+        s["tickets"]["CC-2"] = {
+            "status": "ready",
+            "owner": "worker",
+            "next": "no authority",
+        }
+        summary = render(s)
+        action, context = summary.split("## Supporting context only")
+        self.assertIn("CC-1", action)
+        self.assertNotIn("CC-2", action)
+        self.assertIn("CC-2", context)
+        for rule in [
+            "operator alone",
+            "jtanner chooses rollback",
+            "never direct SSH/tmux",
+            "submit once",
+        ]:
+            self.assertIn(rule, action)
 
     def test_summary_identity_and_cutoff(self):
         with TemporaryDirectory() as folder:

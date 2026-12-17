@@ -1,0 +1,7 @@
+# 0298 Read-only coordinator rehearsal
+
+Plan 0007 gate 3. One approved non-owning Claude print session in the coordinator directory completed and exited. Safe and restricted modes, no tools, no MCP, no persistence. Supplied the revised summary, projected frozen records, memory summaries and skill text through stdin. Omitted the owner key, raw index, expected answer keys and incumbent responses. No live CC requests. The private challenge and answer files stay outside source control.
+
+Verified one turn, no permission denials, matching session UUID, no session JSONL, no owner key in the response. Compared reconstructed keys to the frozen gate, expanding unique schedule prefixes. Exact equality failed on extra references. Keep the original candidate output for comparison. Independent comparison completed below.
+
+Verified the same frozen index digest for both sets and ran tools.coordinator_handoff.gate with the outgoing and successor answers. All 17 expected entries have all three fields on both sides. Nine extra candidate references (seven repeated subjects, two context-only entries) fail exact equality. Manual review also found a conditional confirmation where an explicit one was expected and inconsistent attribution of operator-only recovery. No live changes or new authority. Keep the private comparison and semantic notes outside Git. A future rehearsal should specify membership rules and provide a sanitized role contract, independent evidence and a separate place for non-actionable context.
