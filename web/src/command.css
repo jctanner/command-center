@@ -264,3 +264,4 @@
   grid-template-columns:74px var(--chat-width);column-gap:6px
  }
 }
+.cmd-decision-warning {flex:none;max-width:100%;white-space:normal;color:var(--cc-yellow);padding:6px 12px;font-size:13px}

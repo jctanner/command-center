@@ -47,6 +47,7 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
  seq INTEGER PRIMARY KEY, at INTEGER DEFAULT(unixepoch()), transport TEXT, host TEXT, instance TEXT,
  message TEXT, phase TEXT, sender TEXT, anchor TEXT,
  UNIQUE(transport,host,instance,message,phase));
+ CREATE INDEX IF NOT EXISTS command_deliveries ON command_events(host,instance,seq) WHERE phase='received';
  CREATE INDEX IF NOT EXISTS command_reply ON command_events(anchor) WHERE anchor IS NOT NULL;
  CREATE TRIGGER IF NOT EXISTS command_bound AFTER INSERT ON command_events BEGIN
  DELETE FROM command_events WHERE seq<=NEW.seq-4096; END;",

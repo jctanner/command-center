@@ -568,7 +568,11 @@ impl Snapshot {
                     },
                 );
                 live.turn = item.reply_turn.clone();
-                live.launch = item.schedule.as_ref().map(|g| g.launch.clone());
+                live.launch = item
+                    .original_launch
+                    .as_ref()
+                    .map(|(_, id)| id.clone())
+                    .or_else(|| item.schedule.as_ref().map(|g| g.launch.clone()));
                 live.schedule = item.schedule.clone().filter(|g| g.auto);
                 if item.acp.is_none() && !matches!(item.agent.as_str(), "pi" | "claude" | "codex") {
                     live.supported = false;

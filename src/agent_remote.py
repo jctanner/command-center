@@ -1191,7 +1191,14 @@ def pi_history(path, before=None, known_branch=None, active_leaf=False, include_
     notice='Showing the latest persisted pi branch; older ancestry is outside the bounded history window.' if cursor is not None or start or len(entries)>=50000 else None
     activity_records=[(offset,record) for offset,record in selected if before is None or offset<int(before)]
     activities, activity_limited = history_activities(activity_records, 'pi', int(page[0]['id']) if len(messages)>100 else 0) if include_activity else ([],False)
+    last=next((r.get('message') for _,r in reversed(activity_records) if r.get('type')=='message' and isinstance(r.get('message'),dict)),{})
+    # A pi error can have no visible content at all. Keep its assignment
+    # separate from the last visible reply and never copy tool/error text.
+    interrupted=None
+    if last.get('role')=='toolResult' or (last.get('role')=='assistant' and last.get('stopReason') in ('toolUse','error','length')):
+        interrupted=next((m['id'] for m in reversed(page) if m['role']=='user'),None)
     return dict(messages=page,commands=commands[-100:],activities=activities,activity_limited=activity_limited,older_cursor=int(page[0]['id']) if len(messages)>100 else (activities[0]['position'] if activity_limited and not page else None),history_branch=branch,
+                _interrupted=interrupted,
                 history_reset=reset,history_notice=notice,limited=bool(notice or len(messages)>100))
 
 # Goose's shared SQLite file is storage, not process/session evidence.
@@ -1734,6 +1741,13 @@ def answered_inputs(chosen, info, page):
             pending=None
     return anchors[-8:]
 
+def progress_note(message):
+    # Advisory only. Short prospective last sentences, never quoted code or questions.
+    text=message.get('text','').strip()
+    if not text or len(text)>800 or message.get('truncated') or text.endswith('?'): return False
+    tail=re.split(r'(?:[.!]\s+|\n+)',text)[-1].strip()
+    return bool(re.match(r"(?i)^(?:now (?:building|checking|running|investigating|preparing|testing|reviewing)|let me (?:see|check|verify|try|inspect|run)|i['’]ll (?:now |next )?(?:check|build|run|inspect|test|verify))\b",tail))
+
 def reply_input(chosen, info, page):
     # Anchor the latest reply, never a trailing queued user message or a
     # previous answer when the current turn is missing its parent.
@@ -1747,7 +1761,7 @@ def reply_input(chosen, info, page):
         # A run of consecutive inputs can mix senders in one answer.
         if not m.get('input_hash') or (j and messages[j-1]['role']=='user'): return None
         return dict(device=info.st_dev,inode=info.st_ino,position=int(m['id']),
-                    digest=m['input_hash'],first=j==0 and not page.get('older_cursor') and not page.get('limited'))
+                    digest=m['input_hash'],unfinished=i==len(messages)-1 and progress_note(messages[i]),first=j==0 and not page.get('older_cursor') and not page.get('limited'))
     return None
 
 def reply_observation(chosen, kind, known_version=None, page=None):
@@ -1758,6 +1772,7 @@ def reply_observation(chosen, kind, known_version=None, page=None):
         result['unchanged'] = True
         return result
     page = history(chosen['path'], kind, active_leaf=chosen.get('leaf_id',False), include_activity=False) if page is None else page
+    if chosen.get('linked') and page.get('_interrupted'): result['_interrupted']=page['_interrupted']
     result['_answered']=answered_inputs(chosen,info,page)
     result['_reply_input']=reply_input(chosen,info,page)
     latest = next((m for m in reversed(page['messages']) if m['role'] == 'assistant'), None)
@@ -2417,6 +2432,7 @@ def execute(request):
             if observation['kind']=='codex': result['_outbox_observation']['codex_session']=chosen['session']
         if request.get('before') is None:
             result['reply'] = reply_observation(chosen, observation['kind'], request.get('known_reply_version'), None if result.get('history_unchanged') else result)
+    result.pop('_interrupted',None)
     return result
 
 if __name__ == '__main__':

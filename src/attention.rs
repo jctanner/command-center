@@ -60,6 +60,8 @@ struct Agent {
 #[derive(Clone, Default, Deserialize, Serialize, PartialEq)]
 struct Conversation {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    interrupted: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     input: Option<ReplyInput>,
     #[serde(default)]
     history_id: Option<String>,
@@ -78,9 +80,13 @@ pub(crate) struct ReplyInput {
     pub position: u64,
     pub digest: String,
     pub first: bool,
+    #[serde(default)]
+    pub unfinished: bool,
 }
 #[derive(Clone, Deserialize)]
 pub(crate) struct Reply {
+    #[serde(default, rename = "_interrupted")]
+    interrupted: Option<String>,
     #[serde(rename = "_reply_input", default)]
     input: Option<ReplyInput>,
     conversation: String,
@@ -106,6 +112,8 @@ pub(crate) struct View {
     pub needs_attention: bool,
     pub conversation: Option<String>,
     pub reply_cursor: Option<String>,
+    #[serde(skip)]
+    pub(crate) interrupted: Option<String>,
     #[serde(skip)]
     pub(crate) reply_input: Option<ReplyInput>,
     pub history_id: Option<String>,
@@ -270,6 +278,7 @@ impl Attention {
                     || (reply.mtime_ns, reply.position)
                         >= (conversation.mtime_ns, conversation.position))
             {
+                conversation.interrupted = reply.interrupted;
                 if let Some(cursor) = reply.cursor {
                     conversation.input = reply.input;
                     conversation.latest = Some(cursor);
@@ -301,6 +310,7 @@ impl Attention {
         let mut view = Self::view_in(&data, key, selected.as_deref());
         if let Some(cursor) = displayed_cursor {
             if view.reply_cursor != cursor {
+                view.interrupted = None;
                 view.reply_input = None;
             }
             view.reply_cursor = cursor;
@@ -338,6 +348,7 @@ impl Attention {
                 || reply.is_some_and(|c| c.latest != c.read),
             conversation,
             reply_cursor: reply.and_then(|r| r.latest.clone()),
+            interrupted: reply.and_then(|r| r.interrupted.clone()),
             reply_input: reply.and_then(|r| r.input.clone()),
             history_id: reply.and_then(|r| r.history_id.clone()),
         }
@@ -441,6 +452,7 @@ mod tests {
     }
     fn reply(cursor: &str) -> Option<Reply> {
         Some(Reply {
+            interrupted: None,
             input: None,
             conversation: "thread".into(),
             version: cursor.into(),

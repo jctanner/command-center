@@ -1,4 +1,5 @@
 //! Opt-in wake policy. Only the fixed review notice crosses into agent input.
+mod stalls;
 use crate::{ApiError, AppState, agents, queue};
 use axum::{
     Json, Router,
@@ -33,8 +34,8 @@ fn now() -> u64 {
 }
 const CAP: u64 = 12;
 const WORKER_BATCH: u64 = 90;
-const DECISION_MAX_WAIT: u64 = 90;
-const BATCH: u64 = 30;
+const DECISION_MAX_WAIT: u64 = 15;
+const BATCH: u64 = 5;
 pub fn init(c: &Connection) -> rusqlite::Result<()> {
     c.execute_batch("CREATE TABLE IF NOT EXISTS wake_policy(id INTEGER PRIMARY KEY,data TEXT);
  CREATE TABLE IF NOT EXISTS wake_origins(seq INTEGER PRIMARY KEY, kind TEXT, host TEXT, instance TEXT, proof TEXT, UNIQUE(kind,host,instance,proof));
@@ -164,6 +165,8 @@ pub(crate) struct Live {
     #[serde(skip)]
     scope: String,
     #[serde(skip)]
+    interrupted: Option<String>,
+    #[serde(skip)]
     input: Option<crate::attention::ReplyInput>,
     #[serde(skip)]
     pub(crate) launch: Option<String>,
@@ -210,6 +213,7 @@ impl Live {
             approval: None,
             cursor: attention.reply_cursor.clone(),
             scope: format!("{}/{}", attention.key, attention.instance),
+            interrupted: attention.interrupted.clone(),
             input: attention.reply_input.clone(),
             turn: None,
             launch: None,
@@ -549,6 +553,34 @@ fn observe(c: &Connection, p: &mut Policy, live: &[Live], time: u64) -> Result<(
     }
     Ok(())
 }
+fn decision_warning(c: &Connection, p: &Policy, time: u64) -> Result<Option<&'static str>> {
+    let (oldest, uncertain, outstanding): (Option<u64>, bool, bool) = c
+        .query_row(
+            "SELECT min(i.at) FILTER(WHERE i.batch IS NULL),
+          count(*) FILTER(WHERE a.status='uncertain')>0,count(i.batch)>0
+         FROM wake_inbox i LEFT JOIN wake_audit a ON i.batch=a.id
+         WHERE i.ack IS NULL AND i.kind='decision.answered'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .map_err(db)?;
+    Ok(if uncertain {
+        Some("Decision delivery uncertain. Inspect Wakes before dismissing.")
+    } else if let Some(start) = oldest {
+        if p.paused {
+            Some("Decision waiting. Coordinator wakes are paused.")
+        } else if outstanding {
+            Some("Decision waiting for the previous answer batch to be acknowledged.")
+        } else if time.saturating_sub(start) >= DECISION_MAX_WAIT {
+            Some("Decision still queued. Check coordinator availability in Wakes.")
+        } else {
+            None
+        }
+    } else {
+        None
+    })
+}
+
 fn read(c: &Connection) -> Result<Value> {
     let mut stmt=c.prepare("SELECT seq,kind,at,details,batch FROM wake_inbox WHERE ack IS NULL ORDER BY batch IS NULL, kind!='decision.answered', seq LIMIT 64").map_err(db)?;
     let pending = stmt
@@ -606,8 +638,9 @@ fn read(c: &Connection) -> Result<Value> {
     if schedule.capped {
         p.reason = "Hourly cap reached".into();
     }
+    let warning = decision_warning(c, &p, now())?;
     Ok(
-        json!({"policy":p,"pending":pending,"count":count,"last_wake":last,"history":history,
+        json!({"decision_warning":warning,"policy":p,"pending":pending,"count":count,"last_wake":last,"history":history,
         "hourly_cap":cap,"worker_attempts":schedule.attempts,"batch_seconds":BATCH,
         "worker_batch_seconds":p.worker_batch_seconds.unwrap_or(WORKER_BATCH),"cap_reached":schedule.capped,
         "next_wake_at":if p.paused {None} else {schedule.at}}),
@@ -895,7 +928,7 @@ fn complete(c: &Connection, r: &Report, live: &[Live], time: u64) -> Result<Valu
         .map(|w| &w.worker)
         .unwrap_or(&worker.binding);
     let source = format!("completion/{}", r.id);
-    let details = json!({"id":r.id,"worker":binding,"summary":r.summary});
+    let mut details = json!({"id":r.id,"worker":binding,"summary":r.summary});
     let old: Option<String> = c
         .query_row(
             "SELECT details FROM wake_inbox WHERE source=?",
@@ -905,7 +938,11 @@ fn complete(c: &Connection, r: &Report, live: &[Live], time: u64) -> Result<Valu
         .optional()
         .map_err(db)?;
     if let Some(old) = old {
-        if serde_json::from_str::<Value>(&old).map_err(db)? != details {
+        let mut recorded = serde_json::from_str::<Value>(&old).map_err(db)?;
+        if let Some(obj) = recorded.as_object_mut() {
+            obj.remove("progress");
+        }
+        if recorded != details {
             return Err(conflict("Report ID already used."));
         }
     } else {
@@ -918,6 +955,9 @@ fn complete(c: &Connection, r: &Report, live: &[Live], time: u64) -> Result<Valu
             .map_err(db)?;
         if n >= 128 {
             return Err(conflict("Review pending reports first."));
+        }
+        if let Some(progress) = stalls::completion(c, owner, worker, time)? {
+            details["progress"] = json!(progress);
         }
         event(c, owner, &source, "worker.completed", details, time)?;
     }
@@ -932,18 +972,25 @@ struct Schedule {
     attempts: u64,
 }
 fn schedule(c: &Connection, time: u64, cap: u64, worker_batch: u64) -> Result<Schedule> {
-    let (first,first_answer,last_answer,claimed):(Option<u64>,Option<u64>,Option<u64>,u64)=c.query_row(
-        "SELECT min(at),min(at) FILTER(WHERE kind='decision.answered'),max(at) FILTER(WHERE kind='decision.answered'),count(batch)
-         FROM wake_inbox WHERE ack IS NULL", [],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).map_err(db)?;
+    // At most one in-flight batch per lane. Keep both visible in the 64-row
+    // review window, including pre-upgrade mixed batches.
+    let (first, first_answer, last_answer, workers_busy, answers_busy):
+        (Option<u64>,Option<u64>,Option<u64>,bool,bool) = c.query_row(
+        "SELECT min(at) FILTER(WHERE kind!='decision.answered'),
+         min(at) FILTER(WHERE kind='decision.answered'),max(at) FILTER(WHERE kind='decision.answered'),
+         count(batch) FILTER(WHERE kind!='decision.answered')>0,
+         count(batch) FILTER(WHERE kind='decision.answered')>0
+         FROM wake_inbox WHERE ack IS NULL", [],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?))).map_err(db)?;
     let since = time.saturating_sub(3600);
     let (attempts,last_worker,last_decision):(u64,Option<u64>,Option<u64>)=c.query_row(
         "SELECT count(*) FILTER(WHERE decision=0),max(at) FILTER(WHERE decision=0),max(at) FILTER(WHERE decision=1)
          FROM (SELECT at,id IN (SELECT id FROM wake_decision_batches) AS decision FROM wake_audit WHERE n>0 AND at>?)",[since],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).map_err(db)?;
-    let decision = first_answer.is_some();
+    let decision = first_answer.is_some() && !answers_busy;
+    let claimed = !decision && (workers_busy || (first.is_none() && answers_busy));
     let mut capped = false;
-    let at = if claimed > 0 {
+    let at = if claimed {
         None
-    } else if let (Some(start), Some(last)) = (first_answer, last_answer) {
+    } else if let (true, Some(start), Some(last)) = (decision, first_answer, last_answer) {
         // Wait for a quiet spell, but never let a steady stream postpone review forever.
         let quiet = (last + BATCH).min(start + DECISION_MAX_WAIT);
         Some(quiet.max(last_decision.map_or(0, |t| t + BATCH)))
@@ -963,7 +1010,7 @@ fn schedule(c: &Connection, time: u64, cap: u64, worker_batch: u64) -> Result<Sc
     Ok(Schedule {
         at,
         decision,
-        claimed: claimed > 0,
+        claimed,
         capped,
         attempts,
     })
@@ -1015,6 +1062,7 @@ fn prompt(id: &str, n: usize) -> String {
     )
 }
 async fn tick(
+    watchdog: Arc<std::sync::Mutex<stalls::Watchdog>>,
     s: &Arc<AppState>,
     cleanup: &tokio::sync::mpsc::Sender<Vec<crate::schedules::Closing>>,
 ) -> Result<()> {
@@ -1071,6 +1119,7 @@ async fn tick(
             }
             let time = now();
             observe(&tx, &mut p, &live, time)?;
+            watchdog.lock().map_err(db)?.scan(&tx, &p, &live, time)?;
             let owner = p.owner.as_ref().ok_or_else(|| conflict("No coordinator"))?;
             let selected = live
                 .into_iter()
@@ -1197,11 +1246,12 @@ pub fn worker(s: Arc<AppState>) -> tokio::task::JoinHandle<()> {
             }
         };
         let producer = async {
+            let watchdog = Arc::new(std::sync::Mutex::new(stalls::Watchdog::default()));
             loop {
                 if *stop.borrow() {
                     break;
                 }
-                if tick(&s, &tx).await.is_err() {
+                if tick(watchdog.clone(), &s, &tx).await.is_err() {
                     tracing::warn!("Coordinator wake check failed; inspect the inbox")
                 }
                 tokio::select! {_=stop.changed()=>break,_=tokio::time::sleep(Duration::from_secs(6))=>{}}
@@ -1304,6 +1354,7 @@ pub(crate) mod tests {
             position: 42,
             digest: "proof".into(),
             first: true,
+            unfinished: false,
         });
         worker.cursor = Some("answer".into());
         let mut data = json!({"host":"local","instance":"worker","baseline":{"conversation":"thread","device":1,"inode":2},"seen_message":42,"digest":"proof","human":true});
@@ -1467,14 +1518,124 @@ pub(crate) mod tests {
         assert!(!prompt("id", 2).contains("untrusted cut"));
     }
     #[test]
+    fn answers_pass_an_unreviewed_worker_batch_and_ack_independently() {
+        let (c, live) = fixture();
+        let owner = &live[0].binding;
+        event(&c, owner, "reply", "worker.reply", json!({}), 100).unwrap();
+        let (worker, _) = claim(&c, 200, owner).unwrap();
+        c.execute(
+            "UPDATE wake_audit SET status='submitted' WHERE id=?",
+            [&worker],
+        )
+        .unwrap();
+        answer(&c, "card", 7, 210).unwrap();
+        answer(&c, "card", 7, 211).unwrap();
+        init(&c).unwrap();
+        assert!(claim(&c, 214, owner).is_err());
+        assert!(
+            decision_warning(&c, &policy(&c).unwrap(), 225)
+                .unwrap()
+                .is_some()
+        );
+        let (decision, n) = claim(&c, 215, owner).unwrap();
+        assert_eq!(n, 1);
+        c.execute(
+            "UPDATE wake_audit SET status='completed' WHERE id=?",
+            [&decision],
+        )
+        .unwrap();
+        init(&c).unwrap();
+        assert!(claim(&c, 500, owner).is_err());
+        for batch in [&decision, &worker] {
+            if batch == &worker {
+                assert_eq!(read(&c).unwrap()["pending"][0]["batch"], worker);
+            }
+            apply(
+                &c,
+                Control::Ack {
+                    owner: owner.key.clone(),
+                    batch: batch.parse().unwrap(),
+                },
+                &live,
+                501,
+            )
+            .unwrap();
+        }
+        answer(&c, "card", 7, 502).unwrap();
+        assert_eq!(read(&c).unwrap()["count"], 0);
+    }
+
+    #[test]
+    fn interrupted_launch_needs_continuous_ready_and_new_progress_to_rearm() {
+        let (c, mut live) = fixture();
+        let p = policy(&c).unwrap();
+        let mut watch = stalls::Watchdog::default();
+        live[1].launch = Some("launch".into());
+        live[1].interrupted = Some("123".into());
+        live[1].cursor = None;
+        for t in (100..=250).step_by(10) {
+            watch.scan(&c, &p, &live, t).unwrap()
+        }
+        watch.scan(&c, &p, &[], 260).unwrap();
+        for t in (270..=420).step_by(10) {
+            watch.scan(&c, &p, &live, t).unwrap()
+        }
+        live[1].ready = false;
+        watch.scan(&c, &p, &live, 430).unwrap();
+        live[1].ready = true;
+        for t in (440..=610).step_by(10) {
+            watch.scan(&c, &p, &live, t).unwrap()
+        }
+        assert_eq!(read(&c).unwrap()["count"], 0);
+        watch.scan(&c, &p, &live, 620).unwrap();
+        assert_eq!(read(&c).unwrap()["pending"][0]["kind"], "worker.stalled");
+        let mut watch = stalls::Watchdog::default();
+        for t in (630..=840).step_by(10) {
+            watch.scan(&c, &p, &live, t).unwrap()
+        }
+        assert_eq!(read(&c).unwrap()["count"], 1);
+        live[1].cursor = Some("later".into());
+        for t in (850..=1040).step_by(10) {
+            watch.scan(&c, &p, &live, t).unwrap()
+        }
+        assert_eq!(read(&c).unwrap()["count"], 2);
+        live[1].cursor = Some("done".into());
+        live[1].interrupted = None;
+        for t in (1050..=1300).step_by(10) {
+            watch.scan(&c, &p, &live, t).unwrap()
+        }
+        assert_eq!(read(&c).unwrap()["count"], 2);
+    }
+
+    #[test]
+    fn received_delegation_can_stall_without_new_reply() {
+        let (c, live) = fixture();
+        let p = policy(&c).unwrap();
+        let mut watch = stalls::Watchdog::default();
+        let sender = json!({"host":"local","instance":"coordinator"}).to_string();
+        for (id, thread) in [("a", "other"), ("b", "thread")] {
+            c.execute("INSERT INTO command_events(at,transport,host,instance,message,phase,sender,anchor) VALUES(110,'native','local','worker',?,'received',?,?)",params![id,sender,json!([thread,1,2,3]).to_string()]).unwrap();
+            let t = if id == "a" { 120 } else { 330 };
+            for s in (t..=t + 200).step_by(10) {
+                watch.scan(&c, &p, &live, s).unwrap()
+            }
+            assert_eq!(read(&c).unwrap()["count"], u64::from(id == "b"));
+        }
+        assert_eq!(
+            read(&c).unwrap()["pending"][0]["details"]["reason"],
+            "no_reply"
+        );
+    }
+
+    #[test]
     fn exact_batch_ack_preserves_later_decisions_without_charging_workers() {
         let (c, live) = fixture();
         let owner = &live[0].binding;
         for i in 0..=CAP {
             let time = 4000 + i * 60;
             answer(&c, "decision", i, time).unwrap();
-            assert!(claim(&c, time + 29, owner).is_err());
-            let (id, _) = claim(&c, time + 30, owner).unwrap();
+            assert!(claim(&c, time + 4, owner).is_err());
+            let (id, _) = claim(&c, time + 5, owner).unwrap();
             let batch = Uuid::parse_str(&id).unwrap();
             let summary = chat_wake(&c, &id, &owner.host, &owner.instance, &owner.conversation)
                 .unwrap()
@@ -1598,10 +1759,10 @@ pub(crate) mod tests {
         assert_eq!(due(&c, 7699).unwrap(), Err("Hourly cap reached"));
         assert_eq!(due(&c, 7700).unwrap(), Ok(false));
         for i in 0..6 {
-            answer(&c, "demo", i, 4500 + i * 5).unwrap();
+            answer(&c, "demo", i, 4500 + i * 2).unwrap();
         }
-        assert!(claim(&c, 4554, owner).is_err());
-        let (id, n) = claim(&c, 4555, owner).unwrap();
+        assert!(claim(&c, 4514, owner).is_err());
+        let (id, n) = claim(&c, 4530, owner).unwrap();
         assert_eq!(n, 6);
         let state = read(&c).unwrap();
         assert_eq!(state["hourly_cap"], 2);
@@ -1610,7 +1771,7 @@ pub(crate) mod tests {
                 .iter()
                 .all(|v| v["batch"] == id && v["kind"] == "decision.answered")
         );
-        assert!(claim(&c, 8000, owner).is_err());
+        assert!(claim(&c, 4531, owner).is_err());
         c.execute("UPDATE wake_audit SET status='submitted' WHERE id=?", [&id])
             .unwrap();
         apply(
@@ -1669,10 +1830,10 @@ pub(crate) mod tests {
         assert!(due(&c, 4014).unwrap().is_err());
         assert_eq!(due(&c, 4015).unwrap(), Ok(false));
         for i in 0..5 {
-            answer(&c, "d", i, 4100 + i * 20).unwrap();
+            answer(&c, "d", i, 4100 + i * 3).unwrap();
         }
-        assert!(due(&c, 4189).unwrap().is_err());
-        assert_eq!(due(&c, 4190).unwrap(), Ok(true));
+        assert!(due(&c, 4114).unwrap().is_err());
+        assert_eq!(due(&c, 4115).unwrap(), Ok(true));
     }
     #[test]
     fn restart_holds_uncertainty_and_no_retarget_or_self_watch() {

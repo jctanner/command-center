@@ -463,6 +463,7 @@ test('Command wake controls require selection, show pending review and keep paus
  });
  await page.goto(base+'/#/command');
  const assertToolbar=async()=>{
+  await expect(page.locator("html")).not.toHaveClass(/compact-client/);
   const sizes=await page.locator('.cmd-bar button:visible').evaluateAll(buttons=>buttons.slice(0,4).map(b=>{
    const style=getComputedStyle(b);
    return [b.getBoundingClientRect().height,style.padding,style.fontSize];
@@ -1106,4 +1107,18 @@ for(const [width,height] of [[390,844],[430,932],[844,390]])test('mobile Command
  await page.getByRole('button',{name:'Workspaces',exact:true}).click();
  await expect(page.locator('#show-queue')).toBeVisible();
 });
+});
+
+test('delayed decision warning is visible outside the Wakes menu on desktop and phone',async({page})=>{
+ const warning='Decision still queued. Check coordinator availability in Wakes.';
+ await page.route('**/api/v1/command/wakes',r=>r.fulfill({json:{policy:{owner:null,paused:false,workers:[]},decision_warning:warning,count:1,pending:[],history:[]}}));
+ for(const [width,height] of [[1920,1080],[390,844]]){
+  await page.setViewportSize({width,height});
+  await page.goto(base+'/#/command');
+  const banner=page.getByRole('button',{name:warning});
+  await expect(banner).toBeInViewport();
+  await banner.click();
+  await expect(page.getByRole('dialog',{name:'Coordinator wakes'}).getByText(warning)).toBeVisible();
+  await page.keyboard.press('Escape');
+ }
 });

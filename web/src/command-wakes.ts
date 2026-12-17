@@ -2,7 +2,7 @@ type Binding={key:string;name:string;host:string;pane:string;instance:string;con
 type Target=Binding&{supported:boolean;transport:string;coordinator:boolean};
 type Snapshot={
  policy:{watch_all?:boolean;revision:number;owner:Binding|null;paused:boolean;workers:{worker:Binding}[];reason:string};
- count:number;last_wake:number|null;
+ decision_warning?:string|null;count:number;last_wake:number|null;
  hourly_cap:number;worker_attempts:number;cap_reached:boolean;next_wake_at:number|null;
  batch_seconds:number;worker_batch_seconds:number;
  pending:{seq:number;kind:string;batch?:string;at:number;details:{worker?:Binding;summary?:string;decision?:string;revision?:number}}[];
@@ -28,6 +28,7 @@ async function get<T>(path:string):Promise<T>{
  return response.json();
 }
 export class CommandWakes {
+ readonly warning=button('',()=>void this.open());
  readonly toggle=button('Wakes',()=>void this.open());
  readonly dialog=el('dialog');
  private body=el('section');
@@ -42,6 +43,9 @@ export class CommandWakes {
   if(!inline)header.append(button('Close',()=>this.dialog.close()));
   else {inline.hidden=true;inline.className='cmd-wakes coordinator-settings';inline.setAttribute('aria-label','Coordinator wakes');}
   (inline??this.dialog).append(header,this.notice,this.body);
+  this.warning.hidden=true;
+  this.warning.className='cmd-decision-warning';
+  this.warning.setAttribute('aria-live','polite');
   this.toggle.className='cmd-wake-toggle';
  }
  setVisible(show:boolean){
@@ -51,6 +55,8 @@ export class CommandWakes {
   else ++this.request;
  }
  private badge(s:Snapshot){
+  this.warning.textContent=s.decision_warning??'';
+  this.warning.hidden=!s.decision_warning;
   const status=!s.policy.owner?'Off':s.policy.paused?'Paused':'On';
   const coverage=s.policy.owner?(s.policy.watch_all?'All agents':s.policy.workers.length+' selected'):'';
   this.toggle.textContent='Wakes · '+s.count;
@@ -100,9 +106,10 @@ export class CommandWakes {
   }
   this.body.replaceChildren(el('strong',p.owner?(p.paused?'Paused · ':'On · ')+name(p.owner):'Wakes are off'),controls);
   this.body.append(el('small',s.count+' pending · Last wake '+(s.last_wake?stamp(s.last_wake):'never')));
+  if(s.decision_warning)this.body.append(el('p',s.decision_warning));
   const hold=capNotice(s)||p.reason;
   if(hold&&!p.paused)this.body.append(el('p',hold));
-  this.body.append(el('p','Decision answers bypass the worker limit. CC groups answers after '+(s.batch_seconds??30)+' seconds of quiet, waiting up to 90 seconds. Worker replies and reports batch for '+(s.worker_batch_seconds??90)+' seconds. Both wait for Ready and the previous review. Pausing keeps pending work.'));
+  this.body.append(el('p','Decision answers bypass the worker limit. CC groups answers after '+(s.batch_seconds??5)+' seconds of quiet, waiting up to 15 seconds. Worker replies and reports batch for '+(s.worker_batch_seconds??90)+' seconds. Each waits for Ready and its own previous review. Pausing keeps pending work.'));
   if(p.owner&&s.hourly_cap!=null){
    const form=el('form'),label=el('label','Worker wakes per hour '),limit=el('input');
    form.className='wake-limit';limit.type='number';limit.min='1';limit.max='60';limit.required=true;

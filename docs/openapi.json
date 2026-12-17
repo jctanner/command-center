@@ -11356,6 +11356,10 @@
             ],
             "description": "Earliest eligibility in Unix seconds before readiness checks. Null when paused, outstanding or empty."
           },
+          "decision_warning": {
+            "type": ["string", "null"],
+            "description": "Human-visible delivery delay or uncertainty for decision answers, independent of worker review."
+          },
           "batch_seconds": {
             "type": "integer",
             "minimum": 0
@@ -11379,6 +11383,7 @@
                 "kind": {
                   "enum": [
                     "worker.completed",
+                    "worker.stalled",
                     "worker.reply",
                     "approval.requested",
                     "decision.answered"
@@ -11411,9 +11416,21 @@
                           "type": "string",
                           "format": "uuid"
                         },
+                        "progress": {"type":"string","pattern":"^[a-f0-9]{64}$"},
                         "summary": {
                           "type": "string"
                         }
+                      },
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "required": ["worker", "progress", "ready_since", "reason"],
+                      "properties": {
+                        "worker": {"$ref": "#/components/schemas/WakeBinding"},
+                        "progress": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+                        "ready_since": {"type": "integer", "minimum": 0},
+                        "reason": {"enum": ["no_reply", "progress_only", "interrupted"]}
                       },
                       "additionalProperties": false
                     },

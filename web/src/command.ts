@@ -131,7 +131,7 @@ export class CommandWorkspace {
   });
   this.root.append(this.mobile.header);
 
-  body.append(bar,stage,this.mobile.nav);this.root.append(this.status,body,this.panel,this.wakes.dialog,this.capacity.dialog);
+  body.append(bar,this.wakes.warning,stage,this.mobile.nav);this.root.append(this.status,body,this.panel,this.wakes.dialog,this.capacity.dialog);
  }
  private phoneTab(tab:PhoneTab){
   this.telemetry.show(tab==='Pulse');

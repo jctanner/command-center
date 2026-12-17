@@ -10,7 +10,7 @@ export function automatedRow(row:HTMLElement,{wake,sender}:Origin,text:string,wh
  details.open=row.querySelector('details')?.open??!wake;
  if(wake){
   const parts=wake.events.map(e=>e.kind==='workflow.exception'?'Markov watch needs review':e.kind==='decision.answered'?e.decision+' answered':
-    (e.worker||'Worker')+({'approval.requested':' needs approval','worker.completed':' completed','worker.reply':' replied'}[e.kind]||' updated'));
+    (e.worker||'Worker')+({'approval.requested':' needs approval','worker.completed':' completed','worker.stalled':' may be stalled','worker.reply':' replied'}[e.kind]||' updated'));
   summary.textContent=['⚡ Command Center wake',parts.length+(parts.length===1?' event':' events'),parts.slice(0,3).join(', '),parts.length>3?'+'+(parts.length-3):'',wake.acknowledged?'Acknowledged':''].filter(Boolean).join(' · ');
   for(const event of wake.events){
    const {schedule_id,scheduled_launch,reply_cursor}=event;

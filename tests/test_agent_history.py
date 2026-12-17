@@ -412,6 +412,24 @@ class PiHistory(unittest.TestCase):
         self.path.write_text(''.join(json.dumps(record)+'\n' for record in records))
     def message(self, identity,parent,role,text):
         return dict(type='message',id=identity,parentId=parent,message=dict(role=role,content=[dict(type='text',text=text)]))
+    def test_pi_empty_error_retries_preserve_unfinished_assignment_not_error_text(self):
+        for text in ('Now building the export', 'Evidence collected. Let me see whether it involved the ticket.'):
+            entries=[self.message('u',None,'user','Check'),self.message('a','u','assistant',text),
+                     self.message('tool','a','toolResult','private')]
+            for i in range(4):
+                entries.append(dict(type='message',id=str(i),parentId=entries[-1]['id'],
+                                    message=dict(role='assistant',content=[],stopReason='error',errorMessage='private')))
+            self.write(entries)
+            chosen=dict(path=self.path,linked=True,id='test')
+            reply=agent.reply_observation(chosen,'pi')
+            self.assertTrue(reply['_interrupted'])
+            self.assertTrue(reply['_reply_input']['unfinished'])
+            self.assertNotIn('private',str(reply))
+            self.write(entries+[self.message('done','3','assistant','Finished.')])
+            final=agent.reply_observation(chosen,'pi')
+            self.assertFalse(final['_reply_input']['unfinished'])
+            self.assertNotIn('_interrupted',final)
+
     def test_selected_branch_excludes_abandoned_reasoning_tools_and_custom_messages(self):
         self.write([self.message('u',None,'user','Question'),self.message('old','u','assistant','ABANDONED'),
                     self.message('s','u','system','SYSTEM_SECRET'),self.message('t','s','toolResult','TOOL_SECRET'),
