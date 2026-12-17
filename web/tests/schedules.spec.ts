@@ -226,3 +226,51 @@ with sqlite3.connect(sys.argv[1]) as c:c.execute("UPDATE wake_inbox SET ack=ack-
  const sessions=tmux('list-sessions','-F','#{session_name}');
  expect(sessions).not.toContain('cc-agent-'+run.launch_id);expect(sessions).toContain('test-owner');expect(sessions).toContain('original');
 });
+
+for(const [width,height] of [[1440,900],[1920,2160],[390,844],[844,390]]){
+ test(`mixed schedules and history scroll independently at ${width}x${height}`,async({browser})=>{
+  const touch=width<1000;
+  const page=await browser.newPage({viewport:{width,height},hasTouch:touch});
+  try{
+   const items=Array.from({length:30},(_,i)=>({
+    id:randomUUID(),title:'Watch '+String(i).padStart(2,'0'),host:'local',provider:'pi',enabled:false,
+    timing:{kind:'cron',expression:'5 * * * *',timezone:'America/New_York'},
+    prompt:'Check for new reviews and report changes.',path:'/fixture',
+    execution:i%2?{profile:'pr-watch',revision:1,notify:'digest',targets:{example:123}}:undefined
+   }));
+   await page.route('**/api/v1/schedules',r=>r.fulfill({json:items}));
+   await page.route('**/api/v1/schedules/*/runs',r=>r.fulfill({json:items.map((_,i)=>({
+    due:1700000000-i*3600,phase:'finished',note:'Completed scheduled check '+i
+   }))}));
+   await page.goto(base+'/#/schedules');
+   const pane=page.locator('#schedules-pane');
+   await expect(pane.locator('.schedule-row')).toHaveCount(items.length);
+   await expect(pane.locator('[data-kind="workflow"]')).toHaveCount(15);
+   const scroll=async()=>{
+    if(!touch){await page.mouse.move(width/2,height*.75);await page.mouse.wheel(0,12000);return;}
+    const session=await page.context().newCDPSession(page);
+    for(let i=0;i<10;i++)await session.send('Input.dispatchTouchEvent',{
+     type:i?'touchMove':'touchStart',touchPoints:[{x:width*.43,y:height*(.85-i*.06)}]
+    });
+    await session.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+    await session.detach();
+   };
+   await scroll();
+   await expect.poll(()=>pane.evaluate(n=>n.scrollTop)).toBeGreaterThan(50);
+   await pane.evaluate(n=>n.scrollTop=n.scrollHeight);
+   const last=pane.locator('.schedule-row').last();
+   await expect(last.getByText('Run history')).toBeInViewport({ratio:1});
+   expect(await pane.evaluate(n=>n.scrollWidth<=n.clientWidth&&n.parentElement!.scrollTop===0)).toBe(true);
+   await last.getByText('Run history').click();
+   const history=page.getByRole('dialog',{name:'Schedule run history'});
+   await expect(history.locator('.schedule-run')).toHaveCount(items.length);
+   const position=await pane.evaluate(n=>n.scrollTop);
+   await scroll();
+   await expect.poll(()=>history.evaluate(n=>n.scrollTop)).toBeGreaterThan(50);
+   await page.keyboard.press('Escape');
+   await expect(history).toBeHidden();
+   expect(await pane.evaluate(n=>n.scrollTop)).toBe(position);
+   await expect(last.getByText('Run history')).toBeInViewport({ratio:1});
+  }finally{await page.close();}
+ });
+}
