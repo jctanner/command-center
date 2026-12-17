@@ -19,6 +19,10 @@ function messageId(){
 const key='cc-agent-outbox-pending-v1';
 export class AgentOutbox {
  private server:OutboxEntry[]=[];
+ // The global feed includes only the last 100 settled entries. Keep the
+ // selected history's additional receipts across global polls.
+ private historyIds=new Set<string>();
+ private archived=new Set<string>();
  private local:OutboxEntry[]=[];
  private running?:Promise<void>;
  private storageError='';
@@ -29,12 +33,11 @@ export class AgentOutbox {
  private content=element('div');private heading=element('h2');private scopeNote=element('p');private selectedScope?:OutboxTarget;
  private bulkBusy=false;private bulkFeedback='';private cancelAll=element('button','Cancel all queued');private archiveAll=element('button','Archive all receipts');
  constructor(private changed:()=>void,private receipt:(entry:OutboxEntry)=>void=()=>{}){
-  try{
-   const raw=localStorage.getItem(key);if(raw&&raw.length>300000)throw Error('Pending message storage is too large');
-   const parsed=raw?JSON.parse(raw):[];
-   if(!Array.isArray(parsed)||parsed.length>50)throw Error('Invalid pending message storage');
-   this.local=parsed.filter((e:OutboxEntry)=>e&&typeof e.id==='string'&&typeof e.text==='string'&&typeof e.host==='string'&&typeof e.instance==='string').map((e:OutboxEntry)=>({...e,local:true,status:e.status==='submitting'?'uncertain':e.status,note:e.status==='submitting'?'The page closed before a receipt arrived. Checking CC; no message will be resent.':e.note}));
-  }catch{this.storageError='Pending message storage is unavailable. Sending is blocked so your message cannot disappear.';}
+  this.readLocal();
+  window.addEventListener('storage',event=>{
+   if(event.key!==key)return;
+   this.readLocal();this.update();
+  });
   this.dialog.className='agent-outbox-dialog';this.dialog.setAttribute('aria-label','Agent outbox');
   const close=element('button','Close outbox');close.onclick=()=>this.dialog.close();
   const refresh=element('button','Refresh outbox');refresh.onclick=()=>{void this.refresh();};
@@ -45,18 +48,32 @@ export class AgentOutbox {
   document.body.append(this.dialog);
  }
  entries(){const ids=new Set(this.server.map(r=>r.id));return [...this.server,...this.local.filter(r=>!ids.has(r.id))].sort((a,b)=>a.created_at-b.created_at);}
+ private readLocal(){
+  try{
+   const raw=localStorage.getItem(key);if(raw&&raw.length>300000)throw Error('Pending message storage is too large');
+   const parsed=raw?JSON.parse(raw):[];
+   if(!Array.isArray(parsed)||parsed.length>50)throw Error('Invalid pending message storage');
+   const previous=new Map(this.local.map(e=>[e.id,e]));
+   this.local=parsed.filter((e:OutboxEntry)=>e&&typeof e.id==='string'&&typeof e.text==='string'&&typeof e.host==='string'&&typeof e.instance==='string').map((e:OutboxEntry)=>previous.get(e.id)??({...e,local:true,status:e.status==='submitting'?'uncertain':e.status,note:e.status==='submitting'?'The page closed before a receipt arrived. Checking CC; no message will be resent.':e.note}));
+  }catch{this.storageError='Pending message storage is unavailable. Sending is blocked so your message cannot disappear.';}
+ }
  private persist(){
   if(this.storageError)throw Error(this.storageError);
   const raw=JSON.stringify(this.local);
   if(this.local.length>50||raw.length>200000)throw Error('Pending message storage is full. Review your outbox before sending more.');
   try{localStorage.setItem(key,raw);}catch{throw Error('Cannot save the pending message in this browser. Your draft was not sent.');}
  }
+ private reconcileLocal(ids:Set<string>){
+  if(!this.local.some(e=>ids.has(e.id)))return;
+  this.local=this.local.filter(e=>!ids.has(e.id));
+  try{this.persist();}catch{this.notice.textContent='CC saved the receipt, but local cleanup failed. Refresh to reconcile without resending.';}
+ }
  private update(){this.renderDialog();this.changed();}
  private accept(entry:OutboxEntry){
   if(this.server.some(e=>e.id===entry.id&&e.revision>entry.revision))return;
   this.server=this.server.filter(e=>e.id!==entry.id);this.server.push(entry);
-  this.local=this.local.filter(e=>e.id!==entry.id);
-  try{this.persist();}catch{this.notice.textContent='CC saved the receipt, but this browser could not clean up its local copy. Refreshing will reconcile it without resending.';}
+  if(entry.status==='archived')this.archived.add(entry.id);
+  this.reconcileLocal(new Set([entry.id]));
   this.receipt(entry);this.update();
  }
  async send(target:OutboxTarget,token:string,text:string){
@@ -89,22 +106,38 @@ export class AgentOutbox {
    try{
     const response=await fetch('/api/v1/agents/outbox',{cache:'no-store',signal:AbortSignal.timeout(10000)});const data=await response.json();
     if(!response.ok||!Array.isArray(data.entries))throw Error(data.error||'Could not read the agent outbox');
-    this.server=data.entries.map((entry:OutboxEntry)=>{const old=this.server.find(e=>e.id===entry.id);return old&&old.revision>entry.revision?old:entry;});for(const entry of this.server)this.receipt(entry);
-    const known=new Set(this.server.map(e=>e.id));this.local=this.local.filter(e=>!known.has(e.id));
-    try{this.persist();}catch(error){this.notice.textContent=String(error);}
-    if(!this.storageError)this.notice.textContent='';this.update();
+    const previous=new Map(this.server.map(e=>[e.id,e]));
+    const next=new Map<string,OutboxEntry>();
+    for(const entry of data.entries as OutboxEntry[]){
+     if(this.archived.has(entry.id))continue;
+     const old=previous.get(entry.id);
+     next.set(entry.id,old&&old.revision>entry.revision?old:entry);
+    }
+    for(const id of this.historyIds){
+     const old=previous.get(id);
+     if(old&&!next.has(id)&&!this.archived.has(id))next.set(id,old);
+    }
+    this.server=[...next.values()];
+    for(const entry of this.server)this.receipt(entry);
+    if(!this.storageError)this.notice.textContent='';
+    this.reconcileLocal(new Set(next.keys()));this.update();
    }catch(error){this.notice.textContent=`Outbox unavailable: ${String(error)}. Existing message receipts were kept.`;}
   })().finally(()=>{this.running=undefined;});return this.running;
  }
  open(scope?:OutboxTarget){if(this.bulkBusy)return;this.selectedScope=scope?{...scope}:undefined;this.bulkFeedback='';if(!this.storageError)this.notice.textContent='';this.renderDialog();this.dialog.showModal();void this.refresh();}
  button(label='All outboxes',scope?:()=>OutboxTarget|undefined){const button=element('button',label);button.type='button';button.className='queue-outbox-button';button.onclick=()=>{if(scope){const target=scope();if(target)this.open(target);}else this.open();};return button;}
 
- ingest(entries:OutboxEntry[]){
+ ingest(entries:OutboxEntry[],history=true){
+  if(history)this.historyIds=new Set(entries.filter(e=>['seen','cancelled','command','cli_submitted'].includes(e.status)).map(e=>e.id));
   const known=new Map(this.server.map(e=>[e.id,e]));
-  for(const entry of entries){const old=known.get(entry.id);if(!old||old.revision<=entry.revision){known.set(entry.id,entry);this.receipt(entry);}}
-  this.server=[...known.values()];const ids=new Set(entries.map(e=>e.id));this.local=this.local.filter(e=>!ids.has(e.id));
-  try{this.persist();}catch{this.notice.textContent='CC saved the receipts, but local cleanup failed. Refresh to reconcile; no input will be resent.';}
-  this.update();
+  for(const entry of entries){
+   if(this.archived.has(entry.id))continue;
+   if(entry.status==='archived')this.archived.add(entry.id);
+   const old=known.get(entry.id);
+   if(!old||old.revision<=entry.revision){known.set(entry.id,entry);this.receipt(entry);}
+  }
+  this.server=[...known.values()];
+  this.reconcileLocal(new Set(entries.map(e=>e.id)));this.update();
  }
  private matches(r:OutboxEntry,target:OutboxTarget){return r.host===target.host&&r.session===target.session&&r.window===target.window&&r.pane===target.pane&&r.instance===target.instance&&r.conversation===target.conversation;}
  private inlineScope='';
@@ -142,6 +175,7 @@ export class AgentOutbox {
   const receipt=this.entries().find(r=>this.matches(r,target)&&r.status==='seen'&&r.seen_message!=null&&String(r.seen_message)===messageId&&normalized(r.text)===normalized(wrapped[2]));
   return receipt?receipt.text:text;
  }
+ private renderedRows='';
  private renderDialog(){
   const scope=this.selectedScope;
   const label=scope?'Agent outbox':'All outboxes';this.heading.textContent=label;this.dialog.setAttribute('aria-label',label);
@@ -150,8 +184,15 @@ export class AgentOutbox {
   const entries=this.entries().filter(e=>e.status!=='archived'&&(!scope||['host','session','window','pane','instance'].every(k=>e[k as keyof OutboxEntry]===scope[k as keyof OutboxTarget]))).reverse();
   this.cancelAll.disabled=this.archiveAll.disabled=this.bulkBusy||this.activeActions.size>0;
   if(this.bulkFeedback)this.notice.textContent=this.bulkFeedback;
-  this.content.replaceChildren(...entries.map(r=>this.row(r,true,false)));
-  if(!entries.length)this.content.append(element('p','No outbox messages.'));
+  // A background poll between pointerdown and click must not destroy the button.
+  const signature=JSON.stringify([this.bulkBusy,...entries.map(r=>[
+   r.id,r.revision,r.local,r.status,this.activeActions.has(r.id),this.actionErrors.get(r.id)
+  ])]);
+  if(signature!==this.renderedRows){
+   this.renderedRows=signature;
+   this.content.replaceChildren(...entries.map(r=>this.row(r,true,false)));
+   if(!entries.length)this.content.append(element('p','No outbox messages.'));
+  }
   if(this.storageError)this.notice.textContent=this.storageError;
  }
  private row(r:OutboxEntry,global:boolean,replaced:boolean){
@@ -180,7 +221,17 @@ export class AgentOutbox {
    if(r.status==='submitted'||r.status==='uncertain')act('Check delivery','check');
    if(r.status!=='queued'&&r.status!=='submitting')act('Archive receipt','archive');
   }else{
-   const dismiss=element('button','Dismiss local receipt');dismiss.onclick=()=>{if(confirm('Dismiss this local receipt? This does not undo any input or remove a message already saved in CC.')){this.local=this.local.filter(e=>e.id!==r.id);try{this.persist();this.update();}catch(error){this.notice.textContent=String(error);}}};actions.append(dismiss);
+   const dismiss=element('button','Dismiss local receipt');
+   dismiss.type='button';
+   dismiss.onclick=()=>{
+    if(!confirm('Dismiss this local receipt? This does not undo any input or remove a message already saved in CC.'))return;
+    this.readLocal();
+    const before=this.local;
+    this.local=before.filter(e=>e.id!==r.id);
+    try{this.persist();this.update();}
+    catch(error){this.local=before;this.notice.textContent=reason(error);}
+   };
+   actions.append(dismiss);
   }
   if(r.text){const copy=element('button','Copy message');copy.type='button';copy.onclick=()=>{void navigator.clipboard.writeText(r.text).catch(()=>{const selection=getSelection();const range=document.createRange();range.selectNodeContents(text);selection?.removeAllRanges();selection?.addRange(range);});};actions.append(copy);}
   row.append(actions);const error=this.actionErrors.get(r.id);if(error){const note=element('p',error);note.setAttribute('role','status');row.append(note);}return row;
@@ -199,7 +250,7 @@ export class AgentOutbox {
    const applied=await fetch('/api/v1/agents/outbox/bulk',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,expected:preview.expected}),signal:AbortSignal.timeout(15000)});const data=await applied.json();
    if(!applied.ok)throw Error(data.error||'Bulk action failed');
    this.bulkFeedback=`${action==='cancel'?'Cancelled':'Archived'} ${data.count} ${action==='cancel'?'messages':'receipts'}.`;
-   if(Array.isArray(data.entries))this.ingest(data.entries);
+   if(Array.isArray(data.entries))this.ingest(data.entries,false);
   }catch(error){this.bulkFeedback=`${String(error)} Refresh the outbox before taking another action; this batch will not be retried automatically.`;}
   finally{this.bulkBusy=false;this.update();}
  }
@@ -218,10 +269,15 @@ export class AgentOutbox {
     if(!response.ok||detail.instance!==r.instance||!detail.message_token)throw Error(detail.send_reason||detail.error||'Original agent is unavailable or awaiting a decision');
     token=detail.message_token;
    }
-   const snapshot=await fetch('/api/v1/agents/outbox',{cache:'no-store',signal:AbortSignal.timeout(10000)});const currentData=await snapshot.json();
-   if(!snapshot.ok)throw Error(currentData.error||'Could not refresh the message receipt');
-   const current=(currentData.entries as OutboxEntry[]).find(e=>e.id===r.id);
-   if(!current||current.status!==r.status||current.instance!==r.instance||current.text!==r.text)throw Error('Message status changed. Review its latest receipt before acting.');
+   // Archive exactly the reviewed revision. A global list is not an ID lookup.
+   let current=r;
+   if(action!=='archive'){
+    const snapshot=await fetch('/api/v1/agents/outbox',{cache:'no-store',signal:AbortSignal.timeout(10000)});const currentData=await snapshot.json();
+    if(!snapshot.ok)throw Error(currentData.error||'Could not refresh the message receipt');
+    const fresh=(currentData.entries as OutboxEntry[]).find(e=>e.id===r.id);
+    if(!fresh||fresh.status!==r.status||fresh.instance!==r.instance||fresh.text!==r.text)throw Error('Message status changed. Review its latest receipt before acting.');
+    current=fresh;
+   }
    const response=await fetch(`/api/v1/agents/outbox/${encodeURIComponent(r.id)}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,revision:current.revision,token}),signal:AbortSignal.timeout(25000)});const data=await response.json();
    if(!response.ok)throw Error(data.error||'Outbox action failed');
    if(data.outbox)this.accept(data.outbox);

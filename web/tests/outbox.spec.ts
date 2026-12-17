@@ -344,3 +344,50 @@ with sqlite3.connect(sys.argv[1]) as db:
  expect(rows).toHaveLength(102);
  expect(rows.filter(r=>r.status==='queued').map(r=>r.id)).toEqual([first.id,next.id]);
 });
+
+test('Agent outbox can archive an older receipt outside the global recent page',async({page})=>{
+ const old=await enqueue('OLD_SCOPED_RECEIPT');
+ expect((await action(old.id,'cancel')).status).toBe(200);
+ fixtureSql(`import sqlite3,json,sys,uuid
+with sqlite3.connect(sys.argv[1]) as db:
+ template=json.loads(db.execute('SELECT data FROM agent_outbox LIMIT 1').fetchone()[0])
+ for i in range(101):
+  r=dict(template,id=str(uuid.uuid4()),scope='other',instance='other',status='seen',text='other machine')
+  db.execute('INSERT INTO agent_outbox(id,scope,phase,revision,data) VALUES(?,?,?,?,?)',(r['id'],'other','seen',r['revision'],json.dumps(r)))`);
+ expect(await entry(old.id)).toBeUndefined();
+ expect((await detail()).outbox_entries.some((r:any)=>r.id===old.id)).toBe(true);
+ const before=tmux('capture-pane','-p','-t',pane);
+ await page.goto(base+'/#/queue');await page.locator('.queue-card').click();
+ await page.getByRole('button',{name:'Details',exact:true}).click();
+ await page.locator('.queue-agent-metadata').getByRole('button',{name:'Agent outbox',exact:true}).click();
+ const dialog=page.getByRole('dialog',{name:'Agent outbox'});
+ const row=dialog.locator('[data-outbox-id="'+old.id+'"]');
+ const button=await row.getByText('Archive receipt').elementHandle();
+ const refreshed=page.waitForResponse(r=>r.url().endsWith('/agents/outbox'));
+ await dialog.getByText('Refresh outbox').click();await refreshed;
+ await expect(row).toContainText('OLD_SCOPED_RECEIPT');
+ page.once('dialog',d=>d.accept());
+ await button!.click();
+ await expect.poll(()=>fixtureSql(`import sqlite3,sys
+print(sqlite3.connect(sys.argv[1]).execute("select phase from agent_outbox where seq=1").fetchone()[0])`)).toBe('archived');
+ await expect(dialog).toContainText('No outbox messages');
+ expect(tmux('capture-pane','-p','-t',pane)).toBe(before);
+});
+
+test('dismissing a local receipt survives another tab refreshing its outbox',async({page,context})=>{
+ await page.addInitScript(()=>localStorage.setItem('cc-agent-outbox-pending-v1',JSON.stringify([{id:crypto.randomUUID(),host:'local',instance:'old',text:'LOCAL_ONLY',status:'blocked',revision:0,created_at:Date.now()}])));
+ await page.goto(base+'/#/queue');
+ const other=await context.newPage();
+ await other.goto(base+'/#/queue');
+ for(const tab of [page,other]){
+  await openQueueFilters(tab);await tab.getByRole('button',{name:'All outboxes',exact:true}).click();
+  await expect(tab.locator('.agent-outbox-list')).toContainText('LOCAL_ONLY');
+ }
+ page.once('dialog',d=>d.accept());
+ await page.getByText('Dismiss local receipt').click();
+ await expect(page.locator('.agent-outbox-list')).not.toContainText('LOCAL_ONLY');
+ const refreshed=other.waitForResponse(r=>r.url().endsWith('/agents/outbox'));
+ await other.getByText('Refresh outbox').click();await refreshed;
+ await expect(other.locator('.agent-outbox-list')).not.toContainText('LOCAL_ONLY');
+ expect(await page.evaluate(()=>JSON.parse(localStorage.getItem('cc-agent-outbox-pending-v1')||'[]'))).toEqual([]);
+});

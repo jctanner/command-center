@@ -9,6 +9,7 @@ Read [AGENTS.md](AGENTS.md) and the [work ledger](docs/work-ledger.md) before st
 
 ## Active work
 - [Task 0288: Worker reply attribution](docs/tasks/done/0288-reply-origin.md) — tested locally.
+- [Task 0287: Outbox dismissal](docs/tasks/done/0287-outbox-dismiss.md) — tested locally.
 - [Task 0286: Outbox capacity](docs/tasks/done/0286-outbox-capacity.md) — tested locally.
 - [Task 0284: CC-204 pilot](docs/tasks/done/0284-markov-pilot.md) — live, first slot verified.
 - [Task 0283: Hourly watcher gate](docs/tasks/done/0283-hourly-watch.md) — enabled in pilot 0284.
