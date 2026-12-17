@@ -245,6 +245,13 @@ pub(crate) async fn start(
             )
             .await?;
     }
+    crate::agent_cards::remember_launch(
+        &state,
+        crate::attention::scope(&machine.config, "", "", "").0,
+        id.clone(),
+        &prepared,
+    )
+    .await?;
     let trust_plan = prepared.clone();
     let mut request = prepared;
     if let Some(binding) = &board {
@@ -277,6 +284,12 @@ pub(crate) async fn start(
             }
         };
     }
+    crate::agent_cards::launch_result(
+        &state,
+        crate::attention::scope(&machine.config, "", "", "").0,
+        &mut value,
+    )
+    .await;
     value["folder_trust"] = crate::folder_trust::prompt_view(&value["folder_trust"]);
     value["launch_state"] = json!(if value["folder_trust"].is_object() {
         "awaiting_trust"
@@ -339,6 +352,12 @@ pub(crate) async fn status(
             "Machine changed during launch check".into(),
         ));
     }
+    crate::agent_cards::launch_result(
+        &state,
+        crate::attention::scope(&machine.config, "", "", "").0,
+        &mut value,
+    )
+    .await;
     value["folder_trust"] = crate::folder_trust::prompt_view(&value["folder_trust"]);
     value["launch_state"] = json!(if value["folder_trust"].is_object() {
         "awaiting_trust"

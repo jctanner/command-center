@@ -1818,6 +1818,10 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "card_name": {
+                      "type": ["string", "null"],
+                      "description": "Normalized native launch label bound at preparation, independent of later edits."
+                    },
                     "token": {
                       "type": "string"
                     },
@@ -3777,6 +3781,10 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "card_name": {
+                      "type": ["string", "null"],
+                      "description": "Normalized native launch label bound at preparation, independent of later edits."
+                    },
                     "token": {
                       "type": "string"
                     },
@@ -3995,6 +4003,14 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "card_name": {
+                      "type": ["string", "null"],
+                      "description": "Normalized native launch label bound at preparation, independent of later edits."
+                    },
+                    "card_initialized": {
+                      "type": "boolean",
+                      "description": "Original verified process has consumed the card naming intent. False while pending or on replacement."
+                    },
                     "found": {
                       "type": "boolean"
                     },

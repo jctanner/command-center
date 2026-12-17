@@ -150,7 +150,7 @@ def observe(request):
         # Read only allowlisted provider/environment identity metadata. Never return environments.
         for value in (agent_base / 'environ').read_bytes().decode(errors='replace').split('\0'):
             key, _, val = value.partition('=')
-            if key in ('GOOSE_PATH_ROOT','XDG_DATA_HOME','VIRTUAL_ENV','CODEX_HOME', 'CLAUDE_CONFIG_DIR', 'CC_LAUNCH_ID', 'PI_CODING_AGENT_DIR', 'PI_CODING_AGENT_SESSION_DIR', 'CC_RESTART_ID','CC_MODE_SWITCH_ID'):
+            if key in ('GOOSE_PATH_ROOT','XDG_DATA_HOME','VIRTUAL_ENV','CODEX_HOME', 'CLAUDE_CONFIG_DIR', 'CC_LAUNCH_ID', 'CC_CARD_TARGET', 'PI_CODING_AGENT_DIR', 'PI_CODING_AGENT_SESSION_DIR', 'CC_RESTART_ID','CC_MODE_SWITCH_ID'):
                 env[key] = val
         boot = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
         basis=f'{boot}:{info[0]}:{start}:{foreground}:{agent_start}:{kind}'
@@ -1970,10 +1970,11 @@ def launch_status(request):
     fields,metadata=matches[0];row=fields[:5];session_id=row[0]
     kind=metadata['provider']
     association={}
-    if (kind=='goose' or metadata.get('ticket') or metadata.get('pre_trust')) and row[3]=='0' and kind in row[4].lower():
+    if row[3]=='0' and (metadata.get('named_card') or ((kind=='goose' or metadata.get('ticket') or metadata.get('pre_trust')) and kind in row[4].lower())):
         try:
             observed=observe(dict(request,session=row[0],window=row[1],pane=row[2]))
-            if observed.get('identity') and observed['env'].get('CC_LAUNCH_ID')==identifier:
+            if (observed.get('identity') and observed['kind']==kind and observed['env'].get('CC_LAUNCH_ID')==identifier
+                    and not observed['env'].get('CC_RESTART_ID') and not observed['env'].get('CC_MODE_SWITCH_ID')):
                 association['identity']=observed['identity']
                 linked=[c for c in conversations(observed) if c.get('linked')]
                 if len(linked)==1:
@@ -2054,7 +2055,7 @@ def launch_agent(request):
         command += ['--text='+initial] if kind=='goose' else ['--',initial]
     name='cc-agent-'+identifier
     window_name=launch_label(request.get('window_name'),120,'Window name')
-    launch_label(request.get('card_name'),240,'Agent card name')
+    card_name=launch_label(request.get('card_name'),240,'Agent card name')
     # A harmless placeholder lets us enable remain-on-exit before executing the
     # CLI. Never respawn or resize an existing user pane.
     if target_session:
@@ -2063,7 +2064,7 @@ def launch_agent(request):
         row=tmux(request,'new-session','-d','-P','-F','#{session_id}\t#{window_id}\t#{pane_id}','-s',request.get('target_session_name') or name,'-n',name if request.get('target_session_name') else kind,'-c',path,'-x','120','-y','36','/bin/sleep','86400').strip().split('\t')
     if len(row)!=3: fail(502,'Launch state uncertain; check the launch before trying again')
     try:
-        metadata=json.dumps(dict(goose_database=str(goose_database(dict(env=os.environ)).resolve())if kind=='goose'else None,launch_id=identifier,project=path,python_venv=venv,provider=kind,model=model,pre_trust=pre_trust,approval_policy=approval_policy,session=row[0],window=row[1],pane=row[2],conversation=chosen['session'] if selected else identifier if kind=='claude' else None,ticket=initial is not None,target_session_name=request.get('target_session_name'),destination='window' if target_session else 'session'))
+        metadata=json.dumps(dict(named_card=bool(card_name),goose_database=str(goose_database(dict(env=os.environ)).resolve())if kind=='goose'else None,launch_id=identifier,project=path,python_venv=venv,provider=kind,model=model,pre_trust=pre_trust,approval_policy=approval_policy,session=row[0],window=row[1],pane=row[2],conversation=chosen['session'] if selected else identifier if kind=='claude' else None,ticket=initial is not None,target_session_name=request.get('target_session_name'),destination='window' if target_session else 'session'))
         tmux(request,'set-option','-w','-t',row[1],'@cc_launch',metadata)
         if not target_session:tmux(request,'set-option','-t',row[0],'@cc_launch',metadata)
         else:tmux(request,'rename-window','-t',row[1],kind+'-'+identifier[:8])
@@ -2072,6 +2073,7 @@ def launch_agent(request):
             tmux(request,'set-option','-w','-t',row[1],'automatic-rename','off')
         tmux(request,'set-option','-w','-t',row[1],'remain-on-exit','on')
         environment=['-e','PATH='+search,'-e','CC_LAUNCH_ID='+identifier,'-e','VIRTUAL_ENV='+ (venv or '')]
+        if card_name: environment += ['-e','CC_CARD_TARGET='+row[0]+':'+row[1]+'.'+row[2]]
         if venv: environment += ['-e','PYTHONHOME=']
         for key,default in (('CODEX_HOME','.codex'),('CLAUDE_CONFIG_DIR','.claude')):
             environment += ['-e',key+'='+os.environ.get(key,str(Path.home()/default))]
@@ -2208,6 +2210,12 @@ def check_schedule_close(request, observation):
     idle(fresh,current)
 
 
+def card_launch(observation):
+    env=observation.get('env',{})
+    if (observation.get('identity') and env.get('CC_CARD_TARGET')==observation.get('target')
+            and not env.get('CC_RESTART_ID') and not env.get('CC_MODE_SWITCH_ID')):
+        return env.get('CC_LAUNCH_ID')
+
 def execute(request):
     if request.get('action') == 'discover_agents': return discover_agents(request)
     if request.get('action') == 'launch_options': return launch_options(request)
@@ -2261,7 +2269,7 @@ def execute(request):
         if not chosen and len(candidates) == 1 and not observation['env'].get('CC_LAUNCH_ID'): chosen = candidates[0]
         env=observation.get('env',{})
         original=env.get('CC_LAUNCH_ID') if not env.get('CC_RESTART_ID') and not env.get('CC_MODE_SWITCH_ID') else None
-        return dict(original_launch=original if original and re.fullmatch('[a-f0-9-]{36}',original) else None,runtime_seconds=observation.get('runtime_seconds'),instance=observation['identity'], context=observation['context'],
+        return dict(_card_launch=card_launch(observation),provider=observation["kind"],original_launch=original if original and re.fullmatch('[a-f0-9-]{36}',original) else None,runtime_seconds=observation.get('runtime_seconds'),instance=observation['identity'], context=observation['context'],
                     card_link=dict(provider=observation['kind'],session=chosen.get('session'),candidate_id=chosen.get('id')) if len(linked)==1 and observation.get('identity') else None,
                     _token_metrics=observed_token_metrics(request,observation,chosen if chosen and chosen.get('linked') else None,'process'),
                     reply=reply_observation(chosen, observation['kind'], request.get('known_reply_version')),
@@ -2353,7 +2361,7 @@ def execute(request):
     pending_codex=codex_pending_session(observation,candidates)
     if selected and not chosen:
         fail(409, 'Conversation is no longer available for this project')
-    result = dict(instance=observation['identity'], screen=observation['screen'], context=observation['context'],
+    result = dict(_card_launch=card_launch(observation),instance=observation['identity'], screen=observation['screen'], context=observation['context'],
                   project=observation['cwd'], provider=observation['kind'], selected=selected,
                   approval=approval_menu(observation), input_request=input_question(observation),
                   association='process' if chosen and chosen['linked'] else 'project' if chosen else 'process_pending' if pending_codex else 'none',

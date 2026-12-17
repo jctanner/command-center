@@ -65,13 +65,13 @@ These existing endpoints are documented in [API v1](../api.md); they are outside
 
 | Step | Request | Fields |
 | --- | --- | --- |
-| Prepare | `GET /api/v1/hosts/{ID}/agents/launch-options` | Query: fresh `connection_revision`, absolute `path`, `provider`; optional `model`, `target_session`, `window_name` |
+| Prepare | `GET /api/v1/hosts/{ID}/agents/launch-options` | Query: fresh `connection_revision`, absolute `path`, `provider`; optional `model`, `target_session` or `target_session_name`, `window_name`, `card_name` |
 | Start | `POST /api/v1/hosts/{ID}/agents/launch` | JSON: preparation `token`, `conversation:null`, optional literal `initial_prompt` |
 | Observe | `GET /api/v1/hosts/{ID}/agents/launch-status` | Query: recorded `launch_id` and stable `endpoint` (preferred for recovery); runtime `connection_revision` is the alternative guard |
 
 URL-encode query values with a structured encoder. Keep the task prompt in the POST body, never a query URL. The prompt is at most 24,000 UTF-8 bytes, no control characters except newline/tab; native authentication remains terminal-only; recognized launch-bound folder trust is surfaced for explicit human handling in Agents (see below). Preparations expire after 120 seconds. Retain the launch UUID/endpoint before IO, and keep inspecting that launch rather than allocating another UUID after a timeout. The ticket route is preferable when work should retain its prompt and durable run history in Board.
 
-For an explicitly requested agent-card name, prefer the ticket-backed workflow: its backend record/check initializes the verified new process's card name. Standalone Start/status alone do not initialize card metadata; do not claim a card was named merely because preparation accepted a `card_name` field.
+Both native launch paths accept `card_name` at preparation (trimmed, up to 240 UTF-8 bytes, no control characters). Check the echoed name before Start. CC binds it into the one-use grant and records the request before launch. A named Start or launch-status result reports the requested `card_name` and `card_initialized` for the observed process. False can mean the CLI is still starting. Recheck the original launch or refresh Agents. Queue discovery, conversation and card reads can initialize a delayed name without a second launch or a manual PUT. The original label is historical intent. The current card wins, including a later edit that deliberately clears the label. Ticket Check continues to update the durable ticket receipt.
 
 Fresh launch is the scope of `cc-launch`. If the user requests resuming an existing conversation, inspect the native resume contract and prove a specific valid, non-running conversation first; do not substitute a fresh launch or select newest/sole project history by guess.
 

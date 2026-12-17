@@ -8,7 +8,14 @@ let dir:string, socket:string, base:string, backend:ChildProcess, sshd:ChildProc
 function command(program:string,args:string[]) {const r=spawnSync(program,args,{encoding:'utf8',env:{...process.env,TMUX:''}});if(r.status!==0)throw Error(r.stderr);return r.stdout.trim();}
 function tmux(...args:string[]) {return command('tmux',['-S',socket,...args]);}
 async function port() {return new Promise<number>(r=>{const s=createServer();s.listen(0,'127.0.0.1',()=>{const p=(s.address() as {port:number}).port;s.close(()=>r(p));});});}
-async function api(path:string,body?:unknown) {return fetch(base+path,body===undefined?{}:{method:'POST',headers:{Origin:base,'Content-Type':'application/json'},body:JSON.stringify(body)});}
+async function api(path:string,body?:unknown) {
+ const response=await fetch(base+path,body===undefined?{}:{method:'POST',headers:{Origin:base,'Content-Type':'application/json'},body:JSON.stringify(body)});
+ if(response.ok&&(path.includes('/agents/launch-options?')||path.endsWith('/prepare'))){
+  const prepared=await response.clone().json();
+  expect(prepared.executable).toBe(join(bin,prepared.provider));
+ }
+ return response;
+}
 async function prepare(provider='codex',path=project,host='local',model='') {const hosts=await(await api('/api/v1/hosts')).json();const revision=hosts.find((h:{id:string})=>h.id===host).connection_revision;const r=await api(`/api/v1/hosts/${host}/agents/launch-options?${new URLSearchParams({provider,path,connection_revision:revision,model})}`);expect(r.status).toBe(200);return {...await r.json(),revision};}
 async function launch(prepared:{token:string},conversation:string|null=null,host='local') {return api(`/api/v1/hosts/${host}/agents/launch`,{token:prepared.token,conversation});}
 async function status(prepared:{launch_id:string;revision:string;endpoint:string},host='local') {const r=await api(`/api/v1/hosts/${host}/agents/launch-status?${new URLSearchParams({launch_id:prepared.launch_id,connection_revision:prepared.revision,endpoint:prepared.endpoint})}`);expect(r.status).toBe(200);return r.json();}
@@ -34,8 +41,13 @@ while True: time.sleep(1)
  let remote='';
  if(existsSync('/usr/sbin/sshd')){
   command('ssh-keygen',['-q','-t','ed25519','-N','','-f',join(dir,'hostkey')]);command('ssh-keygen',['-q','-t','ed25519','-N','','-f',join(dir,'identity')]);writeFileSync(join(dir,'authorized_keys'),readFileSync(join(dir,'identity.pub')),{mode:0o600});const p=await port();
-  // Only the fixture SSH daemon supplies these test homes and PATH.
-  writeFileSync(join(dir,'sshd_config'),`Port ${p}\nListenAddress 127.0.0.1\nHostKey ${dir}/hostkey\nAuthorizedKeysFile ${dir}/authorized_keys\nStrictModes no\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nUsePAM no\nPidFile ${dir}/sshd.pid\nAllowUsers ${userInfo().username}\nSetEnv PATH=${bin}:/usr/local/bin:/usr/bin:/bin CODEX_HOME=${codexHome} CLAUDE_CONFIG_DIR=${claudeHome} CC_FIXTURE_CALLS=${dir}/calls\nLogLevel ERROR\n`);
+  // Login shell startup files can reorder PATH after sshd SetEnv.
+  const wrapper=join(dir,'fixture-shell');
+  writeFileSync(wrapper,`#!/bin/sh
+export PATH="${bin}:/usr/bin:/bin" PI_CODING_AGENT_DIR="${dir}/pi-home" HOME="${home}"
+exec /bin/sh -c "$SSH_ORIGINAL_COMMAND"
+`,{mode:0o700});
+  writeFileSync(join(dir,'sshd_config'),`Port ${p}\nListenAddress 127.0.0.1\nHostKey ${dir}/hostkey\nAuthorizedKeysFile ${dir}/authorized_keys\nStrictModes no\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nUsePAM no\nPidFile ${dir}/sshd.pid\nAllowUsers ${userInfo().username}\nForceCommand ${wrapper}\nSetEnv PATH=${bin}:/usr/local/bin:/usr/bin:/bin CODEX_HOME=${codexHome} CLAUDE_CONFIG_DIR=${claudeHome} CC_FIXTURE_CALLS=${dir}/calls\nLogLevel ERROR\n`);
   sshd=spawn('/usr/sbin/sshd',['-D','-e','-f',join(dir,'sshd_config')],{stdio:'pipe'});
   writeFileSync(join(dir,'known_hosts'),`[127.0.0.1]:${p} ${readFileSync(join(dir,'hostkey.pub'),'utf8')}`);
   writeFileSync(join(dir,'ssh_config'),`Host launch-fixture\n HostName 127.0.0.1\n Port ${p}\n User ${userInfo().username}\n IdentityFile ${dir}/identity\n IdentitiesOnly yes\n UserKnownHostsFile ${dir}/known_hosts\n`);
@@ -427,9 +439,67 @@ test('named session is selectable in standalone and ticket launchers and retaine
 });
 
 for(const width of [1440,393])test(`native Goose is independent of ACP/container profiles at ${width}px`,async({page})=>{
- await page.setViewportSize({width,height:900});await page.goto(base+'/#/queue');await page.getByRole('button',{name:'Start agent',exact:true}).click();const dialog=page.getByRole('dialog',{name:'Start an agent',exact:true});await dialog.getByLabel('Agent provider',{exact:true}).selectOption('goose');await expect(dialog.getByLabel('Agent connection protocol')).toHaveValue('native');await expect(dialog.getByLabel('Goose container profile')).toBeHidden();await dialog.getByRole('button',{name:'Check project',exact:true}).click();await expect(dialog.getByRole('button',{name:'Start Goose',exact:true})).toBeEnabled();const previous=calls().length;await dialog.getByRole('button',{name:'Start Goose',exact:true}).click();await expect.poll(()=>calls().length).toBe(previous+1);const args=calls().at(-1).args;expect(args.slice(0,2)).toEqual(['session','--name']);expect(args[2]).toMatch(/^cc-[a-f0-9-]{36}$/);await expect(page.locator('body')).toContainText('goose');await page.screenshot({path:`../test-results/native-goose-launch-${width}.png`});
+ await page.setViewportSize({width,height:900});await page.goto(base+'/#/queue');await page.getByRole('button',{name:'Start agent',exact:true}).click();const dialog=page.getByRole('dialog',{name:'Start an agent',exact:true});await dialog.getByLabel('Agent provider',{exact:true}).selectOption('goose');await expect(dialog.getByLabel('Agent connection protocol')).toHaveValue('native');await expect(dialog.getByLabel('Goose container profile')).toBeHidden();await dialog.getByRole('button',{name:'Check project',exact:true}).click();await expect(dialog.getByRole('button',{name:'Start Goose',exact:true})).toBeEnabled();const previous=calls().length;await dialog.getByRole('button',{name:'Start Goose',exact:true}).click();await expect.poll(()=>calls().length).toBe(previous+1);const args=calls().at(-1).args;expect(args.slice(0,2)).toEqual(['session','--name']);expect(args[2]).toMatch(/^cc-[a-f0-9-]{36}$/);await expect(page.locator('body')).toContainText('goose',{timeout:15000});await page.screenshot({path:`../test-results/native-goose-launch-${width}.png`});
 });
 
 test('ticket native Goose launch uses run interactive and a literal initial prompt',async()=>{
  const t=await boardTicket('Goose native ticket','goose'),p=await boardPrepare(t,'goose');expect(p.provider).toBe('goose');const previous=calls().length;const response=await api(`/api/v1/board/tickets/${t.id}/launch`,{token:p.token});expect(response.status,await response.clone().text()).toBe(200);await expect.poll(()=>calls().length).toBe(previous+1);const args=calls().at(-1).args;expect(args.slice(0,2)).toEqual(['run','--interactive']);expect(args.some((v:string)=>v.startsWith('--text=Ticket fixture prompt'))).toBe(true);expect(args).toContain('--name');expect(args).not.toContain('acp');
+});
+
+for(const provider of ['pi','claude','codex','goose'])test('standalone card name follows verified '+provider+' discovery',async()=>{
+ const host=provider==='pi'&&sshd?'remote':'local';
+ const h=(await(await api('/api/v1/hosts')).json()).find((v:any)=>v.id===host);
+ const path='/api/v1/hosts/'+host+'/agents/';
+ const name='Investigation · '+provider+' #42';
+ const sessionName='work-'+provider;
+ const binary=join(bin,provider),original=readFileSync(binary,'utf8');
+ if(provider==='pi')writeFileSync(binary,`#!/bin/bash\nexec /bin/bash -c 'until test -e "$2"; do sleep .05; done; exec -a pi /usr/bin/python3 "$1"' fixture "${join(dir,'fake-agent.py')}" "${join(dir,'release-pi')}"\n`);
+ try{
+  const prepared=await(await api(path+'launch-options?'+new URLSearchParams({connection_revision:h.connection_revision,path:project,provider,target_session_name:sessionName,model:'fixture-model',card_name:'  '+name+'  '}))).json();
+  expect(prepared.card_name).toBe(name);
+  expect(prepared.executable).toBe(binary);
+  const res=await launch(prepared,null,host);
+  expect(res.status,await res.clone().text()).toBe(200);
+  const started=await res.json();
+  expect(started.card_name).toBe(name);
+  if(provider==='pi'){
+   writeFileSync(join(dir,'release-pi'),'');
+   expect(started.card_initialized,JSON.stringify(started)).toBe(false);
+   await expect.poll(async()=>{
+    const queue=await(await api('/api/v1/queue')).json();
+    return queue.hosts.find((h:any)=>h.id===host)?.items.find((i:any)=>i.pane===started.pane)?.card.name;
+   },{timeout:17000}).toBe(name);
+  }
+  const query={connection_revision:h.connection_revision,session:started.session,window:started.window,pane:started.pane};
+  let instance='';
+  await expect.poll(async()=>{
+   const details=await(await api(path+'conversation?'+new URLSearchParams(query))).json();
+   instance=details.instance;
+   return details.card?.name;
+  },{timeout:12000}).toBe(name);
+  const target={...query,instance};
+  const read=async()=>await(await api(path+'card?'+new URLSearchParams(target))).json();
+  expect((await read()).name).toBe(name);
+  const check=await status(prepared,host);
+  expect(check.card_name).toBe(name);expect(check.card_initialized).toBe(true);
+  const edited=await fetch(base+path+'card',{method:'PUT',headers:{Origin:base,'Content-Type':'application/json'},body:JSON.stringify({target,revision:1,name:'',notes:'Manually cleared'})});
+  expect(edited.status).toBe(200);
+  await status(prepared,host);
+  expect(await read()).toMatchObject({name:'',notes:'Manually cleared',revision:2});
+ }finally{writeFileSync(binary,original);}
+});
+
+test('ticket preparation and verified card names across native providers without manual ticket Check',async()=>{
+ const host=(await(await api('/api/v1/hosts')).json()).find((v:any)=>v.id==='local');
+ for(const provider of ['codex','claude','pi','goose']){
+  const name='Ticket card '+provider;
+  const t=await boardTicket(name,provider);
+  const path='/api/v1/board/tickets/'+t.id;
+  const p=await(await api(path+'/prepare',{revision:t.revision,host:'local',connection_revision:host.connection_revision,path:project,provider,prompt:'Fixture',card_name:name})).json();
+  expect(p.card_name).toBe(name);
+  const r=await(await api(path+'/launch',{token:p.token})).json();
+  expect(r.card_name).toBe(name);
+  const query=new URLSearchParams({session:r.session,window:r.window,pane:r.pane,connection_revision:host.connection_revision});
+  await expect.poll(async()=> (await(await api('/api/v1/hosts/local/agents/conversation?'+query)).json()).card?.name).toBe(name);
+ }
 });

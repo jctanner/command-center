@@ -65,7 +65,132 @@ fn read(c: &rusqlite::Connection, key: &str) -> Result<Card, ApiError> {
         ..Card::default()
     }))
 }
-// Called in the ticket receipt transaction after original-process verification.
+// Persist the reviewed label before tmux IO. A slow start (or lost Start
+// response) can then be resolved by the first verified observation.
+pub(crate) async fn remember_launch(
+    state: &AppState,
+    endpoint: String,
+    id: String,
+    prepared: &serde_json::Value,
+) -> Result<(), ApiError> {
+    let Some(name) = prepared["card_name"].as_str().map(str::to_owned) else {
+        return Ok(());
+    };
+    let provider = prepared["provider"].as_str().unwrap_or_default().to_owned();
+    state
+        .board
+        .with(move |c| {
+            c.execute(
+                "INSERT INTO agent_launch_names(id,endpoint,provider,name) VALUES(?,?,?,?)",
+                params![id, endpoint, provider, name],
+            )
+            .map_err(storage)?;
+            Ok(())
+        })
+        .await
+}
+
+fn resolve(
+    c: &mut rusqlite::Connection,
+    endpoint: &str,
+    id: &str,
+    scope: &str,
+    instance: &str,
+    provider: &str,
+) -> Result<Option<(String, bool)>, ApiError> {
+    let row: Option<(String, Option<String>)> = c
+        .query_row(
+            "SELECT name,card FROM agent_launch_names WHERE id=? AND endpoint=? AND provider=?",
+            params![id, endpoint, provider],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .map_err(storage)?;
+    let Some((name, card)) = row else {
+        return Ok(None);
+    };
+    if scope.is_empty() || instance.len() != 64 || !instance.bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        return Ok(Some((name, false)));
+    }
+    let k = key(scope, instance);
+    if let Some(bound) = card {
+        return Ok(Some((name, bound == k)));
+    }
+    let tx = c.transaction().map_err(storage)?;
+    initialize(&tx, scope, instance, &name)?;
+    tx.execute(
+        "UPDATE agent_launch_names SET card=? WHERE id=?",
+        params![k, id],
+    )
+    .map_err(storage)?;
+    tx.commit().map_err(storage)?;
+    Ok(Some((name, true)))
+}
+
+pub(crate) async fn observe_launch(
+    state: &AppState,
+    endpoint: &str,
+    scope: &str,
+    v: &serde_json::Value,
+) {
+    let (Some(id), Some(instance), Some(provider)) = (
+        v["_card_launch"].as_str(),
+        v["instance"].as_str(),
+        v["provider"].as_str(),
+    ) else {
+        return;
+    };
+    let (endpoint, scope, id, instance, provider) = (
+        endpoint.to_owned(),
+        scope.to_owned(),
+        id.to_owned(),
+        instance.to_owned(),
+        provider.to_owned(),
+    );
+    if state
+        .board
+        .with(move |c| resolve(c, &endpoint, &id, &scope, &instance, &provider))
+        .await
+        .is_err()
+    {
+        tracing::warn!("Could not initialize launch card metadata");
+    }
+}
+
+pub(crate) async fn launch_result(state: &AppState, endpoint: String, v: &mut serde_json::Value) {
+    let Some(id) = v["launch_id"].as_str().map(str::to_owned) else {
+        return;
+    };
+    let Some(provider) = v["provider"].as_str().map(str::to_owned) else {
+        return;
+    };
+    let scope = match (
+        v["session"].as_str(),
+        v["window"].as_str(),
+        v["pane"].as_str(),
+    ) {
+        (Some(s), Some(w), Some(p)) if v["found"] == true && v["replacement"] != true => {
+            crate::attention::agent_scope(&endpoint, s, w, p)
+        }
+        _ => String::new(),
+    };
+    let instance = v["identity"].as_str().unwrap_or_default().to_owned();
+    match state
+        .board
+        .with(move |c| resolve(c, &endpoint, &id, &scope, &instance, &provider))
+        .await
+    {
+        Ok(Some((name, bound))) => {
+            v["card_name"] = json!(name);
+            v["card_initialized"] = json!(bound);
+        }
+        Err(_) => tracing::warn!("Check the existing launch for card metadata"),
+        _ => {}
+    }
+}
+
+// Called after original-process verification.
 // Existing user edits always take precedence, including an intentionally blank name.
 pub(crate) fn initialize(
     c: &rusqlite::Connection,
@@ -169,6 +294,7 @@ fn historical_link(run: &serde_json::Value) -> Option<Link> {
 
 // Backfill once. Multiple saved sources for the same conversation are ambiguous.
 pub(crate) fn init(c: &rusqlite::Connection) -> rusqlite::Result<()> {
+    c.execute_batch("CREATE TABLE IF NOT EXISTS agent_launch_names(id TEXT PRIMARY KEY,endpoint TEXT NOT NULL,provider TEXT NOT NULL,name TEXT NOT NULL,card TEXT);")?;
     if c.table_exists(None, "agent_card_links")? {
         return Ok(());
     }
@@ -365,10 +491,9 @@ async fn verify(state: &AppState, host: &str, t: &Target) -> Result<String, ApiE
                 .into(),
         ));
     }
-    Ok(key(
-        &crate::attention::scope(&m.config, &t.session, &t.window, &t.pane).1,
-        &t.instance,
-    ))
+    let (endpoint, scope) = crate::attention::scope(&m.config, &t.session, &t.window, &t.pane);
+    observe_launch(state, &endpoint, &scope, &value["ok"]).await;
+    Ok(key(&scope, &t.instance))
 }
 pub(crate) async fn get(
     State(s): State<Arc<AppState>>,
@@ -456,6 +581,54 @@ pub(crate) async fn save(
 #[cfg(test)]
 mod restart_tests {
     use super::*;
+    #[test]
+    fn pending_label_survives_reopen_and_binds_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("cards.db");
+        let c = rusqlite::Connection::open(&path).unwrap();
+        c.execute_batch("CREATE TABLE agent_card_links(conversation TEXT PRIMARY KEY,scope TEXT UNIQUE);CREATE TABLE agent_cards(scope TEXT PRIMARY KEY,revision INTEGER,name TEXT,notes TEXT,color TEXT DEFAULT '',pinned INTEGER DEFAULT 0,chat_color INTEGER DEFAULT 1);").unwrap();
+        init(&c).unwrap();
+        c.execute(
+            "INSERT INTO agent_launch_names VALUES('launch','endpoint','pi','Requested',NULL)",
+            [],
+        )
+        .unwrap();
+        drop(c);
+        let mut c = rusqlite::Connection::open(path).unwrap();
+        init(&c).unwrap();
+        let first = "a".repeat(64);
+        let other = "b".repeat(64);
+        for (endpoint, provider) in [("wrong", "pi"), ("endpoint", "codex")] {
+            assert!(
+                resolve(&mut c, endpoint, "launch", "pane", &other, provider)
+                    .unwrap()
+                    .is_none()
+            );
+        }
+        assert!(
+            !resolve(&mut c, "endpoint", "launch", "pane", "", "pi")
+                .unwrap()
+                .unwrap()
+                .1
+        );
+        assert!(
+            resolve(&mut c, "endpoint", "launch", "pane", &first, "pi")
+                .unwrap()
+                .unwrap()
+                .1
+        );
+        assert_eq!(read(&c, &key("pane", &first)).unwrap().name, "Requested");
+        for (scope, instance) in [("pane", &other), ("other", &first)] {
+            assert!(
+                !resolve(&mut c, "endpoint", "launch", scope, instance, "pi")
+                    .unwrap()
+                    .unwrap()
+                    .1
+            );
+            assert_eq!(read(&c, &key(scope, instance)).unwrap().revision, 0);
+        }
+    }
+
     #[test]
     fn recover_verified_ticket_card_once_across_panes() {
         let mut c = rusqlite::Connection::open_in_memory().unwrap();

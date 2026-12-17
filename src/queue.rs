@@ -394,6 +394,7 @@ pub(crate) async fn snapshot(State(state): State<Arc<AppState>>) -> Json<Snapsho
                                     let activity = Activity::from_value(&value["activity"], &text);
                                     let instance=value["instance"].as_str().map(str::to_owned);
                                     original_launch=value["original_launch"].as_str().map(|id|(endpoint.clone(),id.to_owned()));
+                                    crate::agent_cards::observe_launch(&state,&endpoint,&attention_key,value).await;
                                     let link=crate::agent_cards::verified_link(&endpoint,&provider,&attention_key,value);
                                     let conversation=link.as_ref().and_then(|_|value["card_link"]["session"].as_str());
                                     linked=link.is_some() && value["reply"]["conversation"]==value["card_link"]["candidate_id"];

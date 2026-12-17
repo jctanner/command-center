@@ -199,6 +199,8 @@ pub(crate) async fn conversation(
         value["outbox_entries"] =
             json!(crate::outbox::history_receipts(&state, scope, &observation).await?);
     }
+    crate::agent_cards::observe_launch(&state, &endpoint, &attention_key, &value).await;
+    value.as_object_mut().unwrap().remove("_card_launch");
     value["card"] = json!(
         crate::agent_cards::view(
             &state,
