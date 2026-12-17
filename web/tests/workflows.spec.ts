@@ -153,7 +153,7 @@ for(const [width,height] of [[1920,2160],[3840,2160],[390,844]]){
   if(width===390)await page.getByRole('button',{name:'Workspaces',exact:true}).click();
   await page.locator('#show-schedules').click();
   await page.getByRole('button',{name:'Run history'}).click();
-  await page.getByRole('button',{name:'Output & digest'}).click();
+  await page.locator('.schedule-history').getByRole('button',{name:'Console & digest'}).click();
   await expect(view).toContainText('review edited');
   await expect(log).toContainText('Review changed');
   await expect(log).toContainText('2/2 targets complete');
@@ -183,7 +183,7 @@ for(const width of [1440,390]){
   await expect(wf).toContainText('Markov');
   await expect(wf).toContainText('9 targets');
   await expect(wf).toContainText('1 exception · 1 coverage gap · 1 routine');
-  await expect(wf.getByRole('button',{name:/Edit|Pause|Run now|Retire|Open agent/})).toHaveCount(0);
+  await expect(wf.getByRole('button',{name:/Pause|Run now|Retire|Open agent/})).toHaveCount(0);
   await expect(rows.last()).toContainText('Agent · pi');
   await expect(rows.last()).toContainText('Paused fallback');
   await expect(rows.last().getByText('Run now…')).toHaveCount(0);
@@ -192,7 +192,7 @@ for(const width of [1440,390]){
   await snap('list');
   await wf.getByText('Watch list').click();
   await expect(wf).toContainText('pr-108 · CC-208');
-  await wf.getByRole('button',{name:'View digest'}).click();
+  await wf.getByRole('button',{name:'Console & digest'}).click();
   const view=page.locator('.workflow-view:visible');
   await expect(view).toContainText('demo · Review · approved');
   await expect(view.getByRole('link',{name:'View review'})).toHaveAttribute('href','https://github.com/example/sample/pull/100#pullrequestreview-42');

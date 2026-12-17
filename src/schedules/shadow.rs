@@ -1,4 +1,6 @@
 //! Operator-approved PR watch. Shadow and recurring manifests are mutually exclusive.
+#[path = "definition.rs"]
+pub(crate) mod definition;
 #[path = "hourly.rs"]
 mod hourly;
 use super::*;
@@ -187,7 +189,7 @@ impl Policy {
         {
             return Ok(None);
         }
-        Ok(claim_occurrence(tx, cfg, self.slot, at)?.map(|(_, r)| r))
+        Ok(claim_occurrence(tx, cfg, self.slot, at, Some(self.pins()))?.map(|(_, r)| r))
     }
 }
 #[derive(Default, Serialize, Deserialize, Clone)]
@@ -525,21 +527,15 @@ fn prepare(p: &Policy, h: &Host, dir: &FsPath) -> Checked<String> {
                 .lines()
                 .any(|l| l.trim() == "build\tvcs.modified=false")
     );
-    let yaml = include_str!("../../workflows/pr-watch/shadow/watch.yaml")
+    let yaml = definition::TEMPLATE
         .replace("__SLOT__", &p.slot.to_string())
         .replace("__USER__", &user)
         .replace("__HOST__", &json!(host).to_string())
         .replace("__TARGETS__", &serde_json::to_string(&p.targets)?);
     fs::write(dir.join("watch.yaml"), yaml)?;
     fs::create_dir(dir.join("scripts"))?;
-    fs::write(
-        dir.join("scripts/read.py"),
-        include_bytes!("../../workflows/pr-watch/shadow/scripts/read.py"),
-    )?;
-    fs::write(
-        dir.join("scripts/assemble.py"),
-        include_bytes!("../../workflows/pr-watch/shadow/scripts/assemble.py"),
-    )?;
+    fs::write(dir.join("scripts/read.py"), definition::READ)?;
+    fs::write(dir.join("scripts/assemble.py"), definition::ASSEMBLE)?;
     fs::write(dir.join("ssh"), LOOKUP)?;
     fs::set_permissions(dir.join("ssh"), fs::Permissions::from_mode(0o700))?;
     Ok(host.to_owned())
@@ -839,6 +835,7 @@ mod tests {
         assert!(p.claim(&mut db, p.slot).unwrap().is_none());
         let p = policy();
         let r = p.claim(&mut db, p.slot).unwrap().unwrap();
+        assert_eq!(r.workflow.as_ref().unwrap().pins, Some(p.pins()));
         let mut o = Observer::new(r, 1);
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("events");

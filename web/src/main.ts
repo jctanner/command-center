@@ -479,6 +479,16 @@ const memory=new MemoryWorkspace();
 const schedules=new SchedulesWorkspace(async target=>{
   await attention.openTarget(target);
   if(currentWorkspace()==='schedules')navigateWorkspace('queue');
+},async draft=>{
+  if(!hosts.some(h=>h.id===draft.host&&!h.remote&&h.connection_revision===draft.connection))throw Error('Refresh Schedules to reconnect to the local editor.');
+  navigateWorkspace('files');await ensureFiles('workspace');
+  if(!files||currentWorkspace()!=='files')return;
+  try{
+    for(const name of ['targets.json','watch.yaml']){
+      if(currentWorkspace()!=='files')return;
+      await files.openDocument(draft.host,draft.folder+'/'+name,draft.connection);
+    }
+  }catch(error){notice(String(error));}
 });
 for(const [id,workspace] of Object.entries({'show-terminal':'terminal','toggle-files':'files','show-queue':'queue','show-slack':'slack','show-email':'email','show-jira':'jira','show-board':'board','show-whiteboard':'whiteboard','show-command':'command','show-memory':'memory','show-schedules':'schedules','open-settings':'settings'}))el(id).onclick=()=>navigateWorkspace(workspace as Workspace);
 function restoreWorkspace(){const requested=readWorkspace()||(compactClient()?'queue':'terminal');const next=compactClient()&&requested==='terminal'?'queue':requested;if(currentWorkspace()!==next||location.hash!==`#/${next}`)navigateWorkspace(next,true);}

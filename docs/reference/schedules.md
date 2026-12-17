@@ -81,6 +81,16 @@ The local Markov CLI and the remote command have separate exit statuses. Schedul
 
 Each GitHub query asks for rateLimit.cost in the same request. The query_costs map records observed points per manifest target, including partial responses when GitHub provided a cost. Sum it only as a known subtotal unless all targets reported. There are no rate-limit probes, pagination requests or retries.
 
+### Inspecting and editing the PR watcher
+
+In Schedules choose **View workflow** on the Markov row. Overview shows the ordered steps, SSH destination by machine name, target repositories, PR numbers, owner tickets and integrity hashes. The source tabs show the compiled watch.yaml template and both Python scripts. Raw YAML preserves placeholders for the SSH host, user, slot and targets. The current template has no secret-marked outputs. CC never loads the remote wrapper, keys, credentials, CLI environment or private operator manifest into this view.
+
+**Console & digest** opens a specific run, also available in Run history. The receipt includes the profile and schedule revisions. New operator-dispatched receipts retain the Markov Git revision, pinned binary SHA-256, source SHA-256 values and SHA-256 of the compact JSON target array in dispatch order. Older receipts do not inherit current pins. The separate result hash identifies the report.
+
+**Edit** opens targets.json and watch.yaml in Files on the CC machine. The two scripts are beside them. Reopening uses the same private version-specific draft folder under the backend user's home and preserves edits. Save affects only those drafts. No draft is polled, validated for execution or applied to a timer. Production changes still require a reviewed deployment for code or the operator's reviewed manifest and restart for targets.
+
+GET and POST `/api/v1/schedules/{id}/workflow` require `X-CC-Workflow-View: 1` and a matching configured workflow. GET reads only the definition. POST accepts only the observed schedule revision, for example `{"revision":2}`, and creates missing draft files without overwriting existing ones. It returns the local host, connection revision and draft folder for Files. Both responses use no-store. The view header expresses intent and does not authenticate a caller.
+
 ### Workflow card and output contract
 
 An enabled shadow adds workflow_runs beside hosts on a queue snapshot. Each entry identifies schedule, title, workflow.id, started and optional ended (Unix seconds), phase, monotone sequence, observed step and step_index, complete and total targets, previous outcome and the replay digest. The fixture projects the last result and supplies synthetic in-flight events. CC retains terminal observations in queue responses for 40 seconds. The same completion time drives both surfaces. Ordinary completion starts a 2.5-second fade immediately. An exception holds for 30 seconds before fading. Reduced motion removes the fade. A viewer already open stays readable.

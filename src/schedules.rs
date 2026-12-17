@@ -33,6 +33,10 @@ pub(crate) fn routes() -> Router<Arc<AppState>> {
     Router::new()
         .route("/api/v1/schedules", get(list).post(save))
         .route("/api/v1/schedules/preview", post(preview))
+        .route(
+            "/api/v1/schedules/{id}/workflow",
+            get(shadow::definition::view).post(shadow::definition::edit),
+        )
         .route("/api/v1/schedules/{id}/runs", get(history).post(run_now))
         .route("/api/v1/schedules/{id}/runs/{run_id}", get(manual_receipt))
         .route(
@@ -354,13 +358,14 @@ fn claim(c: &mut Connection, at: i64) -> Result<Option<(Schedule, Run)>, ApiErro
     let Some((raw, due)) = row else {
         return Ok(None);
     };
-    claim_occurrence(tx, decode(raw)?, due, at)
+    claim_occurrence(tx, decode(raw)?, due, at, None)
 }
 fn claim_occurrence(
     tx: rusqlite::Transaction<'_>,
     mut config: Schedule,
     due: i64,
     at: i64,
+    pins: Option<Value>,
 ) -> Result<Option<(Schedule, Run)>, ApiError> {
     // No catch-up storm. A delayed occurrence is recorded but never launched.
     let missed = at.saturating_sub(due) > 90;
@@ -371,11 +376,11 @@ fn claim_occurrence(
     }
     let run = Run {
         progress: Default::default(),
-        workflow: config
-            .fields
-            .execution
-            .as_ref()
-            .map(|execution| workflow::Receipt::claimed(config.revision, execution)),
+        workflow: config.fields.execution.as_ref().map(|execution| {
+            let mut receipt = workflow::Receipt::claimed(config.revision, execution);
+            receipt.pins = pins;
+            receipt
+        }),
         close_when_done: config.fields.close_when_done,
         close_status: None,
         final_reply: None,

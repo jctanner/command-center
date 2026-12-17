@@ -123,7 +123,7 @@ fn claim_hour(c: &mut Connection, p: &Policy, at: i64) -> Result<Option<Run>, Ap
     {
         return Err(conflict("Operator watch changed"));
     }
-    Ok(claim_occurrence(tx, cfg, p.slot, at)?.map(|(_, r)| r))
+    Ok(claim_occurrence(tx, cfg, p.slot, at, Some(p.pins()))?.map(|(_, r)| r))
 }
 
 pub(super) async fn worker(s: Arc<AppState>, p: Arc<Policy>) {
@@ -251,6 +251,7 @@ mod tests {
                 .workflow
                 .unwrap();
             assert_eq!(saved.event_recorded, i == 1 || i == 3);
+            assert_eq!(saved.pins, Some(p.pins()));
             assert_eq!(
                 saved.digest[0].changes.iter().any(|v| v == "baseline"),
                 i == 0 || i == 3

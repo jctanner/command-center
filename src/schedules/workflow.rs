@@ -42,6 +42,8 @@ pub(super) struct Receipt {
     id: Uuid,
     schedule_revision: i64,
     profile_revision: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) pins: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     result_sha256: Option<String>,
     digest: Vec<Entry>,
@@ -54,6 +56,7 @@ impl Receipt {
             id: Uuid::new_v4(),
             schedule_revision,
             profile_revision: *revision,
+            pins: None,
             result_sha256: None,
             digest: Vec::new(),
             event_recorded: false,

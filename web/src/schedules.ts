@@ -1,3 +1,4 @@
+import {inspectWorkflow,workflowRequest,type DraftLocation} from './workflow-definition';
 import {chain,openWorkflow,type WorkflowRun} from './workflow-runs';
 import type {QueueTarget} from './queue';
 type Timing={kind:'cron';expression:string;timezone:string}|{kind:'once';local:string;timezone:string};
@@ -36,7 +37,7 @@ export class SchedulesWorkspace {
  private root=document.getElementById('schedules-pane')!;
  private list=el('div');private status=el('p');private dialog=el('dialog');private history=el('dialog');private historyBody=el('section');
  private hosts:Host[]=[];private pending=new Set<string>();private visible=false;private seq=0;private historySeq=0;
- constructor(private openAgent:(target:QueueTarget)=>Promise<void>){
+ constructor(private openAgent:(target:QueueTarget)=>Promise<void>,private openDraft:(draft:DraftLocation)=>Promise<void>){
   const head=el('div');head.className='schedules-toolbar';head.append(el('h2','Schedules'),button('New schedule',()=>void this.openNew()),button('Refresh',()=>void this.refresh()));
   this.status.setAttribute('role','status');this.list.className='schedules-list';this.dialog.setAttribute('aria-label','Schedule editor');
   head.querySelector('button')!.classList.add('schedule-primary');
@@ -89,7 +90,21 @@ export class SchedulesWorkspace {
     const actions=el('div');actions.className='schedule-actions';
     actions.append(button('Run history',()=>void this.runs(item)));
     const recent=item.latest_run;
-    if(recent?.workflow)actions.prepend(button('View digest',()=>view(item,recent)));
+    if(recent?.workflow)actions.prepend(button('Console & digest',()=>view(item,recent)));
+    if(execution){
+     const edit=button('Edit',()=>void editDraft());
+     edit.title='Open YAML and targets in Files. Saving a draft leaves the live workflow unchanged.';
+     const editDraft=async()=>{
+      if(edit.disabled)return;
+      edit.disabled=true;
+      try{
+       const draft=await workflowRequest<DraftLocation>(item.id,item.revision);
+       if(this.visible&&seq===this.seq)await this.openDraft(draft);
+      }catch(error){this.status.textContent=String(error);}
+      finally{edit.disabled=false;}
+     };
+     actions.prepend(button('View workflow',()=>inspectWorkflow(item,host,()=>void editDraft())),edit);
+    }
     if(reserved.has(item.id))actions.append(el('small','Paused fallback · managed by Markov'));
     else if(!item.retired&&!workflow){
      const edit=button('Edit',()=>this.edit(item)),run=button('Run now…',()=>void this.change(item,'run')),retire=button('Retire…',()=>void this.change(item,'retire'));
@@ -126,7 +141,7 @@ export class SchedulesWorkspace {
    this.historyBody.replaceChildren(el('h3',item.title),feedback,...rows.map(r=>{
     const row=el('article');row.className='schedule-run';row.append(this.runBadge(r),el('p',time(r.due,item.timing.timezone)+(r.manual_id?' · Manual':' · Scheduled')),el('p',r.note),...this.openAction(r,feedback));
     if(r.workflow){
-     row.append(button('Output & digest',()=>view(item,r)));return row;
+     row.append(button('Console & digest',()=>view(item,r)));return row;
     }
     if(r.final_reply){
      const report=el('details'),reply=r.final_reply;

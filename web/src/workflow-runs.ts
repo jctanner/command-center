@@ -14,7 +14,7 @@ type Outcome='Quiet'|'Routine'|'Exception'|'Coverage gap';
 export type WorkflowRun={
  schedule:string;title:string;started:number;ended?:number;sequence:number;
  phase:string;step?:string;step_index?:number;complete?:number;total?:number;last?:Outcome;
- workflow:{id:string;digest:Fact[];result_sha256?:string};
+ workflow:{id:string;digest:Fact[];result_sha256?:string;profile_revision?:number;schedule_revision?:number;pins?:{markov_revision:string;binary_sha256:string;targets_sha256:string;sources:Record<string,string>}};
 };
 const key=(r:WorkflowRun)=>r.schedule+'/'+r.workflow.id;
 const colors=['#63aeff','#43d6d9','#8addaa','#ffd363','#ffa052','#be9cf6'];
@@ -109,6 +109,10 @@ class RunView {
  update(r:WorkflowRun){
   if(key(this.run)!==key(r)||r.sequence<this.run.sequence)return;
   this.run=r;this.tick();this.root.classList.toggle("has-digest",r.workflow.digest.length>0);
+  const pins=r.workflow.pins;
+  const version=el('details');
+  version.append(el('summary','pr-watch v'+(r.workflow.profile_revision??'?')+' · schedule revision '+(r.workflow.schedule_revision??'?')+(pins?' · Markov '+pins.markov_revision.slice(0,7):' · hashes not recorded')));
+  if(pins)for(const [label,value] of Object.entries({'Markov commit':pins.markov_revision,'CLI SHA-256':pins.binary_sha256,'Targets SHA-256':pins.targets_sha256,...pins.sources}))version.append(el('div',label+' · '+value));
   this.digest.replaceChildren(...r.workflow.digest.slice().sort((a,b)=>priority(b)-priority(a)).map(d=>{
    const row=el('div','','workflow-target');
    row.append(el('strong',d.target+' · CC-'+d.ticket+'   '),
@@ -134,7 +138,7 @@ class RunView {
     row.append(info);
    }
    return row;
-  }),el('small','Run '+r.workflow.id+(r.workflow.result_sha256?' · SHA-256 '+r.workflow.result_sha256:' · Digest pending')));
+  }),version,el('small','Run '+r.workflow.id+(r.workflow.result_sha256?' · SHA-256 '+r.workflow.result_sha256:' · Digest pending')));
  }
  tick(){
   const r=this.run;

@@ -5937,6 +5937,192 @@
         }
       }
     },
+    "/schedules/{id}/workflow": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        {
+          "name": "X-CC-Workflow-View",
+          "in": "header",
+          "required": true,
+          "schema": {
+            "const": "1"
+          }
+        }
+      ],
+      "get": {
+        "operationId": "inspectScheduleWorkflow",
+        "tags": [
+          "Schedules"
+        ],
+        "description": "Read bundled unexpanded sources and pinned hashes for the currently bound workflow. No runtime values or private manifest.",
+        "responses": {
+          "200": {
+            "description": "Current workflow",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "profile": {
+                      "const": "pr-watch"
+                    },
+                    "version": {
+                      "const": 1
+                    },
+                    "revision": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "host": {
+                      "type": "string"
+                    },
+                    "pins": {
+                      "$ref": "#/components/schemas/WorkflowPins"
+                    },
+                    "files": {
+                      "type": "object",
+                      "properties": {
+                        "watch.yaml": {
+                          "type": "string"
+                        },
+                        "read.py": {
+                          "type": "string"
+                        },
+                        "assemble.py": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "watch.yaml",
+                        "read.py",
+                        "assemble.py"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "targets": {
+                      "type": "array",
+                      "maxItems": 12,
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "target": {
+                            "type": "string"
+                          },
+                          "repo": {
+                            "type": "string"
+                          },
+                          "number": {
+                            "type": "integer",
+                            "minimum": 1
+                          },
+                          "ticket": {
+                            "type": "integer",
+                            "minimum": 1
+                          }
+                        },
+                        "required": [
+                          "target",
+                          "repo",
+                          "number",
+                          "ticket"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "profile",
+                    "version",
+                    "revision",
+                    "host",
+                    "pins",
+                    "files",
+                    "targets"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No active binding or missing workflow view header"
+          },
+          "409": {
+            "description": "Schedule changed or private drafts unavailable"
+          }
+        }
+      },
+      "post": {
+        "operationId": "openScheduleWorkflowDraft",
+        "tags": [
+          "Schedules"
+        ],
+        "description": "Create or reopen private Files drafts for this revision. No activation or execution.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "revision": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                },
+                "required": [
+                  "revision"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Current workflow",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "host": {
+                      "type": "string"
+                    },
+                    "connection": {
+                      "type": "string"
+                    },
+                    "folder": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "host",
+                    "connection",
+                    "folder"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No active binding or missing workflow view header"
+          },
+          "409": {
+            "description": "Schedule changed or private drafts unavailable"
+          }
+        }
+      }
+    },
     "/schedules/{id}/runs/{run_id}/output": {
       "parameters": [
         {
@@ -14182,6 +14368,53 @@
           "description"
         ]
       },
+      "WorkflowPins": {
+        "type": "object",
+        "properties": {
+          "markov_revision": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{40}$"
+          },
+          "binary_sha256": {
+            "type": "string",
+            "pattern": "^[a-fA-F0-9]{64}$"
+          },
+          "targets_sha256": {
+            "type": "string",
+            "pattern": "^[a-fA-F0-9]{64}$"
+          },
+          "sources": {
+            "type": "object",
+            "properties": {
+              "watch.yaml": {
+                "type": "string",
+                "pattern": "^[a-fA-F0-9]{64}$"
+              },
+              "read.py": {
+                "type": "string",
+                "pattern": "^[a-fA-F0-9]{64}$"
+              },
+              "assemble.py": {
+                "type": "string",
+                "pattern": "^[a-fA-F0-9]{64}$"
+              }
+            },
+            "required": [
+              "watch.yaml",
+              "read.py",
+              "assemble.py"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "markov_revision",
+          "binary_sha256",
+          "targets_sha256",
+          "sources"
+        ],
+        "additionalProperties": false
+      },
       "ScheduleRun": {
         "type": "object",
         "properties": {
@@ -14298,6 +14531,9 @@
               },
               "schedule_revision": {
                 "type": "integer"
+              },
+              "pins": {
+                "$ref": "#/components/schemas/WorkflowPins"
               },
               "profile_revision": {
                 "type": "integer"

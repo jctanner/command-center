@@ -343,6 +343,7 @@ export class FileWorkspace {
     el<HTMLButtonElement>('save-file').disabled = !doc || !available || !this.dirty(doc) || !!doc.readonly || doc.saving;
     el<HTMLButtonElement>('reload-file').disabled = !doc || !available || doc.saving;
     el('editor-status').textContent = !doc ? '' : doc.saving ? 'Saving…' : !available ? 'Machine connection unavailable or changed. Your editor text is preserved.' : doc.readonly ? `Read-only · ${doc.readonly}` : this.dirty(doc) ? 'Unsaved changes · Ctrl/Cmd+S to save' : 'Saved · UTF-8';
+    if(doc&&/\/cc-workflow-draft-[a-f0-9-]+\//.test(doc.path))el('editor-status').prepend('Workflow draft · Save does not change the live schedule. ');
     el('file-conflict').hidden = !doc?.disk && !doc?.error;
     el('file-conflict-message').textContent = doc?.error || (doc?.disk ? 'File changed on disk. Your edits are preserved. Review before replacing either version.' : '');
     el<HTMLButtonElement>('overwrite-file').disabled = !doc?.disk || !available || !!doc?.readonly || !!doc?.saving;
