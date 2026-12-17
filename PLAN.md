@@ -8,6 +8,7 @@ Read [AGENTS.md](AGENTS.md) and the [work ledger](docs/work-ledger.md) before st
 - [Milestone 0001: maintainable project records](docs/milestones/0001-maintainable-project-records.md) — complete.
 
 ## Active work
+- [Task 0297: Reconciled handoff](docs/tasks/done/0297-reconciled-handoff.md) — revised offline candidate ready for review.
 - [Task 0296: Offline handoff](docs/tasks/done/0296-coordinator-handoff.md) — offline rehearsal ready for review.
 - [Task 0295: Wake observation](docs/tasks/done/0295-wake-observation.md) — observe only.
 - [Task 0294: Wake reliability](docs/tasks/done/0294-wake-reliability.md) — tested.

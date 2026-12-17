@@ -4,7 +4,17 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from tools.coordinator_handoff import compact, gate, prose, read_db, urgent, write
+from tools.coordinator_handoff import (
+    compact,
+    gate,
+    obligation_lines,
+    prose,
+    read_db,
+    reconcile,
+    schedule_line,
+    urgent,
+    write,
+)
 
 
 class GateTests(unittest.TestCase):
@@ -74,6 +84,57 @@ class GateTests(unittest.TestCase):
                 "unreconciled receipt evidence",
             }.issubset(r["blockers"])
         )
+
+    def test_last_run_does_not_set_timer_status(self):
+        job = dict(
+            self.s["jobs"]["p"],
+            title="Watch",
+            revision=21,
+            next_at=300,
+            runs=[{"phase": "finished"}],
+        )
+        self.assertIn("active recurring", schedule_line("a", job))
+        job.update(enabled=False, next_at=None)
+        self.assertIn(
+            "r21 · paused · next slot none · last run finished", schedule_line("a", job)
+        )
+
+    def test_reconcile_preserves_rules_without_turning_offers_into_actions(self):
+        row = {"source": "outgoing review", "note": "only offered"}
+        items = {
+            "return": dict(row, kind="context"),
+            "notice": dict(row, kind="rule", note="review before ack"),
+            "limit": dict(row, kind="gate", owner="reviewer", stop="before scoring"),
+        }
+        reconcile(self.s, items)
+        self.assertEqual(
+            [x for x in self.s["urgent"] if x.startswith("follow/")], ["follow/limit"]
+        )
+        lines = "\n".join(obligation_lines(self.s["followups"]))
+        self.assertIn("reviewer · before scoring", lines)
+        self.assertIn("review before ack", lines)
+        self.assertIn("Context only", lines)
+        del self.s["followups"]["notice"]
+        self.assertIn("reviewed obligations changed", gate(self.s)["blockers"])
+
+    def test_reconcile_rejects_omissions_and_unsafe_fields(self):
+        row = {
+            "kind": "gate",
+            "note": "verify",
+            "source": "review",
+            "owner": "reviewer",
+            "stop": "before publishing",
+        }
+        for change in (
+            {"stop": ""},
+            {"owner": ""},
+            {"note": "password=abc"},
+            {"kind": "other"},
+        ):
+            with self.assertRaises(ValueError):
+                reconcile(self.s, {"return": row | change})
+        with self.assertRaisesRegex(ValueError, "Missing prior"):
+            reconcile(self.s, {"other": row})
 
     def test_summary_identity_and_cutoff(self):
         with TemporaryDirectory() as folder:

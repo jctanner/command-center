@@ -387,7 +387,11 @@ def urgent(s):
         for k, v in s["jobs"].items()
         if v["enabled"] and v["timing"]["kind"] == "once"
     )
-    ids.update("follow/" + k for k in s["followups"])
+    ids.update(
+        "follow/" + k
+        for k, v in s["followups"].items()
+        if v.get("kind", "task") in ("task", "gate")
+    )
     return ids
 
 
@@ -398,8 +402,16 @@ def compare(expected, actual):
     }
 
 
+def reviewed_digest(items):
+    return digest(json.dumps(items, sort_keys=True).encode())
+
+
 def gate(s, review=None):
     errors = list(s["gaps"])
+    if "reviewed_digest" in s and s["reviewed_digest"] != reviewed_digest(
+        s["followups"]
+    ):
+        errors.append("reviewed obligations changed")
     pilot = s["pilot"]
     if (
         not s["jobs"][pilot["schedule"]]["enabled"]
@@ -521,6 +533,79 @@ def collect():
         db.close()
 
 
+def schedule_line(key, job):
+    recurring = job["timing"]["kind"] == "cron"
+    if job.get("retired"):
+        state = "retired"
+    elif job["enabled"]:
+        state = "active recurring" if recurring else "scheduled once"
+    elif not recurring and job["runs"]:
+        state = "inactive one-time"
+    else:
+        state = "paused"
+    slot = utc(job["next_at"]) if job["next_at"] else "none"
+    last = job["runs"][0]["phase"] if job["runs"] else "none"
+    return f"- {key[:8]} · {job['title']} · r{job['revision']} · {state} · next slot {slot} · last run {last}"
+
+
+def reconcile(s, items):
+    # Keep the independent source IDs from the prior cutoff. A reviewer may
+    # reclassify an offer, but must explicitly account for every older item.
+    if not items:
+        s["gaps"].append("no direct commitment review")
+    missing = set(s.get("followups", {})) - items.keys()
+    if missing:
+        raise ValueError("Missing prior references: " + ", ".join(sorted(missing)))
+    obligations = []
+    reviewed = {}
+    for label, item in items.items():
+        kind = item.get("kind", "task")
+        if kind not in ("task", "gate", "rule", "context"):
+            raise ValueError("Unknown obligation type")
+        required = ["note", "source"]
+        if kind == "gate":
+            required.extend(["owner", "stop"])
+        if (
+            not label
+            or len(label) > 80
+            or any(
+                not isinstance(t, str)
+                or not t.strip()
+                or KEY.search(t)
+                or not t.isprintable()
+                for t in [label] + [item.get(k) for k in required]
+            )
+        ):
+            raise ValueError("Unsafe or incomplete obligation")
+        reviewed[label] = {"kind": kind, **{k: item[k] for k in required}}
+        if kind in ("task", "gate"):
+            obligations.append("follow/" + label)
+    s["followups"] = reviewed
+    s["reviewed_digest"] = reviewed_digest(reviewed)
+    s["urgent_check"] = sorted(
+        [k for k in s["urgent_check"] if not k.startswith("follow/")] + obligations
+    )
+    s["urgent"] = sorted(urgent(s))
+    s["gate"] = gate(s)
+
+
+def obligation_lines(items):
+    lines = []
+    for kind, title in (
+        ("gate", "Human gates and stop conditions"),
+        ("rule", "Standing rules"),
+        ("task", "Follow-ups to verify"),
+        ("context", "Context only · no action requested"),
+    ):
+        rows = [(k, v) for k, v in items.items() if v.get("kind", "task") == kind]
+        if rows:
+            lines.extend(["", "## " + title])
+        for label, v in rows:
+            boundary = f" · {v['owner']} · {v['stop']}" if kind == "gate" else ""
+            lines.append(f"- {label}{boundary} · {v['note']}")
+    return lines
+
+
 def render(s):
     u = s["urgent"]
     active = [(k, v) for k, v in s["tickets"].items() if v["status"] != "done"]
@@ -548,26 +633,17 @@ def render(s):
         + ").",
         "Rollback requires operator approval. Disable Markov and verify no next slot before resuming the paused pi schedule by revision. Never run both timers.",
     ]
+    if "reconciled_at" in s:
+        lines.insert(
+            1,
+            "Reconciled "
+            + utc(s["reconciled_at"])
+            + " with Gordon. Schedule slots and worker states are frozen at the original cutoff.",
+        )
     for k, v in s["jobs"].items():
         if v["enabled"] or k == p["fallback"]:
-            lines.append(
-                "- "
-                + k[:8]
-                + " "
-                + v["title"]
-                + " · "
-                + (utc(v["next_at"]) if v["next_at"] else "no next slot")
-                + " · "
-                + (v["runs"][0]["phase"] if v["runs"] else "no receipt")
-            )
-    lines += ["", "## Provisional obligations for Gordon to challenge"]
-    for k, v in s["followups"].items():
-        lines.append("- " + k + " · " + v["note"] + " (" + v["source"] + ")")
-    lines += [
-        "",
-        "## Standing constraints",
-        "Human-only approvals. Recheck current scope and time limits. Keep terminal evidence separate from receipts. No automatic retry, polling or copying first-person authority. See inventory.json rules and resolve outdated references against newer decisions.",
-    ]
+            lines.append(schedule_line(k, v))
+    lines.extend(obligation_lines(s["followups"]))
     lines += ["", "## Recorded assignments · presence unverified"]
     for w in s["workers"].values():
         reviewed = w.get("last_reviewed")
@@ -602,11 +678,7 @@ def render(s):
             if v["status"] != status or not v["next"]:
                 continue
             lines.append(
-                "- "
-                + k
-                + " · "
-                + v["title"]
-                + (" · " + v["owner"] + " — " + v["next"] if v["next"] else "")
+                "- " + k + " · " + (v["owner"] + " · " + v["next"] if v["next"] else "")
             )
     lines += [
         "",
@@ -642,6 +714,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--followups", type=Path)
     parser.add_argument(
+        "--replay",
+        type=Path,
+        help="Use a frozen index and revised private follow-ups without opening CC state",
+    )
+    parser.add_argument(
         "--check",
         type=Path,
         help="Reconcile a private review.json with its adjacent index.json",
@@ -659,34 +736,23 @@ def main():
         print(json.dumps(result, indent=2))
         raise SystemExit(2 if result["blockers"] else 0)
     os.umask(0o077)
-    first = collect()
-    s = collect()
-    changed = [k for k in s if k != "at" and first[k] != s[k]]
-    if changed:
-        s["gaps"].append("Changed across scans: " + ", ".join(changed))
-    s["first_cutoff"] = first["at"]
-    s["followups"] = load(args.followups) if args.followups else {}
-    if not s["followups"]:
-        s["gaps"].append("no direct commitment review")
-    s["urgent_check"] = sorted(
-        s["urgent_check"] + ["follow/" + k for k in s["followups"]]
-    )
-    for label, item in s["followups"].items():
-        if len(label) > 80 or not label.isprintable() or KEY.search(label):
-            raise ValueError("Unsafe follow-up label")
-        if any(
-            not isinstance(item.get(k), str)
-            or not item[k]
-            or KEY.search(item[k])
-            or not item[k].isprintable()
-            for k in ("note", "source")
-        ):
-            raise ValueError(
-                "Review follow-up for missing evidence, sensitive data or unsafe formatting"
-            )
-    s["followups"] = {k: fields(v, "note source") for k, v in s["followups"].items()}
-    s["urgent"] = sorted(urgent(s))
-    s["gate"] = gate(s)
+    if args.replay:
+        if not args.followups:
+            parser.error("--replay requires --followups")
+        if args.replay.is_symlink():
+            parser.error("refusing symlink")
+        frozen = args.replay.read_bytes()
+        s = json.loads(frozen)
+        s["prior_digest"] = digest(frozen)
+        s["reconciled_at"] = int(time.time())
+    else:
+        first = collect()
+        s = collect()
+        changed = [k for k in s if k != "at" and first[k] != s[k]]
+        if changed:
+            s["gaps"].append("Changed across scans: " + ", ".join(changed))
+        s["first_cutoff"] = first["at"]
+    reconcile(s, load(args.followups) if args.followups else {})
     summary = render(s)
     if PRIVATE.is_symlink() or (PRIVATE / "handoffs").is_symlink():
         raise ValueError("Unsafe handoff destination")
@@ -706,6 +772,7 @@ def main():
                 "jobs",
                 "pilot",
                 "rules",
+                "followups",
                 "gate",
                 "marks",
             )
