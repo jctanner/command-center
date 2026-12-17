@@ -168,7 +168,7 @@ Lock violations return HTTP 423. Element errors identify which element or contai
 
 ### Canvas arrangement, attribution and imports
 
-In Sketch settings, **Arrange** aligns two or more selected objects by their edges or centers. Distribute three or more objects horizontally or vertically with equal gaps. Select with Shift-click or Shift-drag. A selected frame or group carries its members once. Locked targets and bound connectors are excluded from direct arrangement. Small colored dots identify the last editor in the shared canvas. Hover for the editor and creator. These hints stay out of exported artwork.
+In Sketch settings, **Arrange** aligns two or more selected objects by their edges or centers. Distribute three or more objects horizontally or vertically with equal gaps. Select with Shift-click or Shift-drag. A selected frame or group carries its members once. Locked targets and bound connectors are excluded from direct arrangement. **Show editor dots** in Sketch settings turns on colored last-editor markers. The setting defaults off and applies across boards in this browser on this origin. Hover a dot for editor and creator. With dots hidden, hover an object or select it to see the editor. This preference never changes board revisions or exported artwork.
 
 **Import diagram** takes a file or pasted text up to 1 MiB. It appends editable objects below existing work, selects them and fits the view. One Undo removes the import. Existing board limits, locks, actor attribution and revision checks apply. CC assigns fresh UUIDs and saves ordinary elements through the shared editor. There is no external renderer or asset fetch.
 

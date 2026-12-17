@@ -8,6 +8,7 @@ Read [AGENTS.md](AGENTS.md) and the [work ledger](docs/work-ledger.md) before st
 - [Milestone 0001: maintainable project records](docs/milestones/0001-maintainable-project-records.md) — complete.
 
 ## Active work
+- [Task 0301: Whiteboard editor dots](docs/tasks/done/0301-whiteboard-dots.md) deployed and verified.
 - [Task 0300: In-session compaction routine](docs/tasks/done/0300-compaction.md) hooks enabled, synthetic tests passed.
 - [Task 0299: Second independent rehearsal](docs/tasks/done/0299-rehearsal.md) offline comparison complete.
 - [Task 0298: Read-only rehearsal](docs/tasks/done/0298-read-only-rehearsal.md) compared, handoff remains blocked.

@@ -147,6 +147,7 @@ test('editable Excalidraw and Mermaid, attribution, alignment and distribution',
  await page.goto(base+'/#/whiteboard');
  const f=page.frameLocator('#whiteboard-frame');
  await expect(f.getByLabel('Whiteboard',{exact:true})).toHaveValue(board.id);
+ await f.getByLabel('Show editor dots').check();
  await expect(f.locator('circle[data-author="Coordinator fixture"]')).toHaveCount(4);
  const open=f.getByRole('button',{name:'Import diagram'}),append=f.getByRole('button',{name:'Append diagram'});
  await open.click();
@@ -170,4 +171,38 @@ test('editable Excalidraw and Mermaid, attribution, alignment and distribution',
  expect(byText('send')).toMatchObject({from:byText('Browser').id,to:byText('Server').id});
  await f.locator('#wb-undo').click();
  await expect.poll(async()=> (await api(path)).elements.length).toBe(7);
+});
+
+for(const width of [1920,390])test(`editor dots are an opt-in local display preference at ${width}px`,async({page})=>{
+ const {board,path,nodes}=await setup();
+ const revision=(await api(path)).revision;
+ await page.setViewportSize({width,height:844});
+ await page.goto(base+'/#/whiteboard');
+ const f=page.frameLocator('#whiteboard-frame');
+ const toggle=f.getByLabel('Show editor dots');
+ const dots=f.locator('circle[data-author]');
+ const object=f.locator(`[data-element-id="${nodes[0].id}"]`);
+ async function ready(){
+  await expect(f.getByLabel('Whiteboard',{exact:true})).toHaveValue(board.id);
+  await expect(object.locator('title')).toContainText('Coordinator fixture');
+  await object.click();
+  if(width<760)await f.getByText('Sketch settings',{exact:true}).click();
+  await expect(f.locator('#wb-selection')).toContainText('Coordinator fixture');
+ }
+ await ready();
+ await expect(toggle).not.toBeChecked();
+ await expect(dots).toHaveCount(0);
+ await toggle.check();
+ await expect(dots).toHaveCount(4);
+ await page.reload();
+ await ready();
+ await expect(toggle).toBeChecked();
+ await expect(dots).toHaveCount(4);
+ await toggle.uncheck();
+ await expect(dots).toHaveCount(0);
+ await page.reload();
+ await ready();
+ await expect(toggle).not.toBeChecked();
+ await expect(dots).toHaveCount(0);
+ expect((await api(path)).revision).toBe(revision);
 });

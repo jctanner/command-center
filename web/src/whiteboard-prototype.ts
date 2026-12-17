@@ -59,7 +59,7 @@ function renderItem(s:Item){const g=el('g',{'data-element-id':s.id,'data-kind':s
  const badge=el('text',{x:p.x+5,y:p.y-5,fill:palette('ink'),'font-size':12,'pointer-events':'none','aria-label':'Locked element'});badge.textContent='🔒';g.append(badge);
  }if(s.kind==='image'&&s.image&&shared?.current){const source=imageCache.source(shared.current.id,s.image);if(source)g.append(el('image',{x:s.x,y:s.y,width:s.w,height:s.h,href:source,preserveAspectRatio:'none','pointer-events':'none'}));else {g.append(el('rect',{x:s.x,y:s.y,width:s.w,height:s.h,fill:palette('accent')||'#888','fill-opacity':.15}));const note=el('text',{x:s.x+8,y:s.y+20,fill:palette('ink')||'#888','font-size':12});note.textContent=imageCache.failed(s.image.id)?'Image unavailable · reload to retry':'Loading image…';g.append(note);}}const rendered=drawingGeometry(rough.generator(),s,items,drawingPalette());if(s.kind==='arrow'){g.dataset.from=s.from||'';g.dataset.to=s.to||'';}for(const path of rendered.paths)g.append(el('path',{d:path.d,fill:path.fill,stroke:path.stroke,'stroke-width':path.strokeWidth,...path.dash?{'stroke-dasharray':path.dash}:{},...path.round?{'stroke-linecap':'round','stroke-linejoin':'round'}:{}}));if(rendered.label){const l=rendered.label,text=el('text',{'font-family':'Liberation Sans','font-size':l.fontSize,...l.bold?{'font-weight':'bold'}:{},fill:l.fill,'text-anchor':l.anchor});l.lines.forEach((line,i)=>{const span=el('tspan',{x:l.x,y:l.y+i*l.gap});span.textContent=line;text.append(span);});g.append(text);}return g;}
 function render(){raf=0;const fragment=document.createDocumentFragment();let failed=0,fallbacks=0;for(const s of drawingOrder(items)){if(!drawingColors.includes(s.color))fallbacks++;try{fragment.append(renderItem(s));}catch{failed++;const g=el('g',{'data-element-id':s.id,'data-render-fallback':'true'});g.append(el('rect',{x:s.x,y:s.y,width:Math.max(1,Math.abs(s.w)),height:Math.max(1,Math.abs(s.h)),fill:'none',stroke:palette('ink')}));const text=el('text',{x:s.x+8,y:s.y+20,fill:palette('ink'),'font-size':12});text.textContent='Object could not be drawn';g.append(text);fragment.append(g);}}world.replaceChildren(fragment);world.setAttribute('transform',`translate(${view.x} ${view.y}) scale(${view.z})`);renderWarning.hidden=!failed&&!fallbacks;renderWarning.textContent=failed?`${failed} object(s) could not be drawn; other objects are still visible. Reload to retry.`:fallbacks?`${fallbacks} object(s) use an unsupported color and are displayed in ink. The saved drawing is unchanged.`:'';
- if(sharedMode)for(const s of items){
+ if(sharedMode&&editorDots?.checked)for(const s of items){
   const author=s.author||'Unknown',hash=Array.from(author).reduce((h,c)=>(h*31+c.charCodeAt(0))>>>0,0);
   const p=s.kind==='arrow'?drawingRoute(s,items)[0]:s;
   const dot=el('circle',{cx:p.x,cy:p.y,r:3.5/view.z,fill:palette(['orange','teal','purple','red','blue','green','magenta'][hash%7]),stroke:currentTheme().colors.background,'stroke-width':1/view.z,'data-author':author});
@@ -289,6 +289,15 @@ styleOption('arrowheads','Arrowheads',[['None','none'],['Start','start'],['End',
 styleOption('parallel','Parallel arrows',[['Offset',true],['Overlap',false]]);
 styleOption('text_size','Text size',[['Small','small'],['Body','body'],['Heading','heading']]);
 styleOption('bold','Text weight',[['Regular',false],['Bold',true]]);
+const editorDots=document.querySelector<HTMLInputElement>('#wb-editor-dots');
+if(editorDots){
+ const preference='cc.whiteboard.editorDots';
+ try{editorDots.checked=localStorage.getItem(preference)==='true';}catch{editorDots.checked=false;}
+ editorDots.onchange=()=>{
+  try{localStorage.setItem(preference,String(editorDots.checked));}catch{/* Keep this view usable without storage. */}
+  schedule();
+ };
+}
 $('wb-clean').onchange=()=>{clean=$<HTMLInputElement>('wb-clean').checked;change(()=>{for(const s of items.filter(s=>selected.has(s.id)&&!itemLocked(s))){s.clean=clean;s.author='Human';}});};
 $('wb-undo').onclick=()=>history(true);$('wb-redo').onclick=()=>history(false);$('wb-delete').onclick=removeSelected;$('wb-duplicate').onclick=duplicate;$('wb-fit').onclick=fit;$('wb-zoom-in').onclick=()=>zoom(1.2);$('wb-zoom-out').onclick=()=>zoom(1/1.2);
 function seed(){color='ink';clean=false;const a=make('rectangle',40,90,190,95,'Human'),b=make('rectangle',350,90,205,95,'Whiteboard'),c=make('rectangle',675,90,190,95,'Rust backend'),d=make('rectangle',350,335,205,95,'Coordinator');b.color='accent';c.color='blue';d.color='magenta';const edge=(from:Item,to:Item)=>({...make('arrow',center(from).x,center(from).y,center(to).x-center(from).x,center(to).y-center(from).y),from:from.id,to:to.id,color:'accent'});const sticky=make('sticky',665,310,215,150,'Start with the idea.\nKeep the system simple.');sticky.color='yellow';items=[edge(a,b),edge(b,c),edge(d,b),a,b,c,d,sticky,make('text',135,220,180,55,'draw + discuss'),make('text',375,225,180,55,'read + sketch')];selected.clear();}
