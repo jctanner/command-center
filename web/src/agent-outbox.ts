@@ -1,11 +1,12 @@
 import {automatedRow,type Origin} from './chat-origin';
-export class OutboxSendError extends Error {constructor(message:string,public uncertain:boolean){super(message);}}
+export class OutboxSendError extends Error {constructor(message:string,public uncertain:boolean,public rejectedId?:string){super(message);}}
 export type OutboxEntry = Origin & {
  attachment?:{state:string;path:string;copied_at?:number;verified_at?:number;expires_at?:number;error?:string;manifest:{sha256:string;bytes:number}};
  id:string;host:string;session:string;window:string;pane:string;instance:string;conversation?:string;
  text:string;status:string;note:string;revision:number;created_at:number;updated_at:number;seen_message?:number;command_message?:number;local?:boolean;
 };
 export type OutboxTarget = {host:string;session:string;window:string;pane:string;instance:string;conversation?:string};
+const reason=(e:unknown)=>e instanceof Error?e.message:String(e);
 const labels:Record<string,string>={queued:'Queued in CC',submitting:'Submitting…',submitted:'Submitted to terminal',seen:'Seen in conversation',command:'Interpreted as CLI command',cli_submitted:'Sent to CLI · no chat receipt expected',uncertain:'Delivery uncertain',blocked:'Blocked · review needed',cancelled:'Cancelled in CC',archived:'Archived'};
 const element=<K extends keyof HTMLElementTagNameMap>(tag:K,text='')=>{const n=document.createElement(tag);n.textContent=text;return n;};
 function messageId(){
@@ -59,23 +60,27 @@ export class AgentOutbox {
   this.receipt(entry);this.update();
  }
  async send(target:OutboxTarget,token:string,text:string){
-  let id:string;try{id=messageId();}catch(error){throw new OutboxSendError(String(error),false);}
+  let id:string;try{id=messageId();}catch(error){throw new OutboxSendError(reason(error),false);}
   const entry:OutboxEntry={...target,id,text,status:'submitting',note:'Saving this message in CC before delivery.',revision:0,created_at:Date.now(),updated_at:Date.now(),local:true};
   this.local.push(entry);
-  try{this.persist();}catch(error){this.local=this.local.filter(r=>r.id!==entry.id);throw new OutboxSendError(String(error),false);}
+  try{this.persist();}catch(error){this.local=this.local.filter(r=>r.id!==entry.id);throw new OutboxSendError(reason(error),false);}
   this.receipt(entry);this.update();
   try{
    const response=await fetch(`/api/v1/hosts/${encodeURIComponent(target.host)}/agents/message`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:entry.id,token,text}),signal:AbortSignal.timeout(25000)});
    const body=await response.json();
-   if(!response.ok){entry.status=response.status>=500||response.status===410?'uncertain':'blocked';entry.note=body.error||'Message could not be queued.';throw Error(entry.note);}
+   if(!response.ok){entry.status=[400,403,409,413,422,429].includes(response.status)?'blocked':'uncertain';entry.note=body.error||'Message could not be queued.';throw Error(entry.note);}
    if(body.outbox){this.accept(body.outbox);return body.outbox as OutboxEntry;}
    // Compatibility with older servers: retain an honest local receipt rather
    // than claiming provider acceptance or replaying terminal input.
    entry.status='submitted';entry.note='Submitted to terminal; conversation acceptance is not confirmed.';this.persist();this.update();return entry;
   }catch(error){
    if(entry.status==='submitting'){entry.status='uncertain';entry.note='No durable response received. Checking CC; this message will not be resent.';}
-   if(this.local.some(r=>r.id===entry.id)){try{this.persist();}catch{/* original draft is preserved by the composer */}}
-   this.update();void this.refresh();throw new OutboxSendError(String(error),entry.status!=='blocked');
+   // A definite rejection has no server intent. Keep the editable draft,
+   // never a second blocked bubble that consumes a browser recovery slot.
+   const rejected=entry.status==='blocked';
+   if(rejected)this.local=this.local.filter(r=>r.id!==entry.id);
+   try{this.persist();}catch{/* original draft is preserved by the composer */}
+   this.update();void this.refresh();throw new OutboxSendError(reason(error),!rejected,rejected?entry.id:undefined);
   }
  }
  refresh(){
@@ -111,6 +116,8 @@ export class AgentOutbox {
   for(const id of this.awaitingNative)if(!ids.has(id))this.awaitingNative.delete(id);
   return entries.filter(r=>{
    if(r.host!==target.host||r.session!==target.session||r.window!==target.window||r.pane!==target.pane||r.status==='archived'){this.awaitingNative.delete(r.id);return false;}
+   // Old clients persisted rejected drafts. Keep Copy/Dismiss in All outboxes.
+   if(r.local&&r.status==='blocked')return false;
    if(r.status==='command'&&this.matches(r,target)&&r.command_message!=null&&renderedUserIds.has(String(r.command_message))){this.awaitingNative.delete(r.id);return false;}
    if(r.status!=='seen'){
     if(this.matches(r,target)&&['queued','submitting','submitted','uncertain'].includes(r.status))this.awaitingNative.add(r.id);

@@ -45,6 +45,8 @@ Links to files are references, not attachments. A recipient on a different host 
 
 ## Observe delivery and respond
 
+Native messages and native coordinator wakes share 256 unresolved slots and 4 MiB of pending UTF-8 text. Queued, submitting, submitted, uncertain and blocked deliveries count. Settled and archived receipts never consume these limits. A capacity refusal creates no new intent. Keep the draft and inspect outstanding deliveries. Never retry automatically or archive uncertain input to free capacity.
+
 `GET /api/v1/agents/outbox` returns unresolved receipts plus a bounded recent settled view. Match by the original UUID, then revalidate target fields. It is not an exhaustive unbounded archive. Avoid dumping unrelated messages; retain only the relevant status metadata.
 
 | Status | Meaning and action |

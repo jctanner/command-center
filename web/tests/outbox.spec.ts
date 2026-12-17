@@ -304,3 +304,41 @@ for(const width of [1440,393])test(`native status command settles without a chat
  const followup=await enqueue('CC_AFTER_NATIVE_STATUS');await expect.poll(async()=>(await entry(followup.id)).status,{timeout:15000}).toBe('submitted');
  expect((await entry(receipt.id)).status).toBe('cli_submitted');
 });
+
+test('capacity rejection keeps only the editable draft, with no replay or phantom receipt',async({page})=>{
+ let posts=0;
+ await page.route('**/agents/message',async route=>{
+  posts++;
+  await route.fulfill({status:409,json:{error:'The shared outbox has 256 unresolved deliveries. Nothing was sent.'}});
+ });
+ await page.goto(base+'/#/queue');
+ await page.locator(".queue-card").click();
+ const composer=page.getByRole('textbox',{name:'Message to agent',exact:true});
+ const draft='KEEP_CAPACITY_DRAFT';
+ await composer.fill(draft);
+ await composer.press('Enter');
+ await expect(page.getByText('The shared outbox has 256 unresolved deliveries. Nothing was sent. Your draft was kept.',{exact:true})).toBeVisible();
+ await expect(composer).toHaveValue(draft);
+ await expect(page.locator('.agent-outbox-message').filter({hasText:draft})).toHaveCount(0);
+ expect(await page.evaluate(()=>JSON.parse(localStorage.getItem('cc-agent-outbox-pending-v1')||'[]'))).toEqual([]);
+ expect(await entries()).toEqual([]);
+ expect(posts).toBe(1);
+});
+
+test('after 4096 receipts the API still admits a new UUID once, including after restart',async()=>{
+ const first=await enqueue('FIRST_PENDING');
+ fixtureSql(`import sqlite3,json,sys,uuid
+with sqlite3.connect(sys.argv[1]) as db:
+ template=json.loads(db.execute('SELECT data FROM agent_outbox LIMIT 1').fetchone()[0])
+ for i in range(4095):
+  status='archived' if i<3610 else 'seen'
+  r=dict(template,id=str(uuid.uuid4()),scope='old',status=status,text='' if status=='archived' else 'settled')
+  db.execute('INSERT INTO agent_outbox(id,scope,phase,revision,data) VALUES(?,?,?,?,?)',(r['id'],'old',status,r['revision'],json.dumps(r)))`);
+ await stop();await start();
+ const next=await enqueue('AFTER_HISTORY');
+ expect(next.status).toBe('queued');
+ expect((await enqueue('AFTER_HISTORY',next.id)).id).toBe(next.id);
+ const rows=await entries();
+ expect(rows).toHaveLength(102);
+ expect(rows.filter(r=>r.status==='queued').map(r=>r.id)).toEqual([first.id,next.id]);
+});

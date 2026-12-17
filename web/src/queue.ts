@@ -963,9 +963,12 @@ export class AttentionQueue {
       if(!['queued','cli_submitted'].includes(entry.status))this.pendingReplies.set(key, { at: Date.now(), reply: baselineReply, activity: baselineActivity });
       if (this.selected === selected) { this.composer.value = ''; this.fitComposer(); this.sendFeedback.textContent = ''; }
     } catch (error) {
-      if(error instanceof OutboxSendError)uncertain=error.uncertain;
+      if(error instanceof OutboxSendError){
+        uncertain=error.uncertain;
+        if(error.rejectedId)this.outboxDrafts.delete(error.rejectedId);
+      }
       if (uncertain) this.uncertain.add(key);
-      if (this.selected === selected) this.sendFeedback.textContent = `${String(error)}${uncertain ? ' Delivery is uncertain. Check history or the terminal before sending again.' : ' Your draft was kept. Refresh and review before sending again.'}`;
+      if (this.selected === selected) this.sendFeedback.textContent = `${error instanceof Error?error.message:String(error)}${uncertain ? ' Delivery is uncertain. Check history or the terminal before sending again.' : ' Your draft was kept.'}`;
     } finally {
       this.submitting = false; if (this.detailData) { this.detailData.message_token = undefined; if (this.detailData.approval) this.detailData.approval.token = undefined; }
       this.updateSend(); if (!uncertain) void this.loadDetail();

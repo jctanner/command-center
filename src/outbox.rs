@@ -116,14 +116,63 @@ fn stored(c: &Connection, id: &str) -> Result<Option<Record>, ApiError> {
     .map(|v| serde_json::from_str(&v).map_err(storage))
     .transpose()
 }
-fn records(c: &Connection, scope: Option<&str>) -> Result<Vec<Record>, ApiError> {
-    let mut q = c
-        .prepare("SELECT data FROM agent_outbox WHERE (?1 IS NULL OR scope=?1) ORDER BY seq")
-        .map_err(storage)?;
-    q.query_map([scope], |r| r.get::<_, String>(0))
+// These predicates also define the partial indexes. Historical receipts keep
+// their UUIDs, payload proofs and log positions, but never occupy delivery slots.
+const ACTIVE: &str = "phase IN ('queued','submitting','submitted','uncertain','blocked')";
+const SETTLED: &str = "phase IN ('seen','command','cli_submitted','cancelled')";
+const ATTACHED: &str = "json_extract(data,'$.attachment.state') IS NOT NULL";
+const MAX_PENDING: u64 = 256;
+const MAX_PENDING_BYTES: u64 = 4 * 1024 * 1024;
+
+pub(crate) fn init(c: &Connection) -> rusqlite::Result<()> {
+    c.execute_batch(&format!(
+        "CREATE INDEX IF NOT EXISTS outbox_active ON agent_outbox(seq) WHERE {ACTIVE};
+         CREATE INDEX IF NOT EXISTS outbox_settled ON agent_outbox(seq) WHERE {SETTLED};
+         CREATE INDEX IF NOT EXISTS outbox_attachments ON agent_outbox(seq) WHERE {ATTACHED};"
+    ))
+}
+
+fn read_records(
+    c: &Connection,
+    sql: &str,
+    args: impl rusqlite::Params,
+) -> Result<Vec<Record>, ApiError> {
+    let mut q = c.prepare_cached(sql).map_err(storage)?;
+    q.query_map(args, |r| r.get::<_, String>(0))
         .map_err(storage)?
         .map(|v| serde_json::from_str(&v.map_err(storage)?).map_err(storage))
         .collect()
+}
+fn records(c: &Connection, scope: Option<&str>) -> Result<Vec<Record>, ApiError> {
+    match scope {
+        // Exact-scope reconciliation needs archived positions and ambiguous
+        // submissions too. A global bulk action can never affect those rows.
+        Some(key) => read_records(
+            c,
+            "SELECT data FROM agent_outbox WHERE scope=? ORDER BY seq",
+            [key],
+        ),
+        None => read_records(
+            c,
+            "SELECT data FROM agent_outbox WHERE phase!='archived' ORDER BY seq",
+            [],
+        ),
+    }
+}
+fn pending(c: &Connection) -> Result<Vec<Record>, ApiError> {
+    read_records(
+        c,
+        &format!("SELECT data FROM agent_outbox WHERE {ACTIVE} ORDER BY seq"),
+        [],
+    )
+}
+fn visible(c: &Connection) -> Result<Vec<Record>, ApiError> {
+    read_records(c,&format!(
+        "SELECT data FROM (
+            SELECT seq,data FROM agent_outbox WHERE {ACTIVE}
+            UNION ALL
+            SELECT seq,data FROM (SELECT seq,data FROM agent_outbox WHERE {SETTLED} ORDER BY seq DESC LIMIT 100)
+        ) ORDER BY seq"),[])
 }
 fn write(c: &Connection, record: &Record, expected: u64) -> Result<bool, ApiError> {
     let data = serde_json::to_string(record).map_err(storage)?;
@@ -202,17 +251,8 @@ async fn list(
     let view = s
         .board
         .with(|c| {
-            let entries = records(c, None)?;
-            let recent: HashSet<_> = entries
+            let view: Vec<_> = visible(c)?
                 .iter()
-                .rev()
-                .filter(|r| !unresolved(r) && r.status != "archived")
-                .take(100)
-                .map(|r| r.id.as_str())
-                .collect();
-            let view: Vec<_> = entries
-                .iter()
-                .filter(|r| unresolved(r) || recent.contains(r.id.as_str()))
                 .map(|r| {
                     let mut v = public(r);
                     crate::wakes::name_sender(c, &mut v["sender"]);
@@ -485,10 +525,24 @@ pub(crate) async fn enqueue(
     Ok(Json(json!({"outbox":view})))
 }
 fn capacity(c: &Connection, record: &Record) -> Result<(), ApiError> {
-    let (count,active,bytes):(u64,u64,u64)=c.query_row("SELECT count(*),coalesce(sum(phase IN ('queued','submitting','submitted','uncertain','blocked')),0),coalesce(sum(length(json_extract(data,'$.text'))),0) FROM agent_outbox",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).map_err(storage)?;
-    if count >= 4096 || active >= 256 || bytes + record.text.len() as u64 > 4 * 1024 * 1024 {
+    // Both native sends and coordinator wakes call this inside their insert
+    // transaction. SQLite length(TEXT) counts characters, Rust counts bytes.
+    let (count, bytes): (u64, u64) = c
+        .prepare_cached(&format!(
+            "SELECT count(*), coalesce(sum(length(CAST(json_extract(data,'$.text') AS BLOB))),0)
+         FROM agent_outbox WHERE {ACTIVE}"
+        ))
+        .map_err(storage)?
+        .query_row([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .map_err(storage)?;
+    if count >= MAX_PENDING {
         return Err(conflict(
-            "Outbox capacity reached. Review and archive settled messages; your draft was not sent.",
+            "The shared outbox has 256 unresolved deliveries. Wait for delivery or review pending messages in All outboxes. Nothing was sent.",
+        ));
+    }
+    if bytes + record.text.len() as u64 > MAX_PENDING_BYTES {
+        return Err(conflict(
+            "Pending messages would exceed the shared 4 MiB limit. Wait for delivery or review pending messages in All outboxes. Nothing was sent.",
         ));
     }
     Ok(())
@@ -980,8 +1034,8 @@ async fn check_attachment(s: &AppState, r: Record) -> Result<(), ApiError> {
 }
 async fn cleanup_attachments(s: &AppState) -> Result<(), ApiError> {
     let entries = s.board.with(|c| {
-        c.execute("DELETE FROM export_attachment_pins WHERE id IN (SELECT id FROM agent_outbox WHERE json_extract(data,'$.attachment.state')='expired')",[]).map_err(storage)?;
-        records(c,None)
+        c.execute(&format!("DELETE FROM export_attachment_pins WHERE id IN (SELECT id FROM agent_outbox WHERE {ATTACHED} AND json_extract(data,'$.attachment.state')='expired')"),[]).map_err(storage)?;
+        read_records(c,&format!("SELECT data FROM agent_outbox WHERE {ATTACHED} AND json_extract(data,'$.attachment.state')!='expired' ORDER BY seq"),[])
     }).await?;
     for r in entries
         .into_iter()
@@ -1546,7 +1600,7 @@ pub(crate) fn start(s: Arc<AppState>) {
             if *stop.borrow() {
                 break;
             }
-            if let Ok(entries) = s.board.with(|c| records(c, None)).await {
+            if let Ok(entries) = s.board.with(|c| pending(c)).await {
                 let active: HashSet<_> = entries
                     .iter()
                     .filter(|r| unresolved(r) && r.status != "blocked")
@@ -1586,6 +1640,96 @@ pub(crate) fn start(s: Arc<AppState>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn database() -> Connection {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch("CREATE TABLE agent_outbox(seq INTEGER PRIMARY KEY, id TEXT UNIQUE, scope TEXT, phase TEXT, revision INTEGER, data TEXT);").unwrap();
+        init(&c).unwrap();
+        c
+    }
+
+    fn insert(c: &Connection, r: &Record) {
+        c.execute(
+            "INSERT INTO agent_outbox(id,scope,phase,revision,data) VALUES (?,?,?,?,?)",
+            params![
+                r.id,
+                r.scope,
+                r.status,
+                r.revision,
+                serde_json::to_string(r).unwrap()
+            ],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn lifetime_history_does_not_consume_delivery_capacity() {
+        let mut c = database();
+        let tx = c.transaction().unwrap();
+        let active = fixture();
+        insert(&tx, &active);
+        let mut archived = fixture();
+        archived.status = "archived".into();
+        archived.text.clear();
+        insert(&tx, &archived);
+        for i in 1..3610 {
+            let mut r = archived.clone();
+            r.id = format!("archived-{i}");
+            insert(&tx, &r);
+        }
+        for i in 0..485 {
+            let mut r = fixture();
+            r.id = format!("seen-{i}");
+            r.status = "seen".into();
+            r.text = "x".repeat(9000);
+            r.seen_message = Some(i);
+            insert(&tx, &r);
+        }
+        let next = fixture();
+        capacity(&tx, &next).unwrap();
+        insert(&tx, &next);
+        tx.commit().unwrap();
+        assert_eq!(pending(&c).unwrap().len(), 2);
+        let rows = visible(&c).unwrap();
+        assert_eq!(rows.len(), 102);
+        assert_eq!(rows[0].id, active.id);
+        assert_eq!(rows[1].id, "seen-385");
+        assert_eq!(rows.last().unwrap().id, next.id);
+        let proof = stored(&c, &archived.id).unwrap().unwrap();
+        duplicate(&proof, "fixture", "message").unwrap();
+        assert!(duplicate(&proof, "fixture", "other").is_err());
+        assert_eq!(records(&c, Some("scope")).unwrap().len(), 4097);
+        assert_eq!(stored(&c, "seen-0").unwrap().unwrap().seen_message, Some(0));
+    }
+
+    #[test]
+    fn pending_limits_are_transactional_and_count_utf8_bytes() {
+        let mut c = database();
+        let phases = ["queued", "submitting", "submitted", "blocked", "uncertain"];
+        for i in 0..MAX_PENDING {
+            let mut r = fixture();
+            r.status = phases[i as usize % phases.len()].into();
+            capacity(&c, &r).unwrap();
+            insert(&c, &r);
+        }
+        let r = fixture();
+        assert!(capacity(&c, &r).unwrap_err().1.contains("256 unresolved"));
+        let tx = c.transaction().unwrap();
+        tx.execute("UPDATE agent_outbox SET phase='seen',data=json_set(data,'$.status','seen') WHERE seq=1",[]).unwrap();
+        capacity(&tx, &r).unwrap();
+        tx.rollback().unwrap();
+        assert!(capacity(&c, &r).is_err());
+
+        let c = database();
+        let mut payload = fixture();
+        payload.text = "é".repeat(MAX_PENDING_BYTES as usize / 2 - 1);
+        insert(&c, &payload);
+        let mut next = fixture();
+        next.text = "é".into();
+        capacity(&c, &next).unwrap();
+        next.text.push('x');
+        assert!(capacity(&c, &next).unwrap_err().1.contains("4 MiB"));
+    }
+
     fn fixture() -> Record {
         Record {
             sender: None,
