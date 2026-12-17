@@ -3,8 +3,8 @@ import {languages} from '@codemirror/language-data';
 import {highlightTree,tagHighlighter,tags} from '@lezer/highlight';
 
 const highlighter=tagHighlighter([
-  {tag:tags.keyword,class:'chat-token-keyword'},
-  {tag:[tags.string,tags.regexp],class:'chat-token-string'},
+  {tag:[tags.keyword,tags.controlKeyword,tags.definitionKeyword],class:'chat-token-keyword'},
+  {tag:[tags.string,tags.regexp,tags.content],class:'chat-token-string'},
   {tag:[tags.number,tags.bool,tags.null],class:'chat-token-number'},
   {tag:[tags.typeName,tags.className,tags.namespace],class:'chat-token-type'},
   {tag:[tags.function(tags.variableName),tags.propertyName],class:'chat-token-property'},

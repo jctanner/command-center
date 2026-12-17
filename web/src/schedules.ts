@@ -103,7 +103,7 @@ export class SchedulesWorkspace {
       }catch(error){this.status.textContent=String(error);}
       finally{edit.disabled=false;}
      };
-     actions.prepend(button('View workflow',()=>inspectWorkflow(item,host,()=>void editDraft())),edit);
+     actions.prepend(button('View workflow',()=>inspectWorkflow(item,host,()=>void editDraft(),revision=>{void this.refresh().then(()=>{this.status.textContent='Watch list updated · revision '+revision+' · effective next slot';});})),edit);
     }
     if(reserved.has(item.id))actions.append(el('small','Paused fallback · managed by Markov'));
     else if(!item.retired&&!workflow){

@@ -18,7 +18,7 @@ for(const width of [1440,390])test('review and edit isolated Markov draft '+widt
  const port=await new Promise<number>(r=>server.listen(0,'127.0.0.1',()=>r((server.address()as {port:number}).port)));
  await new Promise<void>(r=>server.close(()=>r()));
  const base='http://127.0.0.1:'+port;
- const backend=spawn(resolve(process.env.CC_BINARY||'../target/debug/command-center'),['--listen',base.slice(7),'--config',config,'--web-dir',resolve(process.env.CC_WEB_DIR||'dist-next')],{stdio:'ignore',env:{PATH:process.env.PATH,HOME:dir,CC_MARKOV_SHADOW:manifest}});
+ let backend=spawn(resolve(process.env.CC_BINARY||'../target/debug/command-center'),['--listen',base.slice(7),'--config',config,'--web-dir',resolve(process.env.CC_WEB_DIR||'dist-next')],{stdio:'ignore',env:{PATH:process.env.PATH,HOME:dir,CC_MARKOV_SHADOW:manifest}});
  try{
   await expect.poll(async()=>{try{return (await fetch(base+'/api/v1/health')).status}catch{return 0}}).toBe(200);
   const execution={kind:'workflow',profile:'pr-watch',revision:1,notify:'digest',
@@ -46,7 +46,11 @@ with sqlite3.connect(sys.argv[1]) as c:c.execute('insert into schedules values(?
   expect(await view.evaluate(n=>n.scrollWidth<=n.clientWidth)).toBe(true);
   await view.locator('li').getByText('read.py').click();
   await expect(view.locator('pre')).toContainText('query($owner');
+  await expect(view.locator('code[data-highlighted]')).toHaveCount(1);
+  await view.getByText('targets.json').click();
+  await expect(view.locator('.chat-token-number').first()).toBeVisible();
   await view.getByText('watch.yaml').click();
+  await expect(view.locator('.chat-token-property').first()).toBeVisible();
   await expect(view.locator('pre')).toHaveText(source.files['watch.yaml']);
   await view.getByText('Close').click();
   await row.getByRole('button',{name:'Edit',exact:true}).click();
@@ -54,7 +58,8 @@ with sqlite3.connect(sys.argv[1]) as c:c.execute('insert into schedules values(?
   await expect(editor).toContainText('ssh_shell_exec');
   await expect(page.locator('#editor-status')).toContainText('Workflow draft');
   await expect(page.locator('#file-tabs')).toContainText('targets.json');
-  await page.screenshot({path:resolve('../.local/0291/Files-draft-'+width+'.png')});
+  await expect(editor.locator('span').filter({hasText:'entrypoint'}).first()).toBeVisible();
+  await page.screenshot({path:resolve('../.local/0292/Files-draft-'+width+'.png')});
   await editor.click();await page.keyboard.press('Control+Home');await page.keyboard.insertText('# draft only\n');
   await page.locator('#save-file').click();
   await expect(page.locator('#save-file')).toBeDisabled();
@@ -62,6 +67,46 @@ with sqlite3.connect(sys.argv[1]) as c:c.execute('insert into schedules values(?
   await row.getByRole('button',{name:'Edit',exact:true}).click();
   await expect(editor).toContainText('# draft only');
   expect(await(await fetch(url,{headers})).json()).toEqual(source);
+  const done=new Promise<void>(r=>backend.once('exit',()=>r()));backend.kill('SIGTERM');await done;
+  const fallback=randomUUID();
+  const paused={...schedule,id:fallback,execution:undefined,provider:'pi',title:'Hourly PR watch'};
+  execFileSync('python3',['-c',`import sqlite3,sys
+with sqlite3.connect(sys.argv[1]) as c:
+ c.execute("delete from schedules")
+ c.execute("insert into schedules values(?,2,NULL,?)",sys.argv[2:])`,join(dir,'config.board.sqlite3'),fallback,JSON.stringify(paused)]);
+  writeFileSync(manifest,JSON.stringify({id,approval:'hourly-read-only-watch',host,endpoint,fallback,
+    slot:(Math.floor(Date.now()/3600000)+10)*3600+300,binary:'/unused',sha256:'d'.repeat(64),targets}));
+  backend=spawn(resolve(process.env.CC_BINARY||'../target/debug/command-center'),['--listen',base.slice(7),'--config',config,'--web-dir',resolve(process.env.CC_WEB_DIR||'dist-next')],{stdio:'ignore',env:{PATH:process.env.PATH,HOME:dir,CC_MARKOV_WATCH:manifest}});
+  const live=async()=>await(await fetch(url,{headers})).json();
+  await expect.poll(async()=>{try{return (await live()).editable_targets}catch{return false}}).toBe(true);
+  await page.goto(base+'/#/schedules');await page.reload();
+  const watch=page.locator('.schedule-row[data-kind=workflow]');
+  await watch.getByRole('button',{name:'Edit',exact:true}).click();
+  await expect(editor).toContainText('ssh_shell_exec');
+  await page.locator('#file-tabs').getByText(/targets.json/).first().click();
+  await expect(editor).toContainText('watch-0');
+  await editor.click();await page.keyboard.press('Control+a');
+  await page.keyboard.insertText(JSON.stringify(targets.slice(0,9),null,2));
+  await page.locator('#save-file').click();
+  await expect(page.locator('#save-file')).toBeDisabled();
+  await page.goto(base+'/#/schedules');
+  await watch.getByText('View workflow').click();
+  await view.getByText('Changes',{exact:true}).click();
+  await view.getByText('Review saved changes').click();
+  await expect(view.locator('.wd-minus')).toContainText('watch-9');
+  expect((await live()).targets).toHaveLength(10);
+  await view.screenshot({path:resolve('../.local/0292/Diff-'+width+'.png')});
+  await view.getByRole('button',{name:'Apply',exact:true}).click();
+  await expect(view).toHaveCount(0);
+  await expect(watch).toContainText('9 targets');
+  expect((await live()).targets).toHaveLength(9);
+  await watch.getByText('View workflow').click();
+  await view.getByText('Changes',{exact:true}).click();
+  await expect(view.locator('.wd-plus')).toContainText('watch-9');
+  await view.getByText('Roll back to previous list').click();
+  await expect(view).toHaveCount(0);
+  await expect(watch).toContainText('10 targets');
+  expect((await live()).pins).toEqual(source.pins);
  }finally{
   if(backend.exitCode===null){const done=new Promise<void>(r=>backend.once('exit',()=>r()));backend.kill('SIGTERM');await done;}
   rmSync(dir,{recursive:true,force:true});

@@ -1053,13 +1053,13 @@ button:disabled { opacity: .5; cursor: default; }
 .notification-sound-controls p { font-size:12px; }
 
 /* Assistant code shares the editor palette; theme changes need no reparsing. */
-.agent-markdown pre .chat-token-keyword { color:var(--cc-magenta); }
-.agent-markdown pre .chat-token-string { color:var(--cc-green); }
-.agent-markdown pre .chat-token-number { color:var(--cc-orange); }
-.agent-markdown pre .chat-token-type { color:var(--cc-yellow); }
-.agent-markdown pre .chat-token-property { color:var(--cc-blue); }
-.agent-markdown pre .chat-token-comment { color:var(--cc-muted);font-style:italic; }
-.agent-markdown pre .chat-token-invalid { color:var(--cc-red); }
+:is(.agent-markdown,.wd-body) pre .chat-token-keyword { color:var(--cc-magenta); }
+:is(.agent-markdown,.wd-body) pre .chat-token-string { color:var(--cc-green); }
+:is(.agent-markdown,.wd-body) pre .chat-token-number { color:var(--cc-orange); }
+:is(.agent-markdown,.wd-body) pre .chat-token-type { color:var(--cc-yellow); }
+:is(.agent-markdown,.wd-body) pre .chat-token-property { color:var(--cc-blue); }
+:is(.agent-markdown,.wd-body) pre .chat-token-comment { color:var(--cc-muted);font-style:italic; }
+:is(.agent-markdown,.wd-body) pre .chat-token-invalid { color:var(--cc-red); }
 
 .agent-message .agent-markdown .chat-file-link { display:inline;padding:0;min-height:0;border:0;background:transparent;color:var(--cc-blue);font:inherit;text-align:inherit;text-decoration:underline;text-underline-offset:3px;cursor:pointer;overflow-wrap:anywhere; }
 .agent-message .agent-markdown .chat-file-link:focus-visible { outline:2px solid var(--cc-blue);outline-offset:3px; }

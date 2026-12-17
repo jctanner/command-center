@@ -8,6 +8,7 @@ Read [AGENTS.md](AGENTS.md) and the [work ledger](docs/work-ledger.md) before st
 - [Milestone 0001: maintainable project records](docs/milestones/0001-maintainable-project-records.md) — complete.
 
 ## Active work
+- [Task 0292: Watch-list revisions](docs/tasks/done/0292-watch-list.md) — live, verified.
 - [Task 0291: Workflow inspection](docs/tasks/done/0291-workflow-view.md) — live, verified.
 - [Task 0290: Schedules scrolling](docs/tasks/done/0290-schedule-scroll.md) — live, verified.
 - [Task 0289: Release outbox and wake fixes](docs/tasks/done/0289-release-outbox-wakes.md) — live, verified.

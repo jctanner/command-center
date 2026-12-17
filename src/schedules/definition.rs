@@ -37,12 +37,15 @@ impl Policy {
             "host":self.host,"targets":self.targets,"pins":self.pins(),"files":files}),
         )
     }
-    fn drafts(&self, home: &FsPath) -> Checked<PathBuf> {
-        let folder = home.join(format!(
+    fn folder(&self, home: &FsPath) -> PathBuf {
+        home.join(format!(
             "cc-workflow-draft-{}-{}",
             self.id,
             &hash(self.pins().to_string())[..16]
-        ));
+        ))
+    }
+    pub(super) fn drafts(&self, home: &FsPath) -> Checked<PathBuf> {
+        let folder = self.folder(home);
         if let Err(e) = fs::DirBuilder::new().mode(0o700).create(&folder) {
             ensure!(e.kind() == std::io::ErrorKind::AlreadyExists);
         }
@@ -90,9 +93,18 @@ async fn current(
         })
         .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "Workflow unavailable".into()))?
         .clone();
-    let cfg = s.board.with(move |c| read_schedule(c, &id)).await?;
-    let view = p.definition(&cfg)?;
-    Ok((p, view))
+    s.board
+        .with(move |c| {
+            let cfg = read_schedule(c, &id)?;
+            let (effective, previous) = active(c, &p)?;
+            let mut view = effective.definition(&cfg)?;
+            view["previous"] = previous
+                .map(|t| json!({"targets":t,"sha256":hash(json!(t).to_string())}))
+                .unwrap_or(Value::Null);
+            view["editable_targets"] = json!(p.fallback.is_some());
+            Ok((Arc::new(effective), view))
+        })
+        .await
 }
 
 pub(crate) async fn view(
@@ -137,6 +149,213 @@ pub(crate) async fn edit(
         [("Cache-Control", "no-store")],
         Json(json!({"host":local.id,"connection":local.connection_revision,"folder":folder})),
     ))
+}
+
+// Operator changes to the approved list supersede saved selections. A new
+// binary or a new timer slot alone must not reset the list.
+pub(super) fn scope(p: &Policy) -> String {
+    hash(json!([p.endpoint, p.host, p.fallback, p.targets, p.known]).to_string())
+}
+
+fn select(p: &Policy, list: Vec<Target>) -> Result<Policy, ApiError> {
+    let mut next = p.clone();
+    for t in &list {
+        if !p
+            .targets
+            .iter()
+            .any(|a| a.repo == t.repo && a.number == t.number && a.target == t.target)
+        {
+            return Err(bad(
+                "Use only approved target IDs with their original repository and PR number.",
+            ));
+        }
+    }
+    next.targets = list;
+    next.known.retain(|k, _| {
+        next.targets.iter().any(|t| {
+            t.target == *k
+                && p.targets
+                    .iter()
+                    .any(|a| a.target == *k && a.ticket == t.ticket)
+        })
+    });
+    next.validate().map_err(|_| {
+        bad("Use 1–12 unique targets, unique pull requests and positive CC ticket numbers.")
+    })?;
+    Ok(next)
+}
+
+pub(super) fn active(
+    c: &Connection,
+    p: &Policy,
+) -> Result<(Policy, Option<Vec<Target>>), ApiError> {
+    let row: Option<(String, String)> = c
+        .query_row(
+            "SELECT active,previous FROM workflow_lists WHERE schedule=? AND policy=?",
+            params![p.id.to_string(), scope(p)],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .map_err(db)?;
+    match row {
+        Some((data, prev)) => Ok((
+            select(p, decode(data)?)?,
+            Some(select(p, decode(prev)?)?.targets),
+        )),
+        None => Ok((p.clone(), None)),
+    }
+}
+
+fn saved(p: &Policy, home: &FsPath) -> Result<Vec<Target>, ApiError> {
+    let dir = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_DIRECTORY)
+        .open(p.folder(home))
+        .map_err(|_| bad("Choose Edit first, then save targets.json in Files."))?;
+    use std::os::fd::AsRawFd;
+    let invalid = || bad("Expected a private, regular targets.json draft up to 16 KiB.");
+    let dm = dir.metadata().map_err(|_| invalid())?;
+    if dm.uid() != unsafe { libc::geteuid() } || dm.mode() & 0o077 != 0 {
+        return Err(invalid());
+    }
+    let f = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(format!("/proc/self/fd/{}/targets.json", dir.as_raw_fd()))
+        .map_err(|_| invalid())?;
+    let m = f.metadata().map_err(|_| invalid())?;
+    if !m.is_file()
+        || m.nlink() != 1
+        || m.uid() != dm.uid()
+        || m.mode() & 0o077 != 0
+        || m.len() > 16384
+    {
+        return Err(invalid());
+    }
+    let mut bytes = Vec::new();
+    f.take(16385)
+        .read_to_end(&mut bytes)
+        .map_err(|_| invalid())?;
+    if bytes.len() > 16384 {
+        return Err(invalid());
+    }
+    serde_json::from_slice(&bytes).map_err(|e|bad(&format!("Invalid targets.json at line {}, column {}. Expected an array of target, repo, number and ticket objects.",e.line(),e.column())))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case", tag = "action", deny_unknown_fields)]
+pub(crate) enum Change {
+    Preview { revision: i64 },
+    Apply { revision: i64, sha256: String },
+    Rollback { revision: i64, sha256: String },
+}
+
+pub(super) fn change(
+    c: &mut Connection,
+    p: &Policy,
+    home: &FsPath,
+    action: Change,
+) -> Result<Value, ApiError> {
+    let tx = c.transaction().map_err(db)?;
+    let id = p.id.to_string();
+    let mut cfg = read_schedule(&tx, &id)?;
+    let (current, previous) = active(&tx, p)?;
+    current.definition(&cfg)?;
+    let (rev, expected, rollback) = match action {
+        Change::Preview { revision } => (revision, None, false),
+        Change::Apply { revision, sha256 } => (revision, Some(sha256), false),
+        Change::Rollback { revision, sha256 } => (revision, Some(sha256), true),
+    };
+    if cfg.revision != rev || cfg.retired || !cfg.fields.enabled {
+        return Err(conflict(
+            "Schedule changed. Refresh Schedules and review again.",
+        ));
+    }
+    hourly::fallback(&tx, p)?;
+    let next = select(
+        p,
+        if rollback {
+            previous.ok_or_else(|| conflict("No previous list"))?
+        } else {
+            saved(&current, home)?
+        },
+    )?;
+    let pins = next.pins();
+    let Some(expected) = expected else {
+        return Ok(json!({"targets":next.targets,"sha256":pins["targets_sha256"]}));
+    };
+    if pins["targets_sha256"] != expected || pins == current.pins() {
+        return Err(conflict(
+            "Watch list unchanged or draft changed. Review again.",
+        ));
+    }
+    if tx
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM schedule_runs WHERE id=? AND phase='claimed')",
+            [&id],
+            |r| r.get::<_, bool>(0),
+        )
+        .map_err(db)?
+    {
+        return Err(conflict(
+            "Wait for the current run to finish, then review again.",
+        ));
+    }
+    let Some(Execution::Workflow {
+        sources, targets, ..
+    }) = &cfg.fields.execution
+    else {
+        return Err(conflict("Not a workflow"));
+    };
+    let execution = next.schedule().fields.execution;
+    hourly::prune(&tx, &id, sources, targets, &execution)?;
+    cfg.fields.execution = execution;
+    cfg.revision += 1;
+    tx.execute(
+        "INSERT OR REPLACE INTO workflow_lists(schedule,policy,active,previous) VALUES(?,?,?,?)",
+        params![
+            id,
+            scope(p),
+            checked(&next.targets)?,
+            checked(&current.targets)?
+        ],
+    )
+    .map_err(db)?;
+    tx.execute(
+        "UPDATE schedules SET revision=?,data=? WHERE id=?",
+        params![cfg.revision, checked(&cfg)?, id],
+    )
+    .map_err(db)?;
+    tx.commit().map_err(db)?;
+    Ok(json!({"revision":cfg.revision,"sha256":pins["targets_sha256"]}))
+}
+
+pub(crate) async fn targets(
+    State(s): axum::extract::State<Arc<AppState>>,
+    Path(id): Path<String>,
+    h: axum::http::HeaderMap,
+    Json(body): Json<Change>,
+) -> Result<Json<Value>, ApiError> {
+    let p = s
+        .shadow
+        .clone()
+        .filter(|p| {
+            p.fallback.is_some()
+                && p.id.to_string() == id
+                && h.get("x-cc-workflow-view").and_then(|v| v.to_str().ok()) == Some("1")
+        })
+        .ok_or_else(|| conflict("Expected the configured hourly watch"))?;
+    s.board
+        .with(move |c| {
+            change(
+                c,
+                &p,
+                &std::env::home_dir().ok_or_else(|| bad("No local home"))?,
+                body,
+            )
+        })
+        .await
+        .map(Json)
 }
 
 #[cfg(test)]

@@ -6036,6 +6036,60 @@
                         ],
                         "additionalProperties": false
                       }
+                    },
+                    "previous": {
+                      "oneOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "targets": {
+                              "type": "array",
+                              "maxItems": 12,
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "target": {
+                                    "type": "string"
+                                  },
+                                  "repo": {
+                                    "type": "string"
+                                  },
+                                  "number": {
+                                    "type": "integer",
+                                    "minimum": 1
+                                  },
+                                  "ticket": {
+                                    "type": "integer",
+                                    "minimum": 1
+                                  }
+                                },
+                                "required": [
+                                  "target",
+                                  "repo",
+                                  "number",
+                                  "ticket"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
+                            "sha256": {
+                              "type": "string",
+                              "pattern": "^[a-f0-9]{64}$"
+                            }
+                          },
+                          "required": [
+                            "targets",
+                            "sha256"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "editable_targets": {
+                      "type": "boolean"
                     }
                   },
                   "required": [
@@ -6045,7 +6099,9 @@
                     "host",
                     "pins",
                     "files",
-                    "targets"
+                    "targets",
+                    "previous",
+                    "editable_targets"
                   ],
                   "additionalProperties": false
                 }
@@ -6119,6 +6175,187 @@
           },
           "409": {
             "description": "Schedule changed or private drafts unavailable"
+          }
+        }
+      }
+    },
+    "/schedules/{id}/workflow/targets": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        {
+          "name": "X-CC-Workflow-View",
+          "in": "header",
+          "required": true,
+          "schema": {
+            "const": "1"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "reviewWorkflowTargets",
+        "tags": [
+          "Schedules"
+        ],
+        "description": "Hourly watch only. Preview reads the saved private targets.json. Apply requires its validated digest. Rollback requires the previous digest from the workflow GET. Both writes check the revision and refuse active runs. No executable changes.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "const": "preview"
+                      },
+                      "revision": {
+                        "type": "integer",
+                        "minimum": 1
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "revision"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "const": "apply"
+                      },
+                      "revision": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "sha256": {
+                        "type": "string",
+                        "pattern": "^[a-f0-9]{64}$"
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "revision",
+                      "sha256"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "const": "rollback"
+                      },
+                      "revision": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "sha256": {
+                        "type": "string",
+                        "pattern": "^[a-f0-9]{64}$"
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "revision",
+                      "sha256"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Preview or committed revision",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "targets": {
+                          "type": "array",
+                          "maxItems": 12,
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "target": {
+                                "type": "string"
+                              },
+                              "repo": {
+                                "type": "string"
+                              },
+                              "number": {
+                                "type": "integer",
+                                "minimum": 1
+                              },
+                              "ticket": {
+                                "type": "integer",
+                                "minimum": 1
+                              }
+                            },
+                            "required": [
+                              "target",
+                              "repo",
+                              "number",
+                              "ticket"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "sha256": {
+                          "type": "string",
+                          "pattern": "^[a-f0-9]{64}$"
+                        }
+                      },
+                      "required": [
+                        "targets",
+                        "sha256"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "revision": {
+                          "type": "integer",
+                          "minimum": 1
+                        },
+                        "sha256": {
+                          "type": "string",
+                          "pattern": "^[a-f0-9]{64}$"
+                        }
+                      },
+                      "required": [
+                        "revision",
+                        "sha256"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid or unapproved target list"
+          },
+          "409": {
+            "description": "Stale revision, changed digest, busy or unavailable watch"
           }
         }
       }

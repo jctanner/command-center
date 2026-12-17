@@ -2,7 +2,7 @@
 //! must already be paused. This worker never changes or launches the fallback.
 use super::*;
 
-fn fallback(c: &Connection, p: &Policy) -> Result<Schedule, ApiError> {
+pub(super) fn fallback(c: &Connection, p: &Policy) -> Result<Schedule, ApiError> {
     let id = p
         .fallback
         .ok_or_else(|| bad("Missing fallback"))?
@@ -25,8 +25,49 @@ fn fallback(c: &Connection, p: &Policy) -> Result<Schedule, ApiError> {
     Ok(cfg)
 }
 
+pub(super) fn prune(
+    tx: &Connection,
+    id: &str,
+    sources: &BTreeMap<String, String>,
+    targets: &BTreeMap<String, u32>,
+    execution: &Option<Execution>,
+) -> Result<(), ApiError> {
+    let Execution::Workflow {
+        sources: new,
+        targets: owners,
+        ..
+    } = execution.as_ref().unwrap();
+    if let Some(raw) = tx
+        .query_row(
+            "SELECT data FROM workflow_baseline WHERE schedule=?",
+            [id],
+            |r| r.get::<_, String>(0),
+        )
+        .optional()
+        .map_err(db)?
+    {
+        let mut saved: BTreeMap<String, Baseline> = decode(raw)?;
+        saved.retain(|k, _| {
+            new.contains_key(k) && sources.get(k) == new.get(k) && targets.get(k) == owners.get(k)
+        });
+        tx.execute(
+            "UPDATE workflow_baseline SET data=? WHERE schedule=?",
+            params![checked(&saved)?, id],
+        )
+        .map_err(db)?;
+    }
+    Ok(())
+}
+
 fn register(c: &mut Connection, p: &Policy) -> Result<i64, ApiError> {
     let tx = c.transaction().map_err(db)?;
+    tx.execute(
+        "DELETE FROM workflow_lists WHERE schedule=? AND policy<>?",
+        params![p.id.to_string(), definition::scope(p)],
+    )
+    .map_err(db)?;
+    let (effective, _) = definition::active(&tx, p)?;
+    let p = &effective;
     let mut cfg = p.schedule();
     cfg.fields.title = fallback(&tx, p)?.fields.title;
     cfg.fields.timing = Timing::Cron {
@@ -53,33 +94,7 @@ fn register(c: &mut Connection, p: &Policy) -> Result<i64, ApiError> {
         if fallback != p.fallback || cfg.endpoint != old.endpoint || old.retired {
             return Err(conflict("Watch identity changed"));
         }
-        // Carry forward observations only for exact, unchanged bindings.
-        let Execution::Workflow {
-            sources: new,
-            targets: owners,
-            ..
-        } = cfg.fields.execution.as_ref().unwrap();
-        if let Some(raw) = tx
-            .query_row(
-                "SELECT data FROM workflow_baseline WHERE schedule=?",
-                [&cfg.id],
-                |r| r.get::<_, String>(0),
-            )
-            .optional()
-            .map_err(db)?
-        {
-            let mut saved: BTreeMap<String, Baseline> = decode(raw)?;
-            saved.retain(|k, _| {
-                new.contains_key(k)
-                    && sources.get(k) == new.get(k)
-                    && targets.get(k) == owners.get(k)
-            });
-            tx.execute(
-                "UPDATE workflow_baseline SET data=? WHERE schedule=?",
-                params![checked(&saved)?, cfg.id],
-            )
-            .map_err(db)?;
-        }
+        prune(&tx, &cfg.id, &sources, &targets, &cfg.fields.execution)?;
         cfg.revision = old.revision + 1;
     }
     let last: Option<i64> = tx
@@ -144,7 +159,14 @@ pub(super) async fn worker(s: Arc<AppState>, p: Arc<Policy>) {
         });
         let policy = slot.clone();
         let at = now();
-        let Ok(claim) = s.board.with(move |c| claim_hour(c, &policy, at)).await else {
+        let Ok((claim, slot)) = s
+            .board
+            .with(move |c| {
+                let (effective, _) = definition::active(c, &policy)?;
+                Ok((claim_hour(c, &effective, at)?, Arc::new(effective)))
+            })
+            .await
+        else {
             tracing::warn!("Markov watch stopped. Check slot and fallback.");
             return;
         };
@@ -267,5 +289,61 @@ mod tests {
             )
             .unwrap();
         assert_eq!(count, 2);
+    }
+    #[test]
+    fn hourly_selection_is_guarded_persistent_and_receipted() {
+        use definition::{Change::*, change};
+        let (mut db, mut p) = fixture();
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        p.targets.push(Target {
+            target: "beta".into(),
+            number: 11,
+            ..p.targets[0].clone()
+        });
+        register(&mut db, &p).unwrap();
+        let draft = p.drafts(home).unwrap().join("targets.json");
+        let preview = || Preview { revision: 1 };
+        let original = p.pins();
+        for invalid in [
+            json!([]),
+            json!([p.targets[0], p.targets[0]]),
+            json!([{"target":"alpha","repo":"sample/repo","ticket":1,"number":99}]),
+            json!([{"target":"alpha","repo":"other/repo","ticket":1,"number":10}]),
+            json!([{"target":"alpha","repo":"sample/repo","ticket":1,"number":10,"command":"extra"}]),
+        ] {
+            fs::write(&draft, invalid.to_string()).unwrap();
+            assert!(change(&mut db, &p, home, preview()).is_err());
+        }
+        let write = |i: usize| fs::write(&draft, json!([p.targets[i]]).to_string()).unwrap();
+        write(0);
+        let result = change(&mut db, &p, home, preview()).unwrap();
+        let apply = || Apply {
+            revision: 1,
+            sha256: result["sha256"].as_str().unwrap().into(),
+        };
+        write(1);
+        assert!(change(&mut db, &p, home, apply()).is_err());
+        write(0);
+        change(&mut db, &p, home, apply()).unwrap();
+        assert!(change(&mut db, &p, home, apply()).is_err());
+        recover(&mut db).unwrap();
+        assert_eq!(register(&mut db, &p).unwrap(), p.slot);
+        let (active, _) = definition::active(&db, &p).unwrap();
+        assert_eq!(active.targets.len(), 1);
+        let run = claim_hour(&mut db, &active, p.slot).unwrap().unwrap();
+        assert_eq!(
+            run.workflow.unwrap().pins.unwrap()["targets_sha256"],
+            result["sha256"]
+        );
+        let rollback = || Rollback {
+            revision: 3,
+            sha256: original["targets_sha256"].as_str().unwrap().into(),
+        };
+        assert!(change(&mut db, &p, home, rollback()).is_err());
+        db.execute("UPDATE schedule_runs SET phase='finished'", [])
+            .unwrap();
+        change(&mut db, &p, home, rollback()).unwrap();
+        assert_eq!(definition::active(&db, &p).unwrap().0.pins(), original);
     }
 }

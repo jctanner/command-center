@@ -1,9 +1,10 @@
+import {highlightChatCode} from './chat-code';
 import {chain} from './workflow-runs';
 import './workflow-definition.css';
 
 type Pins={markov_revision:string;binary_sha256:string;sources:Record<string,string>;targets_sha256:string};
 type Definition={profile:string;version:number;revision:number;host:string;pins:Pins;files:Record<string,string>;
- targets:{repo:string;number:number;ticket:number}[]};
+ targets:Target[];previous:List|null;editable_targets:boolean};
 export type DraftLocation={host:string;connection:string;folder:string};
 const node=<K extends keyof HTMLElementTagNameMap>(tag:K,text='',cls='')=>{
  const n=document.createElement(tag);n.textContent=text;if(cls)n.className=cls;return n;
@@ -22,7 +23,58 @@ export async function workflowRequest<T>(id:string,revision?:number):Promise<T>{
  return data;
 }
 
-export function inspectWorkflow(item:{id:string;revision:number;host:string;title:string},host:string,edit:()=>void){
+type Target={target:string;repo:string;number:number;ticket:number};
+type List={targets:Target[];sha256:string};
+const format=(t:Target)=>JSON.stringify({target:t.target,repo:t.repo,number:t.number,ticket:t.ticket});
+function diff(from:Target[],to:Target[]){
+ const panel=node('div','','wd-diff');
+ const rows=(list:Target[],other:Target[],add:boolean)=>{
+  for(const t of list){
+   if(other.some(v=>format(v)===format(t)))continue;
+   const row=node('div','',add?'wd-plus':'wd-minus');
+   row.append(node('b',add?'+':'−'),node('span',t.repo+' #'+t.number),node('code',t.target),node('strong','CC-'+t.ticket));
+   panel.append(row);
+  }
+ };
+ rows(from,to,false);rows(to,from,true);
+ if(!panel.childElementCount)panel.append(node('p','Only target order changes.'));
+ return panel;
+}
+function reviews(d:Definition,id:string,changed:(revision:number)=>void){
+ const root=node('section','','wd-review'),preview=node('div'),status=node('p','','wd-note');
+ status.setAttribute('role','status');
+ let busy=false;
+ async function request(action:'preview'|'apply'|'rollback',sha256?:string){
+  if(busy)return;
+  busy=true;
+  preview.replaceChildren();status.textContent=action==='preview'?'Validating saved draft…':'Updating watch list…';
+  try{
+   const res=await fetch('/api/v1/schedules/'+encodeURIComponent(id)+'/workflow/targets',{
+    method:'POST',headers:{'X-CC-Workflow-View':'1','Content-Type':'application/json'},
+    body:JSON.stringify({action,revision:d.revision,sha256}),signal:AbortSignal.timeout(10000)
+   });
+   const data=await res.json();
+   if(!res.ok)throw Error(data.error||'Refresh Schedules and review again.');
+   if(action!=='preview'){changed(data.revision);return;}
+   if(data.sha256===d.pins.targets_sha256){status.textContent='Saved targets match the live list.';return;}
+   status.textContent='Saved targets.json · '+d.targets.length+' → '+data.targets.length+' PRs. Applies at the next slot. Steps stay pinned.';
+   const apply=button('Apply',()=>void request('apply',data.sha256));apply.className='schedule-primary';
+   preview.append(diff(d.targets,data.targets),apply);
+  }catch(e){status.textContent=String(e)+(action==='preview'?'':' Refresh and check the live version before trying again.');}
+  finally{busy=false;}
+ }
+ root.append(node('h3','Watch list · revision '+d.revision),
+  node('p','Save targets.json in Files, then review it here. Keep each approved target ID with its original repository and PR.','wd-note'),
+  button('Review saved changes',()=>void request('preview')),status,preview);
+ if(d.previous){
+  const previous=d.previous;
+  root.append(node('h3','Rollback preview · previous watch list'),diff(d.targets,previous.targets),
+    button('Roll back to previous list',()=>void request('rollback',previous.sha256)));
+ }
+ return root;
+}
+
+export function inspectWorkflow(item:{id:string;revision:number;host:string;title:string},host:string,edit:()=>void,updated:(revision:number)=>void){
  const dialog=node('dialog','','workflow-definition');
  dialog.setAttribute('aria-label','Workflow definition');
  const top=node('div','','wd-header'),title=node('div'),close=button('Close',()=>dialog.close());
@@ -68,14 +120,20 @@ export function inspectWorkflow(item:{id:string;revision:number;host:string;titl
     }
     pins.append(node('p','SHA-256 for the pinned CLI, bundled files and target list.','wd-note'));
     targets.append(pins);grid.append(steps,targets);body.append(grid);
+   }else if(name==='Changes'){
+    body.append(reviews(d,item.id,revision=>{dialog.close();updated(revision);}));
    }else{
-    body.append(node('p',name==='watch.yaml'?'Raw template. CC fills in the SSH destination, targets and time slot at dispatch.':'Bundled Python source · read only','wd-note'),node('pre',d.files[name]));
+    const lang=name.endsWith('.py')?'python':name.endsWith('.json')?'json':'yaml';
+    const pre=node('pre'),code=node('code',lang==='json'?JSON.stringify(d.targets,null,2):d.files[name],'language-'+lang);
+    pre.append(code);
+    body.append(node('p',name==='watch.yaml'?'Raw template. CC fills in the SSH destination, targets and time slot at dispatch.':lang==='json'?'Live targets · read only':'Bundled Python source · read only','wd-note'),pre);
+    highlightChatCode(body);
    }
    content.scrollTop=0;
   };
-  for(const name of ['Overview','watch.yaml','read.py','assemble.py'])nav.append(button(name,()=>select(name)));
+  for(const name of ['Overview',...(d.editable_targets?['Changes']:[]),'watch.yaml','targets.json','read.py','assemble.py'])nav.append(button(name,()=>select(name)));
   const bar=node('div','','wd-meta');
-  bar.append(node('strong',d.profile+' v'+d.version),node('span','Markov '+d.pins.markov_revision.slice(0,7)),node('span','Read only'),button('Edit draft',()=>{dialog.close();edit();}));
+  bar.append(node('strong',d.profile+' v'+d.version),node('span','Markov '+d.pins.markov_revision.slice(0,7)),node('span','Steps pinned'),button('Edit draft',()=>{dialog.close();edit();}));
   content.replaceChildren(nav,body);dialog.insertBefore(bar,content);select('Overview');
  }).catch(e=>{content.textContent=String(e);});
 }

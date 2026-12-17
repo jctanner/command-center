@@ -38,3 +38,15 @@
  .wd-nav {gap:4px}
  .wd-meta {font-size:12px}
 }
+.wd-review {max-width:780px;margin:auto}
+.wd-review h3 {margin:18px 0 6px}
+.wd-diff {margin:10px 0;border:1px solid var(--cc-border);border-radius:8px;overflow:hidden}
+.wd-diff div {display:grid;grid-template-columns:1em 1fr auto auto;align-items:center;gap:12px;padding:10px}
+.wd-diff code {color:var(--cc-text)}
+.wd-plus {color:var(--cc-green);background:color-mix(in srgb,var(--cc-green) 10%,transparent)}
+.wd-minus {color:var(--cc-red);background:color-mix(in srgb,var(--cc-red) 10%,transparent)}
+@media(max-width:600px){
+ .wd-diff div {grid-template-columns:1em minmax(0,1fr) auto;gap:4px}
+ .wd-diff code {grid-column:2}
+ .wd-diff strong {grid-area:1/3}
+}

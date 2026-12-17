@@ -22,6 +22,7 @@ pub use workflow::replay_pr_watch;
 
 pub(crate) fn init(c: &Connection) -> rusqlite::Result<()> {
     c.execute_batch("CREATE TABLE IF NOT EXISTS schedules(id TEXT PRIMARY KEY, revision INTEGER NOT NULL, next_at INTEGER, data TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS workflow_lists(schedule TEXT PRIMARY KEY, policy TEXT NOT NULL, active TEXT NOT NULL, previous TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS workflow_baseline(schedule TEXT PRIMARY KEY, slot INTEGER NOT NULL, data TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS workflow_console(schedule TEXT PRIMARY KEY, run TEXT UNIQUE NOT NULL, output TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS schedule_runs(id TEXT NOT NULL, due INTEGER NOT NULL, phase TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY(id,due));
@@ -36,6 +37,10 @@ pub(crate) fn routes() -> Router<Arc<AppState>> {
         .route(
             "/api/v1/schedules/{id}/workflow",
             get(shadow::definition::view).post(shadow::definition::edit),
+        )
+        .route(
+            "/api/v1/schedules/{id}/workflow/targets",
+            post(shadow::definition::targets),
         )
         .route("/api/v1/schedules/{id}/runs", get(history).post(run_now))
         .route("/api/v1/schedules/{id}/runs/{run_id}", get(manual_receipt))
