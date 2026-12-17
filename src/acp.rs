@@ -668,7 +668,7 @@ pub(crate) async fn enrich(
     let conversation = value["session_id"]
         .as_str()
         .map(|id| format!("acp:{broker}:{id}"));
-    let reply=conversation.as_ref().and_then(|id|serde_json::from_value::<crate::attention::Reply>(json!({"conversation":id,"version":format!("acp-v1:{raw}"),"cursor":value["reply_cursor"],"position":value["reply_position"].as_u64().unwrap_or(0)})).ok());
+    let reply=conversation.as_ref().and_then(|id|serde_json::from_value::<crate::attention::Reply>(json!({"_preview":value["_preview"],"conversation":id,"version":format!("acp-v1:{raw}"),"cursor":value["reply_cursor"],"position":value["reply_position"].as_u64().unwrap_or(0)})).ok());
     let read = state
         .attention
         .observe(
@@ -708,6 +708,7 @@ pub(crate) async fn enrich(
     if let Some(fields) = result.as_object_mut() {
         fields.remove("_signals");
         fields.remove("_reply_turn");
+        fields.remove("_preview");
     }
     result["activity"] = serde_json::to_value(activity).unwrap();
     result["read_state"] = serde_json::to_value(read).unwrap();

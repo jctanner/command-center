@@ -1,4 +1,5 @@
 //! Opt-in wake policy. Only the fixed review notice crosses into agent input.
+mod routing;
 mod stalls;
 use crate::{ApiError, AppState, agents, queue};
 use axum::{
@@ -7,6 +8,7 @@ use axum::{
     http::StatusCode,
     routing::{get, post},
 };
+pub(crate) use routing::Preview;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -42,6 +44,15 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
  CREATE TRIGGER IF NOT EXISTS wake_origin_bound AFTER INSERT ON wake_origins BEGIN
  DELETE FROM wake_origins WHERE seq<=NEW.seq-4096; END;
  CREATE TABLE IF NOT EXISTS wake_inbox(seq INTEGER PRIMARY KEY,source TEXT UNIQUE,kind TEXT,at INTEGER,details TEXT,batch TEXT,ack INTEGER);
+ CREATE TABLE IF NOT EXISTS wake_observation(id INTEGER PRIMARY KEY, started INTEGER NOT NULL, review_batch TEXT);
+ CREATE TRIGGER IF NOT EXISTS wake_observation_start AFTER INSERT ON wake_inbox
+ WHEN NEW.kind='worker.reply' AND json_extract(NEW.details,'$.packet.would_route') IS NOT NULL BEGIN
+ INSERT OR IGNORE INTO wake_observation VALUES(1,NEW.at,NULL);
+ END;
+ CREATE TRIGGER IF NOT EXISTS wake_drop_excerpt AFTER UPDATE OF ack ON wake_inbox
+ WHEN NEW.ack IS NOT NULL AND NEW.kind='worker.reply' BEGIN
+ UPDATE wake_inbox SET details=json_remove(details,'$.packet.untrusted_excerpt') WHERE seq=NEW.seq;
+ END;
  CREATE INDEX IF NOT EXISTS wake_batch ON wake_inbox(batch,seq); CREATE INDEX IF NOT EXISTS wake_pending ON wake_inbox(ack,batch,seq);
  CREATE TABLE IF NOT EXISTS wake_audit(id TEXT PRIMARY KEY,at INTEGER,target TEXT,status TEXT,n INTEGER);
  CREATE INDEX IF NOT EXISTS wake_status ON wake_audit(status);
@@ -136,6 +147,7 @@ pub(crate) async fn annotate_acp(
 pub fn routes() -> Router<Arc<AppState>> {
     Router::new()
         .route("/api/v1/command/wakes", get(status).post(control))
+        .route("/api/v1/command/wakes/routing", get(routing::report))
         .route("/api/v1/command/wakes/targets", get(targets))
         .route("/api/v1/command/completions", post(report))
 }
@@ -164,6 +176,8 @@ pub(crate) struct Live {
     cursor: Option<String>,
     #[serde(skip)]
     scope: String,
+    #[serde(skip)]
+    preview: Option<Preview>,
     #[serde(skip)]
     interrupted: Option<String>,
     #[serde(skip)]
@@ -213,6 +227,7 @@ impl Live {
             approval: None,
             cursor: attention.reply_cursor.clone(),
             scope: format!("{}/{}", attention.key, attention.instance),
+            preview: attention.preview.clone(),
             interrupted: attention.interrupted.clone(),
             input: attention.reply_input.clone(),
             turn: None,
@@ -537,12 +552,13 @@ fn observe(c: &Connection, p: &mut Policy, live: &[Live], time: u64) -> Result<(
             continue;
         }
         w.scheduled_launch = scheduled;
+        let origin = reply_origin(c, owner, worker).unwrap_or("unknown");
         event(
             c,
             owner,
             &format!("reply/{}/{}", w.worker.key, cursor),
             "worker.reply",
-            json!({"worker":w.worker,"reply_cursor":cursor,"reply_origin":reply_origin(c,owner,worker).unwrap_or("unknown"),"schedule_id":worker.schedule.as_ref().map(|g|&g.id),"scheduled_launch":worker.schedule.as_ref().map(|g|&g.launch)}),
+            json!({"worker":w.worker,"reply_cursor":cursor,"reply_origin":origin,"packet":routing::packet(worker,origin),"schedule_id":worker.schedule.as_ref().map(|g|&g.id),"scheduled_launch":worker.schedule.as_ref().map(|g|&g.launch)}),
             time,
         )?;
         w.cursor = Some(cursor.clone());
@@ -639,8 +655,17 @@ fn read(c: &Connection) -> Result<Value> {
         p.reason = "Hourly cap reached".into();
     }
     let warning = decision_warning(c, &p, now())?;
+    let review_batch = c
+        .query_row(
+            "SELECT review_batch FROM wake_observation WHERE id=1",
+            [],
+            |r| r.get::<_, Option<String>>(0),
+        )
+        .optional()
+        .map_err(db)?
+        .flatten();
     Ok(
-        json!({"decision_warning":warning,"policy":p,"pending":pending,"count":count,"last_wake":last,"history":history,
+        json!({"routing_review_batch":review_batch,"decision_warning":warning,"policy":p,"pending":pending,"count":count,"last_wake":last,"history":history,
         "hourly_cap":cap,"worker_attempts":schedule.attempts,"batch_seconds":BATCH,
         "worker_batch_seconds":p.worker_batch_seconds.unwrap_or(WORKER_BATCH),"cap_reached":schedule.capped,
         "next_wake_at":if p.paused {None} else {schedule.at}}),
@@ -1050,6 +1075,8 @@ fn claim(c: &Connection, time: u64, owner: &Binding) -> Result<(String, usize)> 
         return Err(conflict("No pending events."));
     }
     audit(c, &id, time, owner, "dispatching", n as u64)?;
+    // Attach the three-day report to one ordinary review. No synthetic wake.
+    c.execute("UPDATE wake_observation SET review_batch=? WHERE id=1 AND review_batch IS NULL AND started+259200<=?",params![id,time]).map_err(db)?;
     if decision {
         c.execute("INSERT INTO wake_decision_batches(id) VALUES(?)", [&id])
             .map_err(db)?;
@@ -1164,6 +1191,11 @@ async fn tick(
             .map_err(db)?;
             // Only proven pre-input deferrals may return to the pending pool.
             if outcome == "not_sent" {
+                tx.execute(
+                    "UPDATE wake_observation SET review_batch=NULL WHERE review_batch=?",
+                    [&id],
+                )
+                .map_err(db)?;
                 tx.execute("UPDATE wake_inbox SET batch=NULL WHERE batch=?", [&id])
                     .map_err(db)?;
             }
@@ -1516,6 +1548,62 @@ pub(crate) mod tests {
         live[1] = agent("Cut", "replacement");
         assert!(complete(&c, &r, &live, 121).is_err());
         assert!(!prompt("id", 2).contains("untrusted cut"));
+    }
+    #[test]
+    fn preview_never_suppresses_delivery_or_replays_excerpt_after_ack() {
+        let (c, mut live) = fixture();
+        let mut policy = policy(&c).unwrap();
+        let owner = &live[0].binding.clone();
+        let w = &mut live[1];
+        w.preview = Some(
+            serde_json::from_value(json!({"signal":"progress","untrusted_excerpt":"example"}))
+                .unwrap(),
+        );
+        assert_eq!(routing::packet(w, "human")["would_route"], "direct_chat");
+        assert_eq!(routing::packet(w, "coordinator")["would_route"], "digest");
+        assert_eq!(routing::packet(w, "unknown")["would_route"], "review");
+        w.preview = Some(serde_json::from_value(json!({"signal":"sensitive"})).unwrap());
+        assert_eq!(routing::packet(w, "human")["would_route"], "exception");
+        w.preview = Some(
+            serde_json::from_value(json!({"signal":"progress","untrusted_excerpt":"example"}))
+                .unwrap(),
+        );
+        w.acp = Some(json!({}));
+        w.turn = Some("turn".into());
+        c.execute("INSERT INTO wake_origins(kind,host,instance,proof) VALUES('acp','local','worker','turn')",[]).unwrap();
+        w.cursor = Some("new".into());
+        observe(&c, &mut policy, &live, 200).unwrap();
+        assert_eq!(
+            read(&c).unwrap()["pending"][0]["details"]["packet"]["untrusted_excerpt"],
+            "example"
+        );
+        let (id, n) = claim(&c, 300, owner).unwrap();
+        assert_eq!(n, 1);
+        assert!(!prompt(&id, n).contains("example"));
+        c.execute("UPDATE wake_audit SET status='submitted' WHERE id=?", [&id])
+            .unwrap();
+        apply(
+            &c,
+            Control::Ack {
+                batch: id.parse().unwrap(),
+                owner: owner.key.clone(),
+            },
+            &live,
+            301,
+        )
+        .unwrap();
+        let data: String = c
+            .query_row("SELECT details FROM wake_inbox", [], |r| r.get(0))
+            .unwrap();
+        assert!(!data.contains("example"));
+        c.execute("INSERT INTO command_events(at,transport,host,instance,message,phase,sender) VALUES(302,'native','local','worker','task','send',?)",[json!({"host":"local","instance":"coordinator"}).to_string()]).unwrap();
+        let report = routing::audit_view(&c).unwrap();
+        assert_eq!(report["events"][0]["would_route"], "direct_chat");
+        assert_eq!(report["events"][0]["nearby_actions"][0], "coordinator_send");
+        assert_eq!(report["review_at"], 259400);
+        answer(&c, "card", 1, 259401).unwrap();
+        let (next, _) = claim(&c, 259406, owner).unwrap();
+        assert_eq!(read(&c).unwrap()["routing_review_batch"], next);
     }
     #[test]
     fn answers_pass_an_unreviewed_worker_batch_and_ack_independently() {

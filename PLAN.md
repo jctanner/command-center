@@ -8,6 +8,7 @@ Read [AGENTS.md](AGENTS.md) and the [work ledger](docs/work-ledger.md) before st
 - [Milestone 0001: maintainable project records](docs/milestones/0001-maintainable-project-records.md) — complete.
 
 ## Active work
+- [Task 0295: Wake observation](docs/tasks/done/0295-wake-observation.md) — observe only.
 - [Task 0294: Wake reliability](docs/tasks/done/0294-wake-reliability.md) — tested.
 - [Task 0293: Launch card names](docs/tasks/done/0293-launch-card-names.md) — live, verified.
 - [Task 0292: Watch-list revisions](docs/tasks/done/0292-watch-list.md) — live, verified.

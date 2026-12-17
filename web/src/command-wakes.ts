@@ -146,7 +146,23 @@ export class CommandWakes {
    });
    this.body.append(dismiss,el('small','Review pending items before changing targets. Acknowledgements are independent of chat read status.'));
   }
-  this.body.append(el('h3','Wake history'));
+  const digest=el('details');
+  digest.append(el('summary','Routing preview · delivery unchanged'));
+  digest.ontoggle=async()=>{
+   if(!digest.open||digest.children.length>1)return;
+   const status=el('small','Checking comparison…');digest.append(status);
+   try{
+    const report=await get<{events:{worker:string;at:number;signal:string;would_route:string;nearby_actions:string[]}[]}>(url+'/routing');
+    const rows=report.events.filter(e=>['digest','direct_chat'].includes(e.would_route));
+    status.textContent=rows.length+' of '+report.events.length+' replies would move out of immediate review. Showing the latest 20. Nearby actions are possible follow-ups.';
+    for(const row of rows.slice(0,20)){
+     const entry=el('article');
+     entry.append(el('strong',row.worker+' · '+(row.would_route==='digest'?'Progress':'Direct chat')),el('small',stamp(row.at)+(row.nearby_actions.length?' · Check possible follow-up':'')));
+     digest.append(entry);
+    }
+   }catch{status.textContent='Routing comparison unavailable.'}
+  };
+  this.body.append(digest,el('h3','Wake history'));
   if(!s.history.length)this.body.append(el('small','No activity recorded.'));
   for(const entry of s.history){
    const row=el('article');

@@ -253,8 +253,15 @@ impl Transport {
         if request["action"] == "question_answer" {
             request["_question_code"] = serde_json::json!(include_str!("agent_questions.py"));
         }
-        self.helper_request(include_str!("agent_remote.py"), request)
-            .await
+        self.helper_request(
+            concat!(
+                include_str!("wake_preview.py"),
+                "\n",
+                include_str!("agent_remote.py")
+            ),
+            request,
+        )
+        .await
     }
     pub(crate) async fn attachment_request(
         &self,
@@ -311,8 +318,15 @@ impl Transport {
         if request["action"] == "launch" {
             request["_broker_code"] = serde_json::json!(include_str!("acp_broker.py"));
         }
-        self.helper_request(include_str!("acp_remote.py"), request)
-            .await
+        self.helper_request(
+            concat!(
+                include_str!("wake_preview.py"),
+                "\n",
+                include_str!("acp_remote.py")
+            ),
+            request,
+        )
+        .await
     }
     pub(crate) async fn acp_stream(
         &self,

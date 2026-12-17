@@ -1777,6 +1777,8 @@ def reply_observation(chosen, kind, known_version=None, page=None):
     result['_reply_input']=reply_input(chosen,info,page)
     latest = next((m for m in reversed(page['messages']) if m['role'] == 'assistant'), None)
     if latest:
+        if chosen.get('linked') and 'cc_wake_preview' in globals():
+            result['_preview']=cc_wake_preview(latest)
         result['position'] = int(latest['id'])
         result['cursor'] = hashlib.sha256(f"{info.st_dev}:{info.st_ino}:{latest['cursor']}".encode()).hexdigest()
     return result

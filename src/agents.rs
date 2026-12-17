@@ -188,6 +188,7 @@ pub(crate) async fn conversation(
     if let Some(reply) = value["reply"].as_object_mut() {
         reply.remove("_reply_input");
         reply.remove("_interrupted");
+        reply.remove("_preview");
     }
     if let Some(observation) = value
         .as_object_mut()

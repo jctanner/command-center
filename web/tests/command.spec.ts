@@ -1122,3 +1122,22 @@ test('delayed decision warning is visible outside the Wakes menu on desktop and 
   await page.keyboard.press('Escape');
  }
 });
+
+test('routing preview loads only on expansion and never changes policy',async({page})=>{
+ let reads=0,writes=0;
+ await page.route('**/api/v1/command/wakes',r=>{
+  if(r.request().method()!=='GET')writes++;
+  return r.fulfill({json:{policy:{owner:null,paused:false,workers:[]},count:0,pending:[],history:[]}});
+ });
+ await page.route('**/api/v1/command/wakes/routing',r=>{
+  reads++;
+  return r.fulfill({json:{events:[{worker:'Fixture',would_route:'digest',at:123,nearby_actions:['coordinator_send']}]}});
+ });
+ await page.goto(base+'/#/command');
+ await page.locator('.cmd-wake-toggle').click();
+ expect(reads).toBe(0);
+ await page.getByText('Routing preview · delivery unchanged').click();
+ await expect(page.getByText('Fixture · Progress')).toBeVisible();
+ await expect(page.getByText(/Check possible follow-up/)).toBeVisible();
+ expect(reads).toBe(1);expect(writes).toBe(0);
+});

@@ -364,6 +364,27 @@
         }
       }
     },
+    "/command/wakes/routing": {
+      "get": {
+        "operationId": "getWakeRoutingComparison",
+        "tags": ["Command"],
+        "summary": "Observe-only routing digest, latest 4096 classified worker replies. Nearby actions within five minutes or the next batch are hints, not proof.",
+        "responses": {"200":{"description":"No excerpts or changes to delivery","content":{"application/json":{"schema":{
+          "type":"object",
+          "properties":{
+            "mode":{"const":"observe_only"},
+            "since":{"type":["integer","null"]},
+            "review_at":{"type":["integer","null"]},
+            "events":{"type":"array","items":{"type":"object","properties":{
+              "seq":{"type":"integer"},"at":{"type":"integer"},"worker":{"type":"string"},
+              "batch":{"type":["string","null"]},"ack":{"type":["integer","null"]},"delivery":{"type":["string","null"]},
+              "signal":{"type":"string"},"origin":{"type":"string"},"would_route":{"type":"string"},
+              "nearby_actions":{"type":"array","items":{"type":"string"}}
+            }}}
+          }
+        }}}}}
+      }
+    },
     "/command/wakes/targets": {
       "get": {
         "operationId": "listWakeTargets",
@@ -11356,6 +11377,7 @@
             ],
             "description": "Earliest eligibility in Unix seconds before readiness checks. Null when paused, outstanding or empty."
           },
+          "routing_review_batch": {"type":["string","null"],"description":"Normal batch selected for the 72h review. Never generates a wake."},
           "decision_warning": {
             "type": ["string", "null"],
             "description": "Human-visible delivery delay or uncertainty for decision answers, independent of worker review."
@@ -11461,6 +11483,16 @@
                       "properties": {
                         "worker": {
                           "$ref": "#/components/schemas/WakeBinding"
+                        },
+                        "packet": {
+                          "type":"object",
+                          "properties":{
+                            "observed_state":{"const":"ready"},
+                            "signal":{"type":"string"},
+                            "would_route":{"enum":["direct_chat","digest","review","exception","batch_completion"]},
+                            "untrusted_excerpt":{"type":["string","null"],"maxLength":280},
+                            "clipped":{"type":"boolean"}
+                          }
                         },
                         "reply_origin": {
                           "enum": ["human", "coordinator", "schedule", "unknown"],

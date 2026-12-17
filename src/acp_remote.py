@@ -196,6 +196,8 @@ def decorate(value, request, path):
     replies=[m for m in value.get('messages',[])if m.get('role')=='assistant' and m.get('turn')in completed]
     value['_signals']=[dict(id=r.get('id'),state=r.get('state'),kind='prompt',answered=r.get('id') in turns and r.get('id') in completed)
                        for r in value.get('receipts',[]) if r.get('kind')=='prompt'][:64]
+    if replies and 'cc_wake_preview' in globals():
+        value['_preview']=cc_wake_preview(replies[-1])
     value['_reply_turn']=replies[-1]['turn'] if replies else None
     value['reply_cursor']=replies[-1]['id']if replies else None
     value['reply_position']=completed[replies[-1]['turn']]if replies else 0
@@ -349,7 +351,7 @@ def main(request):
             if len(out)>=64 or time.monotonic()-started>2:limited=True;break
             try:
                 value=call(dict(request,action='call',broker=item['broker'],_timeout=.4))
-                summary={k:value.get(k) for k in ('broker','instance','provider','path','state','session_id','target','wake_ready','_signals','_reply_turn','reply_cursor','reply_position','approval_cursor','sequence','usage','command_running','rate_limit')}
+                summary={k:value.get(k) for k in ('broker','instance','provider','path','state','session_id','target','wake_ready','_signals','_reply_turn','_preview','reply_cursor','reply_position','approval_cursor','sequence','usage','command_running','rate_limit')}
                 summary['runtime_seconds']=value.get('runtime_seconds')
                 summary['permission_title']=next((p.get('title')for p in value.get('permissions',[])if not p.get('expired')),None)
                 out.append(summary)
