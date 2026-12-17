@@ -57,7 +57,7 @@ if __name__ == '__main__':
     args = parser.parse_args()
     try:
         client = BoardClient(args.url)
-        result = comparison(client) if args.action == 'comparison' else run(client, str(args.batch), getattr(args, 'owner', None))
+        result = comparison(client) if args.command == 'comparison' else run(client, str(args.batch), getattr(args, 'owner', None))
         print(json.dumps(result, ensure_ascii=False))
     except (ReadError, KeyError, ValueError) as error:
         print('cc-wakes:', str(error).replace('ticket', 'wake'), file=sys.stderr)

@@ -39,3 +39,28 @@ class WakeTests(unittest.TestCase):
         self.assertEqual(review['flagged'], 1)
         self.assertEqual(review['examples'][0]['batch'], 'old')
         client.mutate.assert_not_called()
+
+    def test_cli_entry_point_dispatches_all_subcommands(self):
+        import contextlib
+        import io
+        import json
+        import runpy
+        import uuid
+        from unittest.mock import patch
+
+        script = str(Path(__file__).parents[1] / 'tools/cc_wakes.py')
+        batch = str(uuid.uuid4())
+        client = Mock()
+        client.get.side_effect = [
+            {'events': [], 'since': None, 'review_at': None},
+            *[{'policy': {'owner': {'key': 'bound'}, 'paused': False},
+               'pending': [{'batch': batch}]} for _ in range(2)]]
+        with patch('cc_board.BoardClient', return_value=client):
+            for args, field in [(['comparison'], 'mode'), (['review', batch], 'events'),
+                                (['ack', batch, '--owner', 'bound'], 'acknowledged')]:
+                stream = io.StringIO()
+                with patch.object(sys, 'argv', [script, *args]), contextlib.redirect_stdout(stream):
+                    runpy.run_path(script, run_name='__main__')
+                self.assertIn(field, json.loads(stream.getvalue()))
+        client.mutate.assert_called_once_with('POST', 'command/wakes',
+                                              {'action':'ack','batch':batch,'owner':'bound'})
