@@ -8,6 +8,7 @@ Read [AGENTS.md](AGENTS.md) and the [work ledger](docs/work-ledger.md) before st
 - [Milestone 0001: maintainable project records](docs/milestones/0001-maintainable-project-records.md) — complete.
 
 ## Active work
+- [Task 0316: CC-237 pi coordinator feasibility](docs/tasks/done/0316-pi-coordinator.md) complete. jtanner parked [Plan 0009](docs/plans/0009-pi-coordinator.md) on 2026-12-18.
 - [Task 0315: CC-236 compact allowance colors](docs/tasks/done/0315-compact-allowance.md) live.
 - [Task 0314: CC-235 Done ticket badges](docs/tasks/done/0314-done-badges.md) live.
 - [Task 0313: Split-screen capacity meters](docs/tasks/done/0313-split-meters.md) live.
