@@ -64,3 +64,29 @@ class WakeTests(unittest.TestCase):
                 self.assertIn(field, json.loads(stream.getvalue()))
         client.mutate.assert_called_once_with('POST', 'command/wakes',
                                               {'action':'ack','batch':batch,'owner':'bound'})
+
+    def test_packet_ack_checks_current_owner_and_exact_batch(self):
+        import hashlib
+        client = Mock()
+        client.get.return_value = {'policy': {'owner': {'key': 'owner'}, 'paused': False},
+                                   'pending': [{'batch': 'live'}]}
+        digest = hashlib.sha256(b'owner').hexdigest()
+        for batch, key in [('stale', digest), ('live', 'wrong')]:
+            with self.assertRaises(ReadError):
+                run(client, batch, owner_hash=key)
+        client.mutate.assert_not_called()
+        run(client, 'live', owner_hash=digest)
+        client.mutate.assert_called_once_with('POST', 'command/wakes',
+                                              {'action': 'ack', 'batch': 'live', 'owner': 'owner'})
+
+    def test_observation_keeps_mixed_batches_visible(self):
+        from cc_wakes import observations
+        client = Mock()
+        client.get.return_value = {'mode': 'observe_only', 'rule_version': 1, 'observations': [
+            {'would_suppress': True, 'reason': 'already_applied', 'batch': 'same'},
+            {'would_suppress': False, 'reason': 'protected', 'batch': 'same'}]}
+        result = observations(client)
+        self.assertEqual(result['mixed_batches'], 1)
+        self.assertEqual(len(result['events']), 1)
+        self.assertEqual(len(observations(client, True)['events']), 2)
+        client.mutate.assert_not_called()

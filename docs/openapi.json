@@ -375,6 +375,11 @@
             "mode":{"const":"observe_only"},
             "since":{"type":["integer","null"]},
             "review_at":{"type":["integer","null"]},
+            "rule_version":{"const":1},
+            "observations":{"type":"array","description":"Latest 4096 per-attempt event observations. Delivery unchanged. Proof is a digest of owner and event identity.","items":{"type":"object","properties":{
+              "seq":{"type":"integer"},"at":{"type":"integer"},"kind":{"type":"string"},"batch":{"type":"string"},"proof":{"type":"string"},
+              "would_suppress":{"type":"boolean"},"reason":{"enum":["already_applied","safe_direct_chat","protected"]},"delivery":{"type":["string","null"]}
+            }}},
             "events":{"type":"array","items":{"type":"object","properties":{
               "seq":{"type":"integer"},"at":{"type":"integer"},"worker":{"type":"string"},
               "batch":{"type":["string","null"]},"ack":{"type":["integer","null"]},"delivery":{"type":["string","null"]},

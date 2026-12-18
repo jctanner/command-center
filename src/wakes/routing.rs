@@ -80,6 +80,6 @@ pub(super) fn audit_view(c: &Connection) -> Result<Value> {
             "signal":r.get::<_,String>(6)?,"would_route":route,"delivery":r.get::<_,Option<String>>(9)?,"nearby_actions":flags}))
     }).map_err(db)?.collect::<rusqlite::Result<Vec<_>>>().map_err(db)?;
     Ok(
-        json!({"mode":"observe_only","since":start,"review_at":start.map(|t|t+72*3600),"events":rows}),
+        json!({"mode":"observe_only","since":start,"review_at":start.map(|t|t+72*3600),"events":rows,"rule_version":1,"observations":packet::observations(c)?}),
     )
 }

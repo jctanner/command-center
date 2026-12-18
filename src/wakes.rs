@@ -1,4 +1,5 @@
-//! Opt-in wake policy. Only the fixed review notice crosses into agent input.
+//! Opt-in wake policy. Dispatch bounded, untrusted review packets.
+mod packet;
 mod routing;
 mod stalls;
 use crate::{ApiError, AppState, agents, queue};
@@ -39,6 +40,7 @@ const WORKER_BATCH: u64 = 90;
 const DECISION_MAX_WAIT: u64 = 15;
 const BATCH: u64 = 5;
 pub fn init(c: &Connection) -> rusqlite::Result<()> {
+    packet::init(c)?;
     c.execute_batch("CREATE TABLE IF NOT EXISTS wake_policy(id INTEGER PRIMARY KEY,data TEXT);
  CREATE TABLE IF NOT EXISTS wake_origins(seq INTEGER PRIMARY KEY, kind TEXT, host TEXT, instance TEXT, proof TEXT, UNIQUE(kind,host,instance,proof));
  CREATE TRIGGER IF NOT EXISTS wake_origin_bound AFTER INSERT ON wake_origins BEGIN
@@ -160,7 +162,7 @@ struct Binding {
     conversation: String,
     pane: String,
 }
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 pub(crate) struct Live {
     #[serde(skip)]
     pub(crate) schedule: Option<crate::schedules::RunGroup>,
@@ -1231,22 +1233,23 @@ async fn tick(
             watchdog.lock().map_err(db)?.scan(&tx, &p, &live, time)?;
             let owner = p.owner.as_ref().ok_or_else(|| conflict("No coordinator"))?;
             let selected = live
-                .into_iter()
+                .iter()
                 .find(|v| v.binding.key == owner.key && v.coordinator);
             let reason = match due(&tx, time)? {
                 Err(reason) => reason,
                 Ok(_) => match selected {
                     None => "Original coordinator unavailable or changed",
-                    Some(ref v) if !v.supported => "Coordinator requires an idle-only transport",
-                    Some(ref v)
+                    Some(v) if !v.supported => "Coordinator requires an idle-only transport",
+                    Some(v)
                         if !v.ready || v.acp.as_ref().is_some_and(|a| a["wake_ready"] != true) =>
                     {
                         "Waiting for the coordinator to be idle and Ready"
                     }
                     Some(v) => {
                         let (id, n) = claim(&tx, time, owner)?;
+                        let text = packet::build(&tx, owner, &id, n, time, &live)?;
                         tx.commit().map_err(db)?;
-                        return Ok(Some((v, id, n)));
+                        return Ok(Some((v.clone(), id, text)));
                     }
                 },
             };
@@ -1258,10 +1261,9 @@ async fn tick(
             Ok(None)
         })
         .await?;
-    let Some((v, id, n)) = attempt else {
+    let Some((v, id, text)) = attempt else {
         return Ok(());
     };
-    let text = prompt(&id, n);
     let outcome = deliver(s, &v, &id, text).await.unwrap_or("uncertain");
     s.board
         .with(move |c| {
@@ -1710,6 +1712,117 @@ pub(crate) mod tests {
         assert!(complete(&c, &r, &live, 121).is_err());
         assert!(!prompt("id", 2).contains("untrusted cut"));
     }
+    #[test]
+    fn packet_observes_only_verified_direct_chat_and_keeps_all_events() {
+        let (c, mut live) = fixture();
+        let mut p = policy(&c).unwrap();
+        let owner = live[0].binding.clone();
+        let w = &mut live[1];
+        w.preview = Some(
+            serde_json::from_value(json!({"signal":"other","untrusted_excerpt":"Thanks!"}))
+                .unwrap(),
+        );
+        w.acp = Some(json!({"wake_ready":true}));
+        w.turn = Some("human".into());
+        w.cursor = Some("new".into());
+        c.execute("INSERT INTO wake_origins(kind,host,instance,proof) VALUES('acp','local','worker','human')",[]).unwrap();
+        observe(&c, &mut p, &live, 200).unwrap();
+        for signal in [
+            "sensitive",
+            "risk_or_dependency",
+            "escalation",
+            "incomplete",
+            "interrupted",
+        ] {
+            event(&c,&owner,signal,"worker.reply",json!({"reply_origin":"human","packet":{"signal":signal,"clipped":false,"untrusted_excerpt":"private"}}),201).unwrap();
+        }
+        for kind in [
+            "worker.stalled",
+            "approval.requested",
+            "worker.completed",
+            "workflow.exception",
+        ] {
+            event(&c, &owner, kind, kind, json!({"payload":"private"}), 201).unwrap();
+        }
+        let (id, n) = claim(&c, 300, &owner).unwrap();
+        let text = packet::build(&c, &owner, &id, n, 300, &live).unwrap();
+        assert!(
+            text.contains("Thanks!") && text.contains("--owner-hash") && !text.contains("private")
+        );
+        assert_eq!(n, 10);
+        assert_eq!(read(&c).unwrap()["count"], 10);
+        let obs = packet::observations(&c).unwrap();
+        assert_eq!(
+            obs.iter().filter(|v| v["would_suppress"] == true).count(),
+            1
+        );
+        assert_eq!(obs.last().unwrap()["reason"], "safe_direct_chat");
+        assert!(!json!(obs).to_string().contains("Thanks!"));
+        let mut d = read(&c).unwrap()["pending"][0]["details"].clone();
+        assert!(packet::direct(&c, &owner, &d, 300, &live));
+        d["reply_origin"] = json!("unknown");
+        assert!(!packet::direct(&c, &owner, &d, 300, &live));
+        d["reply_origin"] = json!("human");
+        live[1].approval = Some(1);
+        assert!(!packet::direct(&c, &owner, &d, 300, &live));
+        live[1].approval = None;
+        live[1].cursor = Some("changed".into());
+        assert!(!packet::direct(&c, &owner, &d, 300, &live));
+    }
+
+    #[test]
+    fn packet_mixed_decision_batch_preserves_revision_and_authority() {
+        let (c, live) = fixture();
+        let owner = &live[0].binding;
+        for (id, status, at, actor, rev) in [
+            ("first", "applied", 209, owner.name.as_str(), 3),
+            ("same", "applied", 210, &owner.name, 3),
+            ("other", "applied", 209, "someone", 3),
+            ("late", "applied", 209, &owner.name, 4),
+            ("pending", "answered", 200, "human", 2),
+            ("gone", "superseded", 209, &owner.name, 3),
+        ] {
+            let a = json!({"status":"answered","actor":"human","topic":id,"answer":"private","brief":{"options":["private"]}});
+            c.execute(
+                "INSERT INTO command_history VALUES(?,2,?)",
+                params![id, a.to_string()],
+            )
+            .unwrap();
+            let b = json!({"status":status,"updated_at":at,"actor":actor,"answer":"private","revision":rev,"evidence":"private"});
+            c.execute(
+                "INSERT INTO command_decisions VALUES(?,?,?)",
+                params![id, id, b.to_string()],
+            )
+            .unwrap();
+            answer(&c, id, 2, 200).unwrap();
+        }
+        let (id, n) = claim(&c, 210, owner).unwrap();
+        let text = packet::build(&c, owner, &id, n, 210, &live).unwrap();
+        assert!(text.contains("choice_number") && !text.contains("private"));
+        let obs = packet::observations(&c).unwrap();
+        assert_eq!(
+            obs.iter().filter(|v| v["would_suppress"] == true).count(),
+            1
+        );
+        assert_eq!(obs.last().unwrap()["reason"], "already_applied");
+        assert_eq!(n, 6);
+        assert_eq!(read(&c).unwrap()["count"], 6);
+    }
+
+    #[test]
+    fn oversize_packet_falls_back_to_review_of_whole_batch() {
+        let (c, live) = fixture();
+        let owner = &live[0].binding;
+        for i in 0..32 {
+            event(&c,owner,&format!("reply/{i}"),"worker.reply",json!({"packet":{"signal":"other","untrusted_excerpt":"x".repeat(280),"clipped":false}}),150).unwrap();
+        }
+        let (id, n) = claim(&c, 300, owner).unwrap();
+        assert_eq!(
+            packet::build(&c, owner, &id, n, 300, &live).unwrap(),
+            prompt(&id, 32)
+        );
+    }
+
     #[test]
     fn preview_never_suppresses_delivery_or_replays_excerpt_after_ack() {
         let (c, mut live) = fixture();
