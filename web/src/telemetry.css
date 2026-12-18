@@ -24,7 +24,7 @@
 @media(width>=1100px){
  .cmd-stage {
   --chat-right:max(50% - 400px,var(--pulse-width) + 16px);
-  --chat-left:clamp(230px,100% - var(--chat-right) - 800px,var(--chat-right));
+  --chat-left:clamp(266px,100% - var(--chat-right) - 800px,var(--chat-right));
   --chat-width:calc(100% - var(--chat-left) - var(--chat-right));
   --orbit-offset:calc(var(--chat-right) - var(--chat-left));
  }

@@ -6,13 +6,21 @@ function node<K extends keyof HTMLElementTagNameMap>(tag:K,text=''){const el=doc
 const url='/api/v1/command/capacity';
 const name=(p:string)=>p==='claude'?'Claude':p==='codex'?'Codex':p;
 const duration=(m:number)=>m%1440===0?m/1440+'d':m%60===0?m/60+'h':m+'m';
-const level=(left:number)=>left<=5?'critical':left<=15?'low':left<=30?'watch':'normal';
+const level=(left:number)=>left<=15?'critical':left<=30?'watch':'normal';
 async function load():Promise<Snapshot>{
  const r=await fetch(url,{cache:'no-store',signal:AbortSignal.timeout(25000)});
  if(!r.ok)throw Error('Capacity unavailable');
  return r.json();
 }
-type Reading={label:string;left?:number;tip:string;limited?:boolean};
+function resetHint(at:number,reset:number|null){
+ if(!reset||reset<=at)return 'Awaiting reset information';
+ const mins=Math.ceil((reset-at)/60);
+ const countdown=mins>=1440?Math.floor(mins/1440)+'d '+Math.floor(mins%1440/60)+'h':
+  mins>=60?Math.floor(mins/60)+'h '+mins%60+'m':mins+'m';
+ const local=new Date(reset*1000).toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit',timeZoneName:'short'});
+ return 'Resets '+local+' · in '+countdown;
+}
+type Reading={label:string;reset?:string;left?:number;tip:string;limited?:boolean};
 const rank=(r:Reading)=>r.limited?-1:r.left??Infinity;
 function providerLabel(s:Source){
  if(s.provider==='pi'||s.provider.startsWith('pi/')){
@@ -27,14 +35,29 @@ export class Capacity {
  dialog=node('dialog');
  private body=node('section');
  private busy=false;
+ private tip=node('div');
+ private showTip(r:Reading,cell:HTMLElement){
+  if(document.documentElement.classList.contains('compact-client'))return;
+  const tip=this.tip,box=this.toggle.getBoundingClientRect();
+  tip.dataset.level=cell.dataset.level;
+  tip.replaceChildren(node('b',r.label),' · ',node('strong',r.limited?'Limit':r.left==null?'Stale':r.left+'% remaining'),node('small',r.reset||r.tip));
+  document.body.append(tip);
+  tip.style.left=Math.max(6,Math.min(box.left,innerWidth-tip.offsetWidth-6))+'px';
+  tip.style.top=Math.max(6,box.top-tip.offsetHeight-10)+'px';
+ }
  constructor(){
+  this.tip.className='capacity-tip';this.tip.setAttribute('role','tooltip');
+  this.toggle.onpointerleave=()=>this.tip.remove();
+  this.toggle.onblur=()=>this.tip.remove();
+  window.addEventListener('resize',()=>this.tip.remove());
+  document.addEventListener('keydown',e=>{if(e.key==='Escape')this.tip.remove()});
   this.toggle.type='button';this.toggle.className='capacity-strip';
   this.toggle.setAttribute('aria-haspopup','dialog');
   this.meters([]);
   this.dialog.className='capacity-panel';this.dialog.setAttribute('aria-label','Provider capacity');
   const close=node('button','Close'),header=node('header');
   close.onclick=()=>this.dialog.close();header.append(node('strong','Provider capacity'),close);
-  this.dialog.append(header,this.body);this.toggle.onclick=()=>{this.dialog.showModal();void this.refresh()};
+  this.dialog.append(header,this.body);this.toggle.onclick=()=>{this.tip.remove();this.dialog.showModal();void this.refresh()};
  }
  async refresh(){
   if(this.busy)return;
@@ -44,6 +67,7 @@ export class Capacity {
   finally{this.busy=false}
  }
  private meters(readings:Reading[]){
+  this.tip.remove();
   const windows=new Map<string,Reading>();
   if(!readings.length){
    this.toggle.textContent='Capacity';
@@ -57,11 +81,13 @@ export class Capacity {
   }
   const ordered=[...windows.values()].sort((a,b)=>a.label.localeCompare(b.label));
   const first=ordered.reduce((a,b)=>rank(b)<rank(a)?b:a);
-  this.toggle.dataset.level=level(rank(first));
+  this.toggle.dataset.level=rank(first)===Infinity?'unknown':level(rank(first));
   this.toggle.setAttribute('aria-label','Capacity · '+(first.limited?'Limited':first.left==null?'?':first.left+'%'));
   this.toggle.replaceChildren(...ordered.map(r=>{
    const cell=node('span'),track=node('span'),fill=node('span');
-   cell.className='capacity-cell';cell.title=r.tip;
+   cell.className='capacity-cell';cell.setAttribute('aria-label',r.tip);
+   cell.onpointerenter=e=>{if(e.pointerType!=='touch')this.showTip(r,cell)};
+   cell.onpointerleave=()=>this.tip.remove();
    if(first===r)cell.dataset.primary='true';
    cell.dataset.level=rank(r)===Infinity?'unknown':level(rank(r));
    track.className='capacity-track';
@@ -104,7 +130,7 @@ export class Capacity {
     }
     const reset=w.resets_at&&w.resets_at>at?'Resets '+new Date(w.resets_at*1000).toLocaleString()+' (in '+duration(Math.ceil((w.resets_at-at)/60))+')':'Awaiting reset information';
     readings.push({label:providerLabel(s)+' '+(w.minutes===10080?'wk':duration(w.minutes))+pool,
-     left:fresh?left:undefined,tip:label+' · '+value.textContent+' · observed '+observed+' · '+reset});
+     left:fresh?left:undefined,reset:resetHint(at,w.resets_at),tip:label+' · '+value.textContent+' · observed '+observed+' · '+reset});
     row.append(node('small',reset+' · '+w.machine+' · '+(s.provider==='codex'?'log':'default CLI')+' · '+observed));
     card.append(row);
    }

@@ -34,7 +34,7 @@
 #command-pane .cmd-main:not(.full-history) .queue-chat-header {display:none}
 #command-pane .cmd-main:not(.full-history) .queue-detail {background:none;border:0;padding:0;align-items:stretch;gap:5px}
 @media(width<1100px){
- .cmd-stage {--chat-left:80px;--chat-right:0px;--chat-width:calc(100% - var(--chat-left))}
+ .cmd-stage {--chat-left:266px;--chat-right:0px;--chat-width:calc(100% - var(--chat-left))}
 }
 #command-pane .cmd-main:not(.full-history) .queue-detail>:not(.cmd-orbit,.acp-integrated-chat,.agent-composer),
 #command-pane .cmd-main:not(.full-history) .acp-integrated-chat>:not(.cmd-orbit,.agent-composer) {width:var(--chat-width);margin-inline:var(--chat-left) var(--chat-right)}
@@ -194,9 +194,11 @@
 .capacity-panel small,.capacity-panel p {color:var(--cc-muted);display:block;line-height:1.45}
 .capacity-agent,.quota-window {padding-top:9px;margin-top:9px;border-top:1px solid var(--cc-border)}
 .quota-window progress {width:100%;height:8px;accent-color:var(--quota,var(--cc-accent))}
-[data-level=critical] {--quota:var(--cc-red,#ed6464)}
-[data-level=low] {--quota:var(--cc-wb-orange,#e88335)}
-[data-level=watch] {--quota:var(--cc-yellow,#daaa33)}
+/* The drawing palette keeps these hues consistent even on remapped terminal themes. */
+:is(.capacity-cell,.capacity-tip,.quota-window,.capacity-agent)[data-level=normal] {--quota:var(--cc-wb-green)}
+:is(.capacity-cell,.capacity-tip,.quota-window,.capacity-agent)[data-level=watch] {--quota:var(--cc-wb-orange)}
+:is(.capacity-cell,.capacity-tip,.quota-window,.capacity-agent)[data-level=critical] {--quota:var(--cc-wb-red)}
+:is(.capacity-cell,.capacity-tip)[data-level=unknown] {--quota:var(--cc-muted)}
 .capacity-panel [data-level] b {color:var(--quota,var(--cc-text));border-color:var(--quota)}
 .provider-settings {padding:16px;overflow:auto;max-width:760px}
 .provider-settings form {display:flex;align-items:end;flex-wrap:wrap;gap:10px;margin-block:14px}
@@ -218,36 +220,40 @@
 #command-pane .capacity-strip:hover {border-color:var(--cc-accent)}
 .cmd-main>.capacity-strip {order:2;align-self:flex-start;margin:0 6px 8px}
 .capacity-cell {display:grid;grid-template-columns:1fr auto;align-items:center;gap:6px;min-width:90px;white-space:nowrap}
-.capacity-cell:is([data-level=normal],[data-level=unknown]) {--quota:var(--cc-accent)}
 .capacity-cell b {color:var(--quota)}
 .capacity-track {grid-column:1/-1;background:var(--cc-border);height:6px;border-radius:5px;overflow:hidden}
 .capacity-track span {display:block;height:100%;background:var(--quota);border-radius:inherit}
 .capacity-track:empty {background:repeating-linear-gradient(125deg,var(--cc-border) 0 3px,var(--cc-muted) 3px 5px)}
-@media(width >= 1100px){
- #command-pane .capacity-strip {
-  flex-direction:column;align-items:stretch;justify-content:safe center;gap:6px;
-  width:280px;max-height:24dvh;overflow:auto;line-height:16px
+html:not(.compact-client) #command-pane {
+ .capacity-strip {
+  flex-direction:column;align-items:stretch;justify-content:safe center;gap:7px;
+  width:238px;max-height:24dvh;overflow:auto;line-height:16px
  }
- .capacity-cell {grid-template-columns:80px minmax(0,1fr) 36px;text-align:left;gap:9px}
+ .capacity-cell {grid-template-columns:70px minmax(0,1fr) 36px;text-align:left;gap:6px;font-size:12px}
  .capacity-cell>span:first-child {overflow:hidden;text-overflow:ellipsis}
  .capacity-cell b {grid-column:3;text-align:right}
  .capacity-track {grid-column:2;grid-row:1}
+ .capacity-cell:hover {background:var(--cc-border);box-shadow:0 0 0 3px var(--cc-border);border-radius:3px}
+ .capacity-cell:hover .capacity-track:not(:empty) {background:var(--cc-bg)}
 }
+.capacity-tip {
+ position:fixed;z-index:4100;pointer-events:none;padding:11px 14px;border-radius:10px;
+ border:1px solid var(--cc-border-strong);background:var(--cc-raised);color:var(--cc-text);
+ box-shadow:0 5px 15px #0005;font:13px/1.55 system-ui;max-width:min(280px,95vw)
+}
+.capacity-tip small {display:block;font-size:12px;color:var(--cc-muted)}
+.capacity-tip strong {color:var(--quota,var(--cc-accent))}
 @media(min-width:1450px){
  /* Let additional rows grow upward in the unused gutter, outside chat flow. */
  #command-pane .cmd-main:not(.full-history) .agent-composer:has(>.capacity-strip) {position:relative}
- #command-pane .cmd-main:not(.full-history) .agent-composer>.capacity-strip {position:absolute;left:0;bottom:0}
+ #command-pane .cmd-main:not(.full-history) .agent-composer>.capacity-strip {position:absolute;left:0;bottom:0;max-width:calc(var(--chat-left) - 14px)}
 }
 @media(max-width:1449px){
  #command-pane .cmd-main form.agent-composer:has(>.capacity-strip) {grid-template-columns:minmax(0,1fr) min(60vw,800px)}
 }
+html:not(.compact-client) #command-pane .cmd-main form.agent-composer:has(>.capacity-strip) {align-items:end}
 @media(width<1100px){
- #command-pane .cmd-main form.agent-composer:has(>.capacity-strip) {grid-template-columns:74px minmax(0,1fr);column-gap:6px}
- #command-pane .capacity-strip {padding:4px 6px;min-height:46px;border-radius:12px}
- .capacity-cell:not([data-primary]) {display:none}
- .capacity-cell {min-width:60px;max-width:60px;grid-template-columns:100%;font-size:11px;gap:2px;text-align:center}
- .capacity-cell>span:first-child {overflow:hidden;text-overflow:ellipsis}
- .capacity-track {height:4px}
+ html:not(.compact-client) #command-pane .cmd-main form.agent-composer:has(>.capacity-strip) {grid-template-columns:252px minmax(0,1fr)}
 }
 .schedule-report {min-width:0;overflow-wrap:anywhere}
 .schedule-report>summary {cursor:pointer}
@@ -260,11 +266,6 @@
 #command-pane .cmd-main:not(.full-history) form.agent-composer:has(>.capacity-strip) {
  grid-template-columns:calc(var(--chat-left) - 14px) var(--chat-width);
  column-gap:14px
-}
-@media(width<1100px){
- #command-pane .cmd-main:not(.full-history) form.agent-composer:has(>.capacity-strip) {
-  grid-template-columns:74px var(--chat-width);column-gap:6px
- }
 }
 .cmd-decision-warning {flex:none;max-width:100%;white-space:normal;color:var(--cc-yellow);padding:6px 12px;font-size:13px}
 

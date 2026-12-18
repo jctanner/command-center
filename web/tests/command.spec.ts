@@ -731,7 +731,7 @@ test('Capacity groups only labelled accounts and ignores old or reset readings',
  for(const width of [1440,390]){
   await page.setViewportSize({width,height:846});
   const button=page.getByRole('button',{name:'Capacity · 12%'});
-  await expect(button).toHaveAttribute('data-level','low');await button.click();
+  await expect(button).toHaveAttribute('data-level','critical');await button.click();
   const panel=page.getByRole('dialog',{name:'Provider capacity'});
   await expect(panel.locator('article')).toHaveCount(3);await expect(panel.getByText('5h · Unknown · stale')).toHaveCount(2);
   await expect(panel.getByText('worker-beta · ready')).toBeVisible();
@@ -774,6 +774,32 @@ test('capacity strip beside Gordon keeps the input centered and collapses on pho
  await page.goto(base+'/#/command');
  const input=page.locator('#command-pane .composer-input');
  await expect(input).toBeVisible();
+ for(const width of [901,960,1067,1099,1100,1280,1450,1471]){
+  await page.setViewportSize({width,height:1333});
+  const cells=page.locator('.capacity-cell:visible');
+  await expect(cells).toHaveCount(3);
+  const box=(await input.boundingBox())!;
+  const strip=(await page.locator('.capacity-strip').boundingBox())!;
+  expect(strip.x+strip.width+14).toBeLessThanOrEqual(box.x);
+  expect(strip.width).toBeLessThanOrEqual(238);
+  if(width===1471)expect(box.width).toBe(800);
+  expect(box.width).toBeGreaterThan(440);
+  const tracks=await cells.locator('.capacity-track').evaluateAll(nodes=>nodes.map(n=>n.getBoundingClientRect().toJSON()));
+  for(const [index,bar] of tracks.entries()){
+   expect(bar.width).toBeGreaterThan(45);
+   if(index)expect(bar.y).toBeGreaterThan(tracks[index-1].bottom);
+  }
+  const weekly=cells.nth(1);
+  expect(await weekly.locator('b').evaluate(b=>getComputedStyle(b,'::after').content)).not.toContain('remaining');
+  await weekly.hover();
+  const tooltip=page.getByRole('tooltip');
+  await expect(tooltip).toContainText('Claude wk · 92% remaining');
+  await expect(tooltip).toContainText(/Resets .*in 1h 15m/);
+  const tip=(await tooltip.boundingBox())!;
+  expect(tip.y+tip.height).toBeLessThan(strip.y);
+  await input.hover();
+  await expect(tooltip).toHaveCount(0);
+ }
  for(const [width,height] of [[1920,1080],[393,852]]){
   await page.setViewportSize({width,height});
   await page.waitForTimeout(450);
@@ -788,7 +814,7 @@ test('capacity strip beside Gordon keeps the input centered and collapses on pho
   expect(await strip.evaluate(e=>e.scrollWidth-e.clientWidth)).toBeLessThanOrEqual(1);
   const tight=cells.filter({hasText:'Claude 5h'});
   await expect(tight).toHaveAttribute('data-level','watch');
-  await expect(tight).toHaveAttribute('title',/in 75m/);
+  await expect(tight).toHaveAttribute('aria-label',/in 75m/);
   await expect(tight.locator('.capacity-track span')).toHaveAttribute('style',/28%/);
   if(width===1920){
    expect(box.width).toBe(800);expect(box.x).toBe(560);expect(box.y).toBe(1010);
@@ -834,6 +860,37 @@ test('capacity strip beside Gordon keeps the input centered and collapses on pho
  await expect(page.locator('#queue-pane .capacity-strip')).toHaveCount(0);
 });
 
+test('allowance bar and percentage share the same three colors on desktop and phone',async({page})=>{
+ const at=Math.floor(Date.now()/1000);
+ let left=85;
+ await page.route('**/api/v1/command/capacity',r=>r.fulfill({json:{at,sources:[{
+  provider:'claude',machine:'Fixture',agents:[],windows:[{pool:'five_hour',minutes:300,at,used_percent:100-left,resets_at:at+3600}]
+ }]}}));
+ await page.goto(base+'/#/command');
+ const strip=page.locator('.capacity-strip');
+ for(const [value,band,hue] of [[85,'normal','green'],[31,'normal','green'],[30,'watch','orange'],[16,'watch','orange'],[15,'critical','red'],[5,'critical','red']] as const){
+  left=value;
+  await strip.click();
+  await expect(page.locator('.quota-window')).toHaveText(new RegExp(value+'% left'));
+  await page.keyboard.press('Escape');
+  for(const width of [1471,390]){
+   await page.setViewportSize({width,height:width===390?844:1506});
+   const cell=strip.locator('.capacity-cell:visible');
+   await expect(cell).toHaveAttribute('data-level',band);
+   const color=await cell.evaluate((el,hue)=>{
+    const probe=document.createElement('span');
+    probe.style.color='var(--cc-wb-'+hue+')';
+    el.append(probe);
+    const value=getComputedStyle(probe).color;
+    probe.remove();
+    return value;
+   },hue);
+   await expect(cell.locator('b')).toHaveCSS('color',color);
+   await expect(cell.locator('.capacity-track span')).toHaveCSS('background-color',color);
+  }
+ }
+});
+
 test('capacity strip keeps stale windows unknown and prioritizes critical fresh readings',async({page})=>{
  const at=Math.floor(Date.now()/1000);
  const windows=[[240,5,10],[10080,15,10],[300,0,3601]].map(([minutes,left,age])=>({pool:'codex',minutes,used_percent:100-left,at:at-age,resets_at:null}));
@@ -843,10 +900,9 @@ test('capacity strip keeps stale windows unknown and prioritizes critical fresh 
  const strip=page.getByRole('button',{name:'Capacity · 5%'});
  await expect(strip.locator('[data-level=unknown]')).toHaveText('Codex 5h—');
  await expect(strip.locator('[data-level=unknown] .capacity-track')).toHaveCSS('background-image',/repeating-linear-gradient/);
- await expect(strip.locator('[data-level=low]')).toContainText('15%');
- await expect(strip.locator('[data-level=critical]')).toContainText('5%');
+ await expect(strip.locator('[data-level=critical]')).toHaveText(['Codex 4h5%','Codex wk15%']);
  await page.setViewportSize({width:390,height:844});
- await expect(strip.locator('.capacity-cell:visible')).toHaveText('Codex 4h5%');
+ await expect(strip.locator('.capacity-cell:visible')).toHaveText(['Codex 4h5%']);
 });
 
 test('capacity panel stays accessible with no reported windows',async({page})=>{
@@ -871,21 +927,21 @@ test('weekly headroom outlives a short idle gap but never its reset or age limit
  await page.goto(base+'/#/command');
  const cells=page.locator('.capacity-cell:visible'),weekly=cells.filter({hasText:'Codex wk'});
  await expect(cells).toHaveText(['Claude 5h80%','Codex wk80%']);
- await expect(weekly).toHaveAttribute('title',/observed 32m ago/);
+ await expect(weekly).toHaveAttribute('aria-label',/observed 32m ago/);
  const refresh=async()=>{
   await page.locator('.capacity-strip').click();
   await page.keyboard.press('Escape');
  };
  sources[0]=source('codex',10080,60480);
  await refresh();
- await expect(weekly).toHaveAttribute('title',/observed 16h 48m ago/);
+ await expect(weekly).toHaveAttribute('aria-label',/observed 16h 48m ago/);
  await expect(weekly).toHaveText('Codex wk80%');
  sources[0]=source('codex',10080,60481);
  await refresh();
  await expect(weekly).toHaveText('Codex wk—');
  sources[0]=source('codex',10080,5,at);
  await refresh();
- await expect(weekly).toHaveAttribute('title',/stale.*observed 0m ago/);
+ await expect(weekly).toHaveAttribute('aria-label',/stale.*observed 0m ago/);
 });
 
 test('Pulse and clock open synchronized numeric history on desktop and mobile',async({page,request})=>{
