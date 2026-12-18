@@ -60,7 +60,7 @@ impl Outcome {
                 | ("failed", "collection", true, true)
                 | (
                     "failed",
-                    "health" | "status" | "trigger_rejected",
+                    "health" | "status" | "trigger_rejected" | "database_busy" | "dispatch",
                     true,
                     false
                 )
@@ -122,6 +122,54 @@ fn finish_job(c: &mut Connection, id: &str, mut r: Run, result: Outcome) -> Resu
 }
 
 async fn dispatch(s: &AppState, job: Job, cfg: &Schedule, run: &Run) -> Checked<Outcome> {
+    // One trigger-capable step. Each subsequent short Markov process can
+    // only poll that UUID. The monotonic deadline includes reconnect time.
+    let budget = u64::from(job.definition.parameters.poll_seconds);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(budget);
+    let mut previous: Option<Outcome> = None;
+    for _ in 0..budget.div_ceil(80) {
+        let remaining = deadline
+            .saturating_duration_since(tokio::time::Instant::now())
+            .as_secs();
+        if previous.is_some() && remaining < 10 {
+            break;
+        }
+        let resume = previous.as_ref().and_then(|v| v.run_id);
+        let seconds = if previous.is_none() {
+            budget.min(90)
+        } else {
+            remaining.min(90)
+        };
+        let attempt = step(s, &job, cfg, run, resume, seconds);
+        let result = tokio::time::timeout_at(deadline + Duration::from_secs(40), attempt).await;
+        match result {
+            Ok(Ok(v)) if resume.is_none() || resume == v.run_id => {
+                if v.reason != "deadline" {
+                    return Ok(v);
+                }
+                ensure!(v.run_id.is_some());
+                previous = Some(v);
+            }
+            _ => {
+                if let Some(mut v) = previous {
+                    v.reason = "poll_uncertain".into();
+                    return Ok(v);
+                }
+                anyhow::bail!("dispatch unverified");
+            }
+        }
+    }
+    previous.ok_or_else(|| anyhow::anyhow!("no poll result"))
+}
+
+async fn step(
+    s: &AppState,
+    job: &Job,
+    cfg: &Schedule,
+    run: &Run,
+    resume: Option<Uuid>,
+    seconds: u64,
+) -> Checked<Outcome> {
     let p = catalog(s).await.ok_or_else(|| anyhow::anyhow!("policy"))?;
     ensure!(
         p.lifecycle_verified
@@ -147,10 +195,15 @@ async fn dispatch(s: &AppState, job: Job, cfg: &Schedule, run: &Run) -> Checked<
     let before = checked(&p).map_err(|_| anyhow::anyhow!("pin"))?;
     let (dir, host) = tokio::task::spawn_blocking(move || -> Checked<_> {
         let (user, host) = prepare_cli(&p.binary, &p.sha256, &target, dir.path())?;
-        let program = PROGRAM.replace(
-            "POLL_SECONDS = 90",
-            &format!("POLL_SECONDS = {}", job.definition.parameters.poll_seconds),
-        );
+        let program = PROGRAM.replace("POLL_SECONDS = 90", &format!("POLL_SECONDS = {seconds}"));
+        let program = if let Some(id) = resume {
+            let (pre, post) = program
+                .split_once("RESUME = None")
+                .ok_or_else(|| anyhow::anyhow!("missing continuation"))?;
+            format!("{pre}RESUME = \"{id}\"{post}")
+        } else {
+            program
+        };
         let yaml = YAML
             .replace("__USER__", &user)
             .replace("__HOST__", &json!(host).to_string())
@@ -166,7 +219,7 @@ async fn dispatch(s: &AppState, job: Job, cfg: &Schedule, run: &Run) -> Checked<
         catalog(s)
             .await
             .is_some_and(|p| checked(&p).is_ok_and(|v| v == before))
-            && now() - run.due <= 90
+            && (resume.is_some() || now() - run.due <= 90)
             && !*s.shutdown.borrow()
     );
     let path = dir.path();

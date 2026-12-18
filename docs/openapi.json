@@ -15439,7 +15439,7 @@
               "poll_seconds": {
                 "type": "integer",
                 "minimum": 20,
-                "maximum": 90
+                "maximum": 1800
               }
             },
             "required": [

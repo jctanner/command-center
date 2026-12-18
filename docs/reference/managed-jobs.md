@@ -22,11 +22,11 @@ Use the current live wake owner's process instance from GET /command/wakes, neve
   "machine": "<machine ID>",
   "singleton": true,
   "timing": {"kind":"cron","expression":"47 * * * *","timezone":"America/New_York"},
-  "parameters": {"poll_seconds":90}
+  "parameters": {"poll_seconds":1800}
 }
 ```
 
-3. Run `tools/cc_jobs.py preview job.json` (POST /jobs/preview). Review the five upcoming Unix times in the named timezone, effects and job.sha256. Use one numeric minute per hour and an IANA zone. poll_seconds is a 20–90 second budget for the check, trigger and status polls. Preview issues no SSH requests.
+3. Run `tools/cc_jobs.py preview job.json` (POST /jobs/preview). Review the five upcoming Unix times in the named timezone, effects and job.sha256. Use one numeric minute per hour and an IANA zone. poll_seconds is a 20–1800 second budget for the check, trigger and status polls. Allow up to another 40 seconds for transport and process completion. The [Observatory profile](../../workflows/observatory-collect/README.md) uses 30 minutes because a real collection took over 16 minutes. Preview issues no SSH requests.
 4. With human scope, use `tools/cc_jobs.py create job.json --instance INSTANCE --sha256 HASH` or `tools/cc_jobs.py update JOB job.json --revision REV --instance INSTANCE --sha256 HASH`. Both save paused. Update blocks during an active occurrence. Inspect after.id and after.revision. Get the latest snapshot and 50 audit entries with `tools/cc_jobs.py get JOB`.
 5. Use `tools/cc_jobs.py request-enable JOB --revision REV --instance INSTANCE --sha256 HASH` to create a server-generated Command card. Only the exact human choice “Enable this schedule” qualifies. The card expires for authorization after 24 hours. A new request supersedes the previous card. Never answer it for the human. After that choice run `tools/cc_jobs.py enable JOB --revision REV --instance INSTANCE --sha256 HASH --decision CARD_UUID`. CC consumes the approval, marks the card applied, records the receipt and schedules the next future occurrence in one transaction. A custom answer, decline, superseded card, expired request, changed hash or stale revision cannot enable it.
 6. `tools/cc_jobs.py pause JOB --revision REV --instance INSTANCE` prevents future claims and invalidates pending approval. It cannot interrupt an already claimed operation.

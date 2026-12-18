@@ -5,6 +5,7 @@ import time
 from uuid import UUID
 
 POLL_SECONDS = 90
+RESUME = None
 STATUS = "/api/collector/status?lifecycle=1"
 RUN = "/api/collector/run?lifecycle=1"
 LIMIT = 128 * 1024
@@ -21,7 +22,7 @@ def request(path):
         if path == RUN:
             if 400 <= response.status < 500 and response.status != 409:
                 return {"state": "rejected"}
-            if response.status not in (202, 409):
+            if response.status not in (202, 409, 503):
                 raise ValueError()
         elif response.status != 200:
             raise ValueError()
@@ -31,6 +32,10 @@ def request(path):
         data = json.loads(body)
         if path == RUN and response.status == 409:
             if data != {"state": "skipped", "reason": "busy"}:
+                raise ValueError()
+        elif path == RUN and response.status == 503:
+            if data not in ({"state": "failed", "reason": "database_busy"},
+                            {"state": "failed", "reason": "dispatch"}):
                 raise ValueError()
         elif path == RUN and data.get("state") != "started":
             raise ValueError()
@@ -47,13 +52,12 @@ def report(outcome, reason, run=None):
 def collect(call=request, sleep=time.sleep, now=time.monotonic):
     deadline = now() + POLL_SECONDS
     stage = "health"
-    started = None
     try:
         if call("/healthz").get("status") != "ok":
             return report("failed", "health")
         stage = "status"
         before = call(STATUS)
-        # Current API returns pipeline observations only. Do not guess idle.
+        # Never infer idle from the legacy pipeline list.
         if not isinstance(before, dict) or type(before.get("running")) is not bool:
             return report("unknown", "activity_unavailable")
         if before["running"]:
@@ -73,34 +77,41 @@ def collect(call=request, sleep=time.sleep, now=time.monotonic):
             return report("skipped", "busy")
         if reply.get("state") == "rejected":
             return report("failed", "trigger_rejected")
+        if reply.get("state") == "failed" and reply.get("reason") in ("database_busy", "dispatch"):
+            return report("failed", reply["reason"])
         run = reply.get("run_id")
         if reply.get("state") != "started" or not isinstance(run, str) or not run:
             return report("unknown", stage)
         if str(UUID(run)) != run:
             return report("unknown", stage)
-        started = run
-        stage = "poll_uncertain"
+        return poll(run, deadline, call, sleep, now)
+    except (OSError, http.client.HTTPException, ValueError, AttributeError, RecursionError):
+        return report("failed" if stage in ("health", "status") else "unknown", stage)
+
+
+def poll(run, deadline, call=request, sleep=time.sleep, now=time.monotonic):
+    # Continuation steps only read the accepted UUID, even across timer cycles.
+    try:
         for _ in range(17):
             if now() + 9 >= deadline:
                 break
             sleep(5)
             status = call(STATUS + "&run_id=" + run)
             if status.get("run_id") != run:
-                return report("unknown", "run_changed", started)
+                return report("unknown", "run_changed", run)
             state = status.get("state")
             if status.get("running") is not (state == "running"):
-                return report("unknown", "status_unverified", started)
+                return report("unknown", "status_unverified", run)
             if state == "finished":
-                return report("finished", "complete", started)
+                return report("finished", "complete", run)
             if state == "failed":
-                return report("failed", "collection", started)
+                return report("failed", "collection", run)
             if state != "running":
-                return report("unknown", "status_unverified", started)
-        return report("unknown", "deadline", started)
+                return report("unknown", "status_unverified", run)
+        return report("unknown", "deadline", run)
     except (OSError, http.client.HTTPException, ValueError, AttributeError, RecursionError):
-        return report("failed" if stage in ("health", "status") else "unknown",
-                      stage, started)
+        return report("unknown", "poll_uncertain", run)
 
 
 if __name__ == "__main__":
-    print(json.dumps(collect()))
+    print(json.dumps(collect() if RESUME is None else poll(RESUME, time.monotonic() + POLL_SECONDS)))

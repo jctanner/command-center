@@ -1,7 +1,7 @@
 import json
 import unittest
 from unittest.mock import patch
-from collector import collect, request, STATUS, RUN, LIMIT
+from collector import collect, poll, request, STATUS, RUN, LIMIT
 
 OK = {"status": "ok"}
 IDLE = {"running": False, "state": "idle", "run_id": None, "lifecycle_version": 1}
@@ -48,6 +48,31 @@ class Replay(unittest.TestCase):
                        (OK, IDLE, {}), (OK, IDLE, STARTED, {"state": "finished", "run_id": "b"})):
             self.assertTrue(self.replay(*events)["exception"])
 
+    def test_long_collection_only_posts_once(self):
+        elapsed = 0
+        calls = []
+        def sleep(seconds):
+            nonlocal elapsed
+            elapsed += seconds
+
+        def service(path):
+            calls.append(path)
+            if path in ("/healthz", STATUS, RUN):
+                return {"/healthz": OK, STATUS: IDLE, RUN: STARTED}[path]
+            self.assertEqual(path, STATUS+"&run_id="+STARTED["run_id"])
+            return dict(STARTED, state="running" if elapsed < 975 else "finished",
+                        running=elapsed < 975)
+
+        result = collect(service, sleep, lambda: elapsed)
+        for _ in range(20):
+            if result["reason"] != "deadline":
+                break
+            result = poll(result["run_id"], elapsed+90, service, sleep, lambda: elapsed)
+        self.assertEqual(elapsed, 975)
+        self.assertEqual(result["outcome"], "finished")
+        self.assertEqual(calls.count(RUN), 1)
+        self.assertEqual(calls.count(STATUS), 1)
+
     def test_deadline(self):
         result = self.replay(OK, IDLE, STARTED, *([dict(STARTED, running=True, state="running")] * 17))
         self.assertEqual(result["reason"], "deadline")
@@ -66,6 +91,14 @@ class Replay(unittest.TestCase):
         response.read.return_value = b'{"state":"skipped","reason":"busy"}'
         self.assertEqual(request(RUN)["state"], "skipped")
         response.read.return_value = b'{}'
+        with self.assertRaises(ValueError):
+            request(RUN)
+        response.status = 503
+        for reason in ("database_busy", "dispatch"):
+            response.read.return_value = json.dumps(dict(state="failed", reason=reason)).encode()
+            result = self.replay(OK, IDLE, request(RUN))
+            self.assertEqual((result["outcome"], result["reason"]), ("failed", reason))
+        response.read.return_value = b'{"state":"failed","reason":"private"}'
         with self.assertRaises(ValueError):
             request(RUN)
         response.status = 403

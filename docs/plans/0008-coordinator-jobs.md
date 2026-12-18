@@ -24,7 +24,7 @@ Digest and notify take enumerated outcomes and counters only. Persist a summary 
 
 ## Observatory and decisions
 
-Use 47 * * * * in America/New_York, separated from :05. The rhlaptop app registers the collector router without an API-key dependency. The operation returns HTTP 202 after spawning a background task. The internal cycle lock skips an overlap, but the current status list exposes only per-pipeline watermarks and failures. It cannot prove the current run started or ended. Polling alone cannot distinguish a concurrent scheduler run. For exact skip and finish evidence prefer a read-only active flag plus a correlation ID from an atomic start-or-skip response and a terminal result. Until available keep the job paused.
+Use 47 * * * * in America/New_York, separated from :05. The rhlaptop app registers the collector router without an API-key dependency. CC-222 added atomic reservation and exact run lookup. On December 18, 2026, CC-234 verified lifecycle v1 with read-only health, latest and by-ID status checks. The observed run took 975 seconds. Use the 1800-second preview and recheck the definition hash after rollout. Only the first step may trigger collection. Further Markov steps poll the accepted ID. Registration and human approval are separate.
 
 ## Decision status
 
@@ -45,7 +45,7 @@ Replay bad endpoints, arguments, secrets, stale identity, duplicate receipt, con
     "singleton": true,
     "operation": "observatory-collect.v1",
     "machine": "<approved CC machine ID>",
-    "parameters": {"poll_seconds":90}
+    "parameters": {"poll_seconds":1800}
 }
 ```
 

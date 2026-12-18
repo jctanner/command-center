@@ -66,7 +66,7 @@ async fn catalog(s: &AppState) -> Option<Catalog> {
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
 struct Parameters {
-    poll_seconds: u8,
+    poll_seconds: u16,
 }
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
@@ -97,14 +97,14 @@ impl Definition {
                 .name
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b" ._-".contains(&b))
-            || !(20..=90).contains(&self.parameters.poll_seconds)
+            || !(20..=1800).contains(&self.parameters.poll_seconds)
             || !expression
                 .split_whitespace()
                 .next()
                 .is_some_and(|m| m.parse::<u8>().is_ok_and(|v| v < 60))
         {
             return Err(bad(
-                "Use a short label, approved machine and operation, singleton, one minute per hour, and poll_seconds 20–90",
+                "Use a short label, approved machine and operation, singleton, one minute per hour, and poll_seconds 20–1800",
             ));
         }
         let sha256 =
@@ -149,7 +149,7 @@ fn detail(c: &Connection, id: &str) -> Result<Value, ApiError> {
     Ok(json!({"id":id,"revision":cfg.revision,"enabled":cfg.fields.enabled,"next_at":next,"job":j}))
 }
 async fn index(State(s): State<Arc<AppState>>) -> Result<Json<Value>, ApiError> {
-    let available=catalog(&s).await.map(|p|json!({"operation":OP,"machine":p.host,"registration_allowed":p.lifecycle_verified,"parameters":{"poll_seconds":[20,90]} }));
+    let available=catalog(&s).await.map(|p|json!({"operation":OP,"machine":p.host,"registration_allowed":p.lifecycle_verified,"parameters":{"poll_seconds":[20,1800]} }));
     s.board
         .with(move |c| {
             let mut stmt = c

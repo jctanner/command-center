@@ -15,10 +15,10 @@ Read [AGENTS.md](AGENTS.md) and the [work ledger](docs/work-ledger.md) before st
 - [Task 0312: CC-223 worker mutes](docs/tasks/done/0312-worker-mutes.md) live.
 - [Task 0311: Dialog dismissal](docs/tasks/done/0311-dialog-close.md) live.
 - [Task 0310: Watch diagnostics](docs/tasks/done/0310-watch-errors.md) available in coordinator CLI.
-- [Task 0309: Jobs deployment](docs/tasks/done/0309-jobs-deployment.md) live, registration disabled.
+- [Task 0309: Jobs deployment](docs/tasks/done/0309-jobs-deployment.md) live. See 0307 for registration.
 - [Plan 0008: Coordinator-managed Markov schedules](docs/plans/0008-coordinator-jobs.md) approved.
 - [Task 0308: Coordinator jobs](docs/tasks/done/0308-coordinator-jobs.md) deployed.
-- [Task 0307: Observatory](docs/tasks/blocked/0307-observatory.md) blocked on the Observatory service contract.
+- [Task 0307: Observatory](docs/tasks/done/0307-observatory.md) CC-234 live and verified. Gordon can register paused.
 - [Task 0306: Decision review](docs/tasks/done/0306-decision-height.md) live.
 - [Task 0305: Pi project trust](docs/tasks/done/0305-pi-trust.md) deployed and verified.
 - [Task 0304: Workstreams](docs/tasks/done/0304-workstreams.md) deployed and verified.

@@ -113,6 +113,12 @@ ForceCommand {d}/stub
         return d, env, daemon, config, route
 
     def test_observatory(self):
+        self.observatory(False)
+
+    def test_observatory_continuation(self):
+        self.observatory(True)
+
+    def observatory(self, continued):
         # No service IO. Verify the reviewed program reaches the far side intact.
         folder = ROOT / "workflows/observatory-collect"
         program = (folder / "collector.py").read_text()
@@ -120,9 +126,25 @@ ForceCommand {d}/stub
 import os, sys, hashlib
 assert 'SSH_AUTH_SOCK' not in os.environ
 assert os.environ['SSH_ORIGINAL_COMMAND'] == "exec '/usr/bin/python3' '-I' '-'"
-assert hashlib.sha256(sys.stdin.buffer.read()).hexdigest() == %r
-print('{"outcome":"skipped","reason":"busy","started":false,"exception":false}')
-""" % hashlib.sha256(program.encode()).hexdigest()
+from pathlib import Path
+log = Path(__file__).with_name("observations")
+index = len(log.read_text().splitlines()) if log.exists() else 0
+with log.open("a") as f:
+    print(index, file=f)
+digest, reply = %r[index]
+assert hashlib.sha256(sys.stdin.buffer.read()).hexdigest() == digest
+print(reply)
+"""
+        run_id = str(uuid.uuid4())
+        def response(source, outcome, reason):
+            return (hashlib.sha256(source.encode()).hexdigest(), json.dumps(dict(
+                outcome=outcome, reason=reason, started=continued, exception=outcome=='unknown',
+                run_id=run_id if continued else None)))
+        replies = [response(program, 'skipped', 'busy')]
+        if continued:
+            resume = program.replace('RESUME = None', f'RESUME = "{run_id}"')
+            replies = [response(program, 'unknown', 'deadline'), response(resume, 'finished', 'complete')]
+        stub = stub % replies
         d, env, daemon, _, route = self.loopback(stub)
         user, host = route[1].split('@')
         binary = Path(os.environ['MARKOV_BIN']).resolve()
@@ -163,7 +185,7 @@ print('{"outcome":"skipped","reason":"busy","started":false,"exception":false}')
         policy.write_text(json.dumps(pins))
         definition=dict(name='Fixture',operation='observatory-collect.v1',machine='fixture',
                         timing=dict(kind='cron',expression='47 * * * *',timezone='America/New_York'),
-                        singleton=True,parameters=dict(poll_seconds=90))
+                        singleton=True,parameters=dict(poll_seconds=1800 if continued else 90))
         (d/'job').write_text(json.dumps(definition))
         preview=cli('preview',d/'job')
         self.assertTrue(preview['registration_allowed'])
@@ -186,8 +208,9 @@ print('{"outcome":"skipped","reason":"busy","started":false,"exception":false}')
                 break
             time.sleep(.25)
         self.assertEqual(len(runs),1)
-        self.assertEqual(runs[0]['phase'],'skipped',runs)
-        self.assertEqual(runs[0]['workflow']['job_digest']['reason'],'busy')
+        self.assertEqual(runs[0]['phase'],'finished' if continued else 'skipped',runs)
+        self.assertEqual(runs[0]['workflow']['job_digest']['reason'],'complete' if continued else 'busy')
+        self.assertEqual(len((d/'observations').read_text().splitlines()), len(replies))
         self.assertFalse(runs[0]['workflow']['event_recorded'])
 
     def test_slot(self):

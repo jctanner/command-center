@@ -154,6 +154,7 @@ fn invalid_definition_or_report() {
         ("machine", json!("other")),
         ("singleton", json!(false)),
         ("parameters", json!({"poll_seconds":0})),
+        ("parameters", json!({"poll_seconds":1801})),
     ] {
         let mut raw = json!(d);
         raw[k] = v;

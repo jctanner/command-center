@@ -3,6 +3,6 @@
   "operation": "observatory-collect.v1",
   "machine": "<approved machine ID>",
   "singleton": true,
-  "parameters": {"poll_seconds": 90},
+  "parameters": {"poll_seconds": 1800},
   "timing": {"kind": "cron", "expression": "47 * * * *", "timezone": "America/New_York"}
 }
