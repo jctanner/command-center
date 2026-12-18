@@ -55,7 +55,17 @@ export class TicketBoard {
   const result=this.tickets.filter(t=>(!this.filter.value||t.status===this.filter.value)&&`${t.title} CC-${t.number} ${this.hostName(t.context.host)} ${t.context.path} ${t.context.provider} ${t.context.model}`.toLowerCase().includes(query));
   return result.sort((a,b)=>this.sort.value==='number'?a.number-b.number:this.sort.value==='priority'?['urgent','high','normal','low'].indexOf(a.priority)-['urgent','high','normal','low'].indexOf(b.priority)||b.updated_at-a.updated_at:b.updated_at-a.updated_at||b.number-a.number);
  }
- private agentState(t:Card){const run=t.run;if(!run||run.released)return '';const a=this.activity[t.id];return a?.state==='awaiting_trust'?(a.folder_trust?.title||'Needs folder trust'):a?.needs_attention?'Needs attention':a?.state||(!run.result?'Launch uncertain — check':run.result.exited?'Exited — review result':run.result.running?'Agent launched · status unknown':'Check launch');}
+ private agentState(t:Card){
+  const run=t.run;
+  if(!run||run.released)return '';
+  const a=this.activity[t.id];
+  // A launch receipt records a past observation. Done cards need current evidence.
+  if(t.status==='done'&&(!a?.state||a.state==='disconnected'||a.state==='unknown'))return '';
+  if(a?.state==='awaiting_trust')return a.folder_trust?.title||'Needs folder trust';
+  if(a?.needs_attention)return 'Needs attention';
+  if(a?.state)return a.state;
+  return !run.result?'Launch uncertain — check':run.result.exited?'Exited — review result':run.result.running?'Agent launched · status unknown':'Check launch';
+ }
  private render(){
   if(this.dragging)return;
   this.boardView.setAttribute('aria-pressed',String(this.view==='board'));this.listView.setAttribute('aria-pressed',String(this.view==='list'));

@@ -138,3 +138,37 @@ for(const width of [1440,390,320])test('ticket header dismissal preserves ticket
  await open.click();await page.keyboard.press('Escape');await expect(dialog).toBeHidden();
  expect(await api('board/tickets/'+tickets[0].id)).toEqual(before);
 });
+
+test('Done cards preserve live activity and history without inferring state from an old launch',async({page})=>{
+ const cases=['old','working','attention','unknown','disconnected','exited','released','open'];
+ const rows=cases.map((id,index)=>{
+  const run={id:'launch-'+id,host:'fixture',project:'/fixture',provider:'pi',result:{running:id!=='exited',exited:id==='exited'},released:id==='released',created_at:1700000000};
+  return {...tickets[index],id,title:id,status:id==='open'?'ready':'done',run,runs:[run]};
+ });
+ const writes:string[]=[];
+ await page.route('**/api/v1/board/**',r=>{
+  const path=new URL(r.request().url()).pathname;
+  if(r.request().method()!=='GET')writes.push(path);
+  if(path.endsWith('/activity'))return r.fulfill({json:{items:{
+   working:{state:'working'},attention:{state:'approval',needs_attention:true},
+   unknown:{state:'unknown'},disconnected:{state:'disconnected'},released:{state:'ready'}
+  }}});
+  if(path.endsWith('/tickets'))return r.fulfill({json:{tickets:rows}});
+  return r.fulfill({json:rows[0]});
+ });
+ await page.goto(base+'/#/board');
+ const card=(id:string)=>page.locator('[data-ticket-id="'+id+'"]');
+ await expect(card('working').locator('.ticket-agent-state')).toHaveText('working');
+ await expect(card('attention').locator('.ticket-agent-state')).toHaveText('Needs attention');
+ await expect(card('open')).toContainText('Agent launched · status unknown');
+ for(const id of ['old','unknown','disconnected','exited','released']){
+  await expect(card(id)).toBeVisible();
+  await expect(card(id).locator('.ticket-agent-state')).toHaveCount(0);
+ }
+ await card('old').locator('.ticket-card-title').click();
+ const history=page.locator('.ticket-run-history');
+ await expect(history).toContainText('Running at last check');
+ await history.locator('summary').filter({hasText:'Running at last check'}).click();
+ await expect(history.getByText('Launch ID: launch-old')).toBeVisible();
+ expect(writes).toEqual([]);
+});
