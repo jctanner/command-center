@@ -9,3 +9,7 @@ Phase A analysis complete in [plan 0010](../../plans/0010-routine-wakes.md). Ver
 Phase A implemented. Review packet and owner fingerprint allow a single helper invocation on routine batches. The existing POST and explicit ack remain mandatory. Attempt-level comparison stores no excerpts. Approval and stall events, missing or uncertain evidence, ordinary free-form replies and unverified origin remain protected. Retained signals are observational only.
 
 Validation on p15: cargo fmt --check, cargo clippy --offline --all-targets -- -D warnings, cargo test --offline --locked --lib (188 passed), unittest test_cc_wakes and test_wake_preview (5 + 2 passed), OpenAPI JSON parse, four Command Playwright cases for native and ACP chat provenance, wake controls, paused answer inbox and delay warnings. Guarded preflight found zero pending wakes, Ready owner and paused fallback.
+
+Phase A 81c3297 live. Final pre-stop guard deferred the first attempt when Gordon started working. Warm restart once Ready and clear verified four health and asset paths, unchanged tmux processes, pilot targets and next slot, paused agent fallback, jobs state and one transfer route. Read-only observations returned rule version 1 in observe_only mode, initially empty. No synthetic live wake.
+
+Phase B local candidate index prepared after deployment, owner-only outside git. See plan 0010 for mix. No provider calls. Pending content review and mix feedback.

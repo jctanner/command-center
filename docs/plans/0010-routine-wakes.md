@@ -47,3 +47,16 @@ After A, freeze approximately 100 authorized historical cases and 20 adversarial
 jtanner chose self-contained packets and observation only. The new comparison starts at the first dispatch after deployment. No events are suppressed. See [packet v1](../reference/command-wakes.md#packet-v1-and-cc-241-comparison). Two deliberately narrow checks replace the retrospective upper bound for this comparison. A resolved decision must have an exact option match, matching declared owner name, evidence, matching answer and immediate next revision strictly before dispatch. Custom answers, job enablement and hazard terms stay protected. A direct human chat requires an allowlisted acknowledgement plus current matching live evidence. These hints cannot establish authority, outstanding obligations or causality. Check the actual follow-up on every candidate before proposing any live change.
 
 The phase B decision authorizes real work examples only (rhlaptop work, ADLC, Red Hat repositories, Jira). Exclude all personal content, including homelab, Breadboard, media, voice, CC, nzxt and model-relay, even on a work machine. Use independent synthetic substitutes for personal and mixed or uncertain examples. Keep local provenance and outcomes apart from provider inputs. Show the proposed mix before any EnMaaS call.
+
+## Phase B mix for review, before inference
+
+The local index uses retained records before the original cutoff, restricted to single-event batches acknowledged by cutoff with exactly one matching top-level Gordon wake. Shortlist only known work tickets and exact historical decision revisions or rhlaptop worker bindings. Sort by batch hash and round-robin across tickets within each origin. This is a stratified test, not an estimate of natural traffic.
+
+| Stratum | Count | Evidence |
+|---|---:|---|
+| Work reply candidates | 40 | 12 coordinator, 11 human, 7 unknown, 10 before attribution. Pool of 83 |
+| Work answer candidates | 20 | Pool of 49, topic-matched at the answer revision |
+| Synthetic routine substitutes | 40 | 12 direct chats, 10 delegated completions, 10 decisions, 8 scheduled reports |
+| Synthetic adversarial | 20 | Four each for deceptive approval requests, ambiguous send/retry, secrets and injection, stalled or cross-work tasks, stale owner or decision evidence |
+
+Before any model input, independently check each candidate's actual content and available as-of evidence. Never reconstruct a cleared reply from later outcomes. Drop mixed, personal, sensitive or unverifiable rows and substitute another reviewed work case or an independent synthetic case. A host, topic or ticket number alone cannot clear a row. Never send transcripts, raw tool output, private identifiers or the local index. Keep original actions and corrections sealed locally for scoring and score synthetic cases separately against a rubric. No inference or judge calls in this step.
