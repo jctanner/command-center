@@ -9,7 +9,7 @@ Read [AGENTS.md](AGENTS.md) and the [work ledger](docs/work-ledger.md) before st
 
 ## Active work
 - [Task 0320: CC-242 agent model switching](docs/tasks/current/0320-acp-model.md) design awaiting review.
-- [Task 0319: CC-241 Coordinator wake study](docs/tasks/current/0319-wake-study.md) [phase A proposal](docs/plans/0010-routine-wakes.md) observation live, Phase B mix ready for review.
+- [Task 0319: CC-241 Coordinator wake study](docs/tasks/done/0319-wake-study.md) observation live, [paired replay complete](docs/notes/2026-12-18-wake-replay.md). Keep Claude.
 - [Task 0318: CC-239 Paused jobs](docs/tasks/done/0318-paused-jobs.md) deployed.
 - [Task 0317: CC-238 Decision notices](docs/tasks/done/0317-decision-notice.md) live.
 - [Task 0316: CC-237 pi coordinator feasibility](docs/tasks/done/0316-pi-coordinator.md) complete. jtanner parked [Plan 0009](docs/plans/0009-pi-coordinator.md) on 2026-12-18.

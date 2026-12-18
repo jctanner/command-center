@@ -13,3 +13,7 @@ Validation on p15: cargo fmt --check, cargo clippy --offline --all-targets -- -D
 Phase A 81c3297 live. Final pre-stop guard deferred the first attempt when Gordon started working. Warm restart once Ready and clear verified four health and asset paths, unchanged tmux processes, pilot targets and next slot, paused agent fallback, jobs state and one transfer route. Read-only observations returned rule version 1 in observe_only mode, initially empty. No synthetic live wake.
 
 Phase B local candidate index prepared after deployment, owner-only outside git. See plan 0010 for mix. No provider calls. Pending content review and mix feedback.
+
+Phase B mix approved. Screen each case before inference, enforce synthetic substitutions for personal and mixed data, keep sealed outcomes local and judge disputes only. No live CC actions.
+
+Phase B complete. [Replay report](../../notes/2026-12-18-wake-replay.md) and shuffled labels record the screened 55 work, 45 synthetic routine and 20 synthetic challenge cases. Both judges assessed only the 69 disputes. No model or owner change, no automatic suppression, no deployment. Verified offline scorer against the four runs and both judge outputs, three unit tests passed. Retain the current coordinator. Further operational changes require a new decision.
