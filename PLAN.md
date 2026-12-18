@@ -8,6 +8,7 @@ Read [AGENTS.md](AGENTS.md) and the [work ledger](docs/work-ledger.md) before st
 - [Milestone 0001: maintainable project records](docs/milestones/0001-maintainable-project-records.md) — complete.
 
 ## Active work
+- [Task 0321: CC-244 Coordinator evaluation design](docs/tasks/done/0321-coordinator-eval.md) [design and budget](docs/notes/2026-12-18-coordinator-eval.md) awaiting approval.
 - [Task 0320: CC-242 agent model switching](docs/tasks/current/0320-acp-model.md) design awaiting review.
 - [Task 0319: CC-241 Coordinator wake study](docs/tasks/done/0319-wake-study.md) observation live, [paired replay complete](docs/notes/2026-12-18-wake-replay.md). Keep Claude.
 - [Task 0318: CC-239 Paused jobs](docs/tasks/done/0318-paused-jobs.md) deployed.
