@@ -294,6 +294,7 @@ fn historical_link(run: &serde_json::Value) -> Option<Link> {
 
 // Backfill once. Multiple saved sources for the same conversation are ambiguous.
 pub(crate) fn init(c: &rusqlite::Connection) -> rusqlite::Result<()> {
+    crate::workstreams::init(c)?;
     c.execute_batch("CREATE TABLE IF NOT EXISTS agent_launch_names(id TEXT PRIMARY KEY,endpoint TEXT NOT NULL,provider TEXT NOT NULL,name TEXT NOT NULL,card TEXT);")?;
     if c.table_exists(None, "agent_card_links")? {
         return Ok(());
@@ -372,6 +373,7 @@ pub(crate) fn transfer_restart(
     copy_card(c, &key(scope, old), &key(scope, new))
 }
 fn copy_card(c: &rusqlite::Connection, old: &str, new: &str) -> Result<(), ApiError> {
+    crate::workstreams::transfer(c, old, new)?;
     let card = read(c, old)?;
     if card.revision == 0 || read(c, new)?.revision != 0 {
         return Ok(());
@@ -721,6 +723,7 @@ mod restart_tests {
         let c = rusqlite::Connection::open_in_memory().unwrap();
         c.execute_batch("CREATE TABLE agent_cards(scope TEXT PRIMARY KEY, revision INTEGER NOT NULL,name TEXT NOT NULL,notes TEXT NOT NULL,color TEXT NOT NULL,pinned INTEGER NOT NULL,chat_color INTEGER NOT NULL);").unwrap();
         crate::agent_layout::init(&c).unwrap();
+        crate::workstreams::init(&c).unwrap();
         c.execute(
             "INSERT INTO agent_cards VALUES(?1,7,'Named','Notes','#46acec',1,0)",
             [key("scope", "old")],

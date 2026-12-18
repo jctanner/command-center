@@ -589,11 +589,13 @@ test('Watch all agents covers new workers, preserves manual drafts and labels wa
  await page.route('**/api/v1/command/wakes/targets',r=>r.fulfill({json:targets}));
  await page.route('**/api/v1/command/wakes',r=>{
   if(r.request().method()==='POST'){
-   const body=r.request().postDataJSON();writes.push(body);policy.watch_all=body.watch_all;policy.revision++;
+   const body=r.request().postDataJSON();writes.push(body);if(body.action==='set_muted')item.wake_watch=body.muted?'muted':'watched';
+   else policy.watch_all=body.watch_all;
+   item.wake_control.revision=++policy.revision;
   }
   return r.fulfill({json:{policy,pending:[],count:0,last_wake:null,history:[]}});
  });
- const item={id:'worker',session:'$1',session_name:'work',window:'@1',window_name:'Studio',pane:'%1',project:'/fixture',agent:'pi',prompt:'Live agent',context:'',status:'live',attention:{instance:'studio'},wake_watch:'watched',activity:{state:'ready',source:'pi_bridge',observed_at:Date.now()/1000}};
+ const item={id:'worker',session:'$1',session_name:'work',window:'@1',window_name:'Studio',pane:'%1',project:'/fixture',agent:'pi',prompt:'Live agent',context:'',status:'live',attention:{instance:'studio'},wake_watch:'watched',wake_control:{worker:worker.key,revision:3},activity:{state:'ready',source:'pi_bridge',observed_at:Date.now()/1000}};
  await page.route('**/api/v1/queue',r=>r.fulfill({json:{checked_at:Date.now()/1000,hosts:[{id:'local',name:'Machine',connection_revision:'rev',items:[item]}]}}));
  await page.goto(base+'/#/settings');
  await page.locator('#settings-coordinator-tab').click();
@@ -614,7 +616,16 @@ test('Watch all agents covers new workers, preserves manual drafts and labels wa
  await page.keyboard.press('Escape');
  await page.goto(base+'/#/queue');
  await expect(page.locator('.queue-card').getByRole('img',{name:'Watched by coordinator'})).toBeVisible();
+ const card=page.locator('.queue-card');
+ await card.click({button:'right'});
+ await page.getByRole('menuitem',{name:'Stop coordinator notifications'}).click();
+ await expect(card.getByRole('img',{name:'Coordinator notifications muted'})).toBeVisible();
+ expect(writes[1]).toEqual({action:'set_muted',revision:4,worker:worker.key,muted:true});
  await page.setViewportSize({width:390,height:840});
+ await expect(card.getByRole('img',{name:'Coordinator notifications muted'})).toBeVisible();
+ await card.click({button:'right'});
+ await page.getByRole('menuitem',{name:'Resume coordinator notifications'}).click();
+ await expect.poll(()=>writes[2]).toEqual({action:'set_muted',revision:5,worker:worker.key,muted:false});
  await expect(page.locator('.queue-card').getByRole('img',{name:'Watched by coordinator'})).toBeVisible();
 });
 
@@ -655,7 +666,7 @@ test('worker cap shows local eligibility and can change independently of watches
 
 test('watched live approvals use native and ACP guards, never coordinator decisions',async({page})=>{
  const item={id:'worker',ticket_number:73,session:'$1',session_name:'work',window:'@89',window_name:'Worker',pane:'%1',project:'/fixture',agent:'claude',prompt:'Run this command?',context:'',status:'attention',attention:{instance:'studio'},wake_watch:'watched',activity:{state:'approval',source:'terminal_prompt',transition:'prompt1',observed_at:Date.now()/1000}};
- const acp={...item,id:'acp',pane:'%3',window_name:'Broker',activity:{...item.activity,source:'acp_broker',transition:'cursor'},acp:{instance:'broker-start',broker:'broker',conversation:'session'}};
+ const acp={...item,id:'acp',wake_watch:'muted',pane:'%3',window_name:'Broker',activity:{...item.activity,source:'acp_broker',transition:'cursor'},acp:{instance:'broker-start',broker:'broker',conversation:'session'}};
  const pi={...item,id:'pi',agent:'pi',window_name:'Pi input',pane:'%4',activity:{...item.activity,source:'pi_bridge'}};
  const posts:any[]=[];
  let items=[item,acp,pi,{...item,id:'other',window_name:'Private',wake_watch:''}];

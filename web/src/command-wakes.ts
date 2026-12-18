@@ -1,7 +1,7 @@
 type Binding={key:string;name:string;host:string;pane:string;instance:string;conversation:string};
 type Target=Binding&{supported:boolean;transport:string;coordinator:boolean};
 type Snapshot={
- policy:{watch_all?:boolean;revision:number;owner:Binding|null;paused:boolean;workers:{worker:Binding}[];reason:string};
+ policy:{muted?:Binding[];watch_all?:boolean;revision:number;owner:Binding|null;paused:boolean;workers:{worker:Binding}[];reason:string};
  decision_warning?:string|null;count:number;last_wake:number|null;
  hourly_cap:number;worker_attempts:number;cap_reached:boolean;next_wake_at:number|null;
  batch_seconds:number;worker_batch_seconds:number;
@@ -61,7 +61,7 @@ export class CommandWakes {
   const coverage=s.policy.owner?(s.policy.watch_all?'All agents':s.policy.workers.length+' selected'):'';
   this.toggle.textContent='Wakes · '+s.count;
   this.toggle.setAttribute('aria-label','Wakes · '+status+' · '+s.count+' pending');
-  this.toggle.title=[capNotice(s),status,coverage,s.policy.owner?name(s.policy.owner):'No coordinator designated',s.cap_reached?'':s.count+' pending','Last wake '+(s.last_wake?stamp(s.last_wake):'never')].filter(Boolean).join(' · ');
+  this.toggle.title=[capNotice(s),status,coverage,s.policy.muted?.length?s.policy.muted.length+' muted':'',s.policy.owner?name(s.policy.owner):'No coordinator designated',s.cap_reached?'':s.count+' pending','Last wake '+(s.last_wake?stamp(s.last_wake):'never')].filter(Boolean).join(' · ');
  }
  async refresh(){
   if(this.busy||this.dialog.open)return;
@@ -190,7 +190,7 @@ export class CommandWakes {
   for(const v of targets.filter(t=>!t.coordinator)){
    const label=el('label'),input=el('input');input.type='checkbox';input.value=v.key;
    input.defaultChecked=p.workers.some(w=>w.worker.key===v.key);input.dataset.instance=v.instance;
-   label.append(input,document.createTextNode(name(v)));workers.append(label);
+   label.append(input,document.createTextNode(name(v)+(p.muted?.some(b=>b.key===v.key)?' · Muted in Agents':'')));workers.append(label);
   }
   if(!p.watch_all)for(const w of p.workers)if(!targets.some(t=>t.key===w.worker.key))workers.append(el('p','Unavailable · '+name(w.worker)));
   const save=button(p.owner?'Update and enable':'Enable wakes',()=>{

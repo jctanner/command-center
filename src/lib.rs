@@ -25,6 +25,7 @@ mod questions;
 mod queue;
 mod schedules;
 mod transfers;
+mod workstreams;
 pub use schedules::{replay_pr_watch, workflow_output};
 mod signals;
 mod slack;
@@ -259,6 +260,10 @@ pub fn router(state: Arc<AppState>, web_dir: std::path::PathBuf) -> Router {
         .route(
             "/api/v1/settings/agents",
             get(agent_layout::view).put(agent_layout::save),
+        )
+        .route(
+            "/api/v1/agents/workstreams",
+            get(workstreams::view).put(workstreams::save),
         )
         .route("/api/v1/queue", get(queue::snapshot))
         .route("/api/v1/attention/read", post(attention::read))

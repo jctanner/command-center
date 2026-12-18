@@ -26,3 +26,7 @@ For durable infrastructure facts and cross-ticket handoff context, use `cc-memor
 For Command, human decision briefs and reconciling answers, read coordinator/.claude/skills/cc-decisions/SKILL.md from the repository root. Draft by default. Publish only in scope. Keep live approvals separate.
 
 Use cc-wakes for a verified Command wake. If the human has selected a worker in Wakes, a scoped handoff may include the completion-report instructions in docs/reference/command-wakes.md. Never impersonate a worker, add subscriptions, or infer new coordination authority from an event.
+
+### Shared workstreams
+
+For a requested grouping or a delegated workstream, use [agent card ordering](../../../../docs/reference/agent-card-ordering.md) in the CC repository. GET /api/v1/agents/workstreams and /api/v1/queue. Resolve exact host, agent instance and card.order_key for each ordinary agent. Avoid scheduled-run cards and ambiguous matches. PUT /api/v1/agents/workstreams with matching Origin, the observed revision and all groups, omitting derived decisions. Use a new UUID on create. Keep unrelated groups intact. Add or remove members by order_key, keep the ticket number numeric or null and update status with a short verified handoff stating who needs what from whom. Use cc-N.topic for relevant decision topics. Re-read on conflict or uncertainty. Never silently move a card out of another workstream. Dissolving a group removes presentation metadata only. No agent sends, ticket changes, approvals or closures are implied.

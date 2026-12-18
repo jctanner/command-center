@@ -1,3 +1,4 @@
+import {Workstreams} from './workstreams';
 import {WorkflowRuns,type WorkflowRun} from './workflow-runs';
 import {automatedRow} from './chat-origin';
 import type {CommandWorkspace} from './command';
@@ -23,7 +24,7 @@ type AgentState = 'working' | 'ready' | 'approval' | 'awaiting_trust' | 'rate_li
 type Activity = { state: AgentState; source: string; reason: string; evidence_at?: number; observed_at: number; transition?: string };
 export type AgentFileTarget={host:string;connection:string;path:string};
 export type QueueTarget = { instance?:string|null;host: string; connection: string; session: string; window: string; pane: string };
-type Item = {schedule?:{id:string;title:string;due:number;launch:string};wake_watch?:'watched'|'paused';ticket_number?:number;runtime_seconds?:number|null;acp?:{command_running?:boolean;broker:string;instance:string;endpoint?:string;conversation?:string};token_metrics?:TokenMetrics|null; folder_trust?:InputQuestion|null; background_tasks?:BackgroundSnapshot|null;card?:AgentCard;attention?: ReadState; id: string; session: string; session_name: string; window: string; window_name: string; pane: string; project: string; agent: string; prompt: string; context: string; status?: 'attention' | 'live' | 'disconnected'; activity?: Activity; last_seen?: number };
+type Item = {schedule?:{id:string;title:string;due:number;launch:string};wake_watch?:'watched'|'paused'|'muted';wake_control?:{worker:string;revision:number};ticket_number?:number;runtime_seconds?:number|null;acp?:{command_running?:boolean;broker:string;instance:string;endpoint?:string;conversation?:string};token_metrics?:TokenMetrics|null; folder_trust?:InputQuestion|null; background_tasks?:BackgroundSnapshot|null;card?:AgentCard;attention?: ReadState; id: string; session: string; session_name: string; window: string; window_name: string; pane: string; project: string; agent: string; prompt: string; context: string; status?: 'attention' | 'live' | 'disconnected'; activity?: Activity; last_seen?: number };
 type Host = { id: string; name: string; connection_revision: string; error?: string; limited: boolean; items: Item[] };
 type Snapshot = { workflow_runs?:WorkflowRun[]; layout?:AgentLayout|null;checked_at: number; hosts: Host[] };
 type Message = { kind?:'command'|'command_output'; id: string; role: 'user' | 'assistant'; text: string; timestamp: string; order?: number; truncated?: boolean };
@@ -54,7 +55,7 @@ function stateBadge(activity?: Activity, fallback: AgentState = 'unknown') {
   return badge;
 }
 export class AttentionQueue {
-  private orderError?:string;private orderBusy=false;private dragging?:{key:string;revision:number;x?:number;y?:number;moved?:boolean;target?:string;before?:boolean};
+  private cardActionError?:string;private orderBusy=false;private dragging?:{key:string;revision:number;x?:number;y?:number;moved?:boolean;target?:string;before?:boolean};
   private acpChat!:AcpChat;private nativeNodes:HTMLElement[]=[];private nativeHidden=new Map<HTMLElement,boolean>();
   private notifications = new AgentNotifications();
   private mute = node('button', 'Mute notifications');
@@ -191,14 +192,14 @@ export class AttentionQueue {
     this.hostSelect.onchange = () => { this.openedForRead = ''; this.host = this.hostSelect.value; this.project = ''; this.render(); };
     this.projectSelect.onchange = () => { this.openedForRead = ''; this.project = this.projectSelect.value; this.render(); };
     this.statusSelect.onchange = () => { this.openedForRead = ''; this.render(); };
-    const refresh = node('button', 'Refresh'); refresh.setAttribute('aria-label','Refresh queue'); refresh.onclick = () => { this.orderError=undefined;void this.refresh(); if (this.selected) void this.loadDetail(); };
+    const refresh = node('button', 'Refresh'); refresh.setAttribute('aria-label','Refresh queue'); refresh.onclick = () => { this.cardActionError=undefined;void this.refresh(); if (this.selected) void this.loadDetail(); };
     const done=node('button','Done');done.type='button';done.className='queue-filters-done';done.onclick=()=>this.closeFilters();
     const reset=node('button','Clear filters');reset.type='button';reset.onclick=()=>{this.host=this.project='';this.statusSelect.value='';this.openedForRead='';this.render();};
     const label=(text:string,control:HTMLElement)=>{const label=node('label',text);label.append(control);return label;};filters.append(label('Status',this.statusSelect),label('Machine',this.hostSelect),label('Project',this.projectSelect));
     this.filterPanel.className='queue-filter-dialog';this.filterPanel.id='queue-filter-dialog';this.filterPanel.setAttribute('aria-labelledby','queue-filter-title');const filterTitle=node('h2','Agent filters and tools');filterTitle.id='queue-filter-title';const explanation=node('p','Search stays in the toolbar. These filters narrow the agent list; Clear filters leaves your search intact.');
     this.filterTrigger.type='button';this.filterTrigger.className='queue-filter-trigger';this.filterTrigger.setAttribute('aria-haspopup','dialog');this.filterTrigger.setAttribute('aria-controls',this.filterPanel.id);this.filterTrigger.onclick=()=>{this.filterPanel.showModal();this.statusSelect.focus();};this.filterPanel.addEventListener('cancel',e=>{e.preventDefault();this.closeFilters();});
     const needsYou=node('button','Needs You');needsYou.type='button';needsYou.id='agents-needs-you';needsYou.setAttribute('aria-haspopup','dialog');
-    const tools=node('div');tools.className='queue-filter-tools';const allOutboxes=node('button','All outboxes');allOutboxes.type='button';allOutboxes.onclick=()=>{this.closeFilters();this.outbox.open();};tools.append(refresh,allOutboxes,reset,done);this.filterPanel.append(filterTitle,explanation,filters,this.inboxControls,tools,this.filterChecked);document.body.append(this.filterPanel);heading.append(title,startAgent,needsYou,this.search,this.filterTrigger,this.searchStatus);
+    const tools=node('div');tools.className='queue-filter-tools';const allOutboxes=node('button','All outboxes');allOutboxes.type='button';allOutboxes.onclick=()=>{this.closeFilters();this.outbox.open();};const manage=node('button','Workstreams');manage.type='button';manage.onclick=()=>{this.closeFilters();this.streams.edit();};tools.append(refresh,allOutboxes,manage,reset,done);this.filterPanel.append(filterTitle,explanation,filters,this.inboxControls,tools,this.filterChecked);document.body.append(this.filterPanel);heading.append(title,startAgent,needsYou,this.search,this.filterTrigger,this.searchStatus);
     this.inboxControls.className = 'queue-inbox-controls';
     for (const [value, label] of [['', 'All agents'], ['needs_attention', 'Needs attention']]) {
       const b = node('button', label); b.dataset.filter = value; b.onclick = () => { this.statusSelect.value = value; this.openedForRead = ''; this.render(); }; this.inboxControls.append(b);
@@ -366,12 +367,35 @@ export class AttentionQueue {
   private openCardActions(host:Host,item:Item,x:number,y:number){
     const action=(text:string,run:()=>void)=>{const button=node('button',text);button.type='button';button.setAttribute('role','menuitem');button.onclick=()=>{this.cardMenu.hidden=true;run();};button.disabled=!item.attention?.instance||stateOf(item)==='disconnected';return button;};
     const edit=action('Edit card',()=>this.openCardEditor(host,item));const pin=action(item.card?.pinned?'Unpin card':'Pin card',()=>{void this.setCardPinned(host,item);});const close=action('Close agent…',()=>this.openAgentClose(host,item));close.className='danger';const restart=action(item.acp?'Restart & update broker…':'Restart agent…',()=>this.openAgentRestart(host,item));restart.title=item.acp?'Resume this conversation using the current deployed broker':'';const mode=action('Switch connection mode…',()=>this.openModeSwitch(host,item));mode.disabled ||= !['codex','claude'].includes(item.agent);mode.title=['codex','claude'].includes(item.agent)?'Resume the same '+item.agent+' conversation in '+(item.acp?'native':'ACP')+' mode':'Pi resume handoffs are not verified';const moves:HTMLButtonElement[]=[];if(this.canReorder(item)){for(const [label,step]of [['Move pinned card up',-1],['Move pinned card down',1]]as const){const move=action(label,()=>{void this.stepPinned(item.card!.order_key!,step);});const keys=this.visiblePinnedKeys(),index=keys.indexOf(item.card!.order_key!);move.disabled=index<0||index+step<0||index+step>=keys.length;moves.push(move);}}const modelActions=item.acp?[]:[action('Change model…',()=>this.openAgentRestart(host,item,true))];
-    this.cardMenu.replaceChildren(edit,pin,...moves,...modelActions,restart,mode,close);this.cardMenu.hidden=false;this.cardMenu.style.left=`${Math.max(8,Math.min(x,innerWidth-220))}px`;this.cardMenu.style.top=`${Math.max(8,Math.min(y,innerHeight-this.cardMenu.offsetHeight-8))}px`;edit.focus();
+    const work=item.card?.order_key&&!item.schedule?[action('Workstream…',()=>this.streams.edit(item.card?.order_key))]:[];
+    const notifications:HTMLButtonElement[]=[];
+    if(item.wake_control&&item.wake_watch&&!host.error){
+      const muted=item.wake_watch==='muted';
+      const toggle=action(muted?'Resume coordinator notifications':'Stop coordinator notifications',()=>void this.changeWatch(item));
+      toggle.title='Only this agent instance. Your own alerts and pending wakes are unchanged.';
+      notifications.push(toggle);
+    }
+    this.cardMenu.replaceChildren(edit,...work,pin,...moves,...notifications,...modelActions,restart,mode,close);this.cardMenu.hidden=false;this.cardMenu.style.left=`${Math.max(8,Math.min(x,innerWidth-this.cardMenu.offsetWidth-8))}px`;this.cardMenu.style.top=`${Math.max(8,Math.min(y,innerHeight-this.cardMenu.offsetHeight-8))}px`;edit.focus();
+  }
+  private async changeWatch(item:Item){
+    if(!item.wake_control)return;
+    this.cardActionError=undefined;
+    try {
+      const result=await fetch('/api/v1/command/wakes',{
+        method:'POST',headers:{'Content-Type':'application/json'},signal:AbortSignal.timeout(30000),
+        body:JSON.stringify({action:'set_muted',...item.wake_control,muted:item.wake_watch!=='muted'}),
+      });
+      if(!result.ok)throw new Error(String(result.status));
+    } catch {
+      this.cardActionError='Could not confirm coordinator notifications. Check the refreshed card before trying again.';
+    }
+    await this.refreshing;
+    await this.refresh();
   }
   private canReorder(item:Item){return !!item.card?.pinned&&!!item.card.order_key&&agentLayout()?.pinned_sort==='manual'&&!this.orderBusy;}
   private visiblePinnedKeys(){return [...this.list.querySelectorAll<HTMLElement>('[data-order-key]')].map(card=>card.dataset.orderKey!);}
   private async stepPinned(key:string,step:number){const keys=this.visiblePinnedKeys(),index=keys.indexOf(key),target=keys[index+step];if(target)await this.movePinned(key,target,step<0,agentLayout()?.revision);}
-  private async movePinned(key:string,target:string,before:boolean,revision?:number){const layout=agentLayout();if(!layout||layout.pinned_sort!=='manual'||this.orderBusy||key===target)return;if(revision!==layout.revision){this.orderError='Pinned order changed while moving. Check the list and try again.';this.render();return;}const order=layout.order.filter(k=>k!==key),index=order.indexOf(target);if(index<0||!layout.order.includes(key))return;order.splice(index+(before?0:1),0,key);this.orderError=undefined;this.orderBusy=true;this.render();try{await saveAgentLayout({revision:layout.revision,order});this.feedback.textContent='Pinned order saved.';}catch(e){this.feedback.dataset.error='true';this.orderError=String(e)+' Order was not retried.';this.feedback.textContent=this.orderError;try{await loadAgentLayout();}catch{/* Keep the last observed order. */}}finally{this.orderBusy=false;this.render();const card=this.list.querySelector<HTMLElement>(`[data-order-key="${key}"]`);card?.focus({preventScroll:true});}}
+  private async movePinned(key:string,target:string,before:boolean,revision?:number){const layout=agentLayout();if(!layout||layout.pinned_sort!=='manual'||this.orderBusy||key===target)return;if(revision!==layout.revision){this.cardActionError='Pinned order changed while moving. Check the list and try again.';this.render();return;}const order=layout.order.filter(k=>k!==key),index=order.indexOf(target);if(index<0||!layout.order.includes(key))return;order.splice(index+(before?0:1),0,key);this.cardActionError=undefined;this.orderBusy=true;this.render();try{await saveAgentLayout({revision:layout.revision,order});this.feedback.textContent='Pinned order saved.';}catch(e){this.feedback.dataset.error='true';this.cardActionError=String(e)+' Order was not retried.';this.feedback.textContent=this.cardActionError;try{await loadAgentLayout();}catch{/* Keep the last observed order. */}}finally{this.orderBusy=false;this.render();const card=this.list.querySelector<HTMLElement>(`[data-order-key="${key}"]`);card?.focus({preventScroll:true});}}
   private clearPinnedDrag(){this.dragging=undefined;for(const card of this.list.querySelectorAll('.queue-card'))card.classList.remove('pin-drop-before','pin-drop-after','pin-dragging');}
   private bindPinnedDrag(card:HTMLButtonElement,handle:HTMLElement,key:string){
     handle.classList.add('queue-pin-drag');handle.title='Drag to reorder. Alt+↑/↓ or card menu also moves this card.';handle.setAttribute('aria-label','Drag pinned card to reorder');
@@ -458,10 +482,11 @@ export class AttentionQueue {
     if(selected?.getClientRects().length)selected.scrollIntoView({block:'nearest',inline:'nearest'});
     return true;
   }
+  private streams=new Workstreams(()=>this.render());
   private expandedSchedules=new Set<string>();
   private draftKey() { return `${this.selected}/${this.detailData?.instance || 'unverified'}`; }
   private render() {
-    if (!this.visible||this.dragging) return;
+    if (!this.visible||this.dragging||this.streams.dragging) return;
     const hosts = this.snapshot?.hosts || [];
     for(const host of hosts)for(const item of host.items)if(item.card&&item.attention?.instance)this.mergeCard(item,item.attention.instance,item.card);
     this.options(this.hostSelect, 'All machines', hosts.map(h => [h.id, h.name]), this.host);
@@ -518,6 +543,12 @@ export class AttentionQueue {
     this.searchStatus.textContent=this.search.value.trim()?`${entries.length} matching agent${entries.length===1?'':'s'}`:'';
     const scroll = this.list.scrollTop;
     this.cardTokens.clear();
+    const streamKey=(item:Item)=>item.schedule?'':item.card?.order_key||'';
+    if(!this.command)this.streams.members=hosts.flatMap(h=>h.items.flatMap(item=>streamKey(item)?[{
+      key:streamKey(item),label:agentTitle(item)+' · '+h.name,
+      state:h.error?'disconnected':[stateOf(item).replaceAll('_',' '),unread(item.attention)?'unread':'',
+        item.activity?.evidence_at?new Date(item.activity.evidence_at*1000).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'}):''].filter(Boolean).join(' · ')
+    }]:[]));
     const cards=(this.command?[]:entries).map(({ h, item }) => {
       const b = node('button'); b.className = item.id === this.selected ? 'queue-card selected' : 'queue-card'; b.dataset.agentId=item.id;if(item.card?.pinned&&item.card.order_key)b.dataset.orderKey=item.card.order_key;b.setAttribute('aria-pressed', String(item.id === this.selected)); b.classList.toggle('needs-attention', needsAttention(item));
       b.oncontextmenu=event=>{event.preventDefault();this.openCardActions(h,item,event.clientX,event.clientY);};b.onkeydown=event=>{if(event.altKey&&!event.ctrlKey&&!event.shiftKey&&!event.metaKey&&['ArrowDown','ArrowUp'].includes(event.key)&&this.canReorder(item)){event.preventDefault();void this.stepPinned(item.card!.order_key!,event.key==='ArrowUp'?-1:1);return;}if(!event.ctrlKey&&!event.shiftKey&&!event.altKey&&!event.metaKey&&['ArrowDown','ArrowUp','Home','End'].includes(event.key)){event.preventDefault();const cards=[...this.list.querySelectorAll<HTMLButtonElement>('.queue-card')],i=cards.indexOf(b);cards[event.key==='Home'?0:event.key==='End'?cards.length-1:(i+(event.key==='ArrowDown'?1:cards.length-1))%cards.length]?.focus();}else if(event.key==='ContextMenu'||event.shiftKey&&event.key==='F10'){event.preventDefault();const rect=b.getBoundingClientRect();this.openCardActions(h,item,rect.left,rect.bottom);}};b.title='Right-click or Shift+F10 for agent actions';
@@ -531,7 +562,7 @@ export class AttentionQueue {
       const metrics=item.token_metrics;const model=metrics?.association==='process'&&metrics.provider===item.agent&&(!metrics.instance||metrics.instance===item.attention?.instance)?metrics.model?.trim():'';const harness=model?`${item.agent} / ${model}`:item.agent;
       const context=node('small');context.className='queue-card-context';if(item.acp){const badge=node('span','ACP');badge.className='agent-protocol';context.append(badge,document.createTextNode(' · '));}context.title=`${h.name} · ${harness} · ${item.project} · ${item.session_name} / ${item.window_name} / ${item.pane}`;
       if(item.wake_watch&&!h.error&&stateOf(item)!=='disconnected'){
-        const label=item.wake_watch==='paused'?'Coordinator watch paused':'Watched by coordinator';
+        const label=item.wake_watch==='muted'?'Coordinator notifications muted':item.wake_watch==='paused'?'Coordinator watch paused':'Watched by coordinator';
         const eye=node('span');eye.className='queue-watch '+item.wake_watch;eye.title=label;
         eye.setAttribute('role','img');eye.setAttribute('aria-label',label);
         machine.prepend(eye);context.prepend(eye.cloneNode(true));context.title+=' · '+label;
@@ -554,6 +585,7 @@ export class AttentionQueue {
       if (item.attention?.unread_reply) flags.append(node('span', 'Unread reply'));
       b.append(flags);
       if(item.card?.pinned){const label=node('span',this.canReorder(item)?'⠿':'Pinned');label.className='queue-card-pin-label';b.append(label);if(this.canReorder(item))this.bindPinnedDrag(b,label,item.card!.order_key!);}
+      this.streams.bind(b,streamKey(item));
       b.onclick = () => {
         this.workflows.close();
         const firstOpen = this.openedForRead !== item.id;
@@ -567,8 +599,18 @@ export class AttentionQueue {
     });
     const groups=new Map<string,number[]>();
     cards.forEach((_,i)=>{const key=entries[i].item.schedule?.id;if(key){const members=groups.get(key)||[];members.push(i);groups.set(key,members)}});
-    const list:HTMLElement[]=[];
+    const list:HTMLElement[]=this.command?[]:this.streams.warning();
+    const shown=new Set<string>();
+    const filtering=!!(this.search.value.trim()||this.host||this.project||this.statusSelect.value);
     for(const [i,b] of cards.entries()){
+      const work=this.streams.group(streamKey(entries[i].item));
+      if(work){
+        if(!shown.has(work.id)){
+          shown.add(work.id);
+          list.push(this.streams.section(work,cards.filter((_,n)=>work.members.includes(streamKey(entries[n].item))),filtering));
+        }
+        continue;
+      }
       const group=entries[i].item.schedule;
       if(!group){list.push(b);continue}
       const members=groups.get(group.id)!;if(i!==members[0])continue;
@@ -584,13 +626,14 @@ export class AttentionQueue {
       if(expanded)list.push(...sorted.map(n=>cards[n]));
       else list.push(cards[sorted.find(n=>entries[n].item.id===this.selected)??sorted[0]]);
     }
+    if(!this.command&&!filtering)for(const work of this.streams.groups)if(!shown.has(work.id))list.push(this.streams.section(work,[],false));
     const workflows=this.host||this.project||this.statusSelect.value?[]:this.workflows.cards(this.search.value);
     const focusedWorkflow=document.activeElement;
     this.list.replaceChildren(...workflows,...list);
     if(focusedWorkflow instanceof HTMLButtonElement&&workflows.includes(focusedWorkflow))focusedWorkflow.focus({preventScroll:true});
     if(focusedCard)[...this.list.querySelectorAll<HTMLButtonElement>('.queue-card')].find(b=>b.dataset.agentId===focusedCard)?.focus({preventScroll:true});
     this.list.scrollTop = scroll;
-    if (!entries.length&&!workflows.length) this.list.append(node('p', this.snapshot ? 'No agents match these filters.' : 'Checking machines…'));
+    if (!entries.length&&!workflows.length&&!list.length) this.list.append(node('p', this.snapshot ? 'No agents match these filters.' : 'Checking machines…'));
     this.syncPresentation(false);
     this.root.querySelector('h1')!.textContent = compactClient() ? 'Agents' : 'AI Queue';
     for (const b of this.inboxControls.querySelectorAll('button')) b.setAttribute('aria-pressed', String(this.statusSelect.value === b.dataset.filter));
@@ -642,8 +685,8 @@ export class AttentionQueue {
     this.dockHeader(nextHeader);
     this.command?.mount(chosen?this.detail.querySelector<HTMLFormElement>('form.agent-composer'):null);
     const issues = hosts.filter(h => h.error);
-    this.feedback.dataset.error = this.orderError?'true':'false';
-    this.feedback.textContent = this.orderError || (this.snapshot ? `Checked ${new Date(this.snapshot.checked_at * 1000).toLocaleTimeString()}` : 'Checking machines…');
+    this.feedback.dataset.error = this.cardActionError?'true':'false';
+    this.feedback.textContent = this.cardActionError || (this.snapshot ? `Checked ${new Date(this.snapshot.checked_at * 1000).toLocaleTimeString()}` : 'Checking machines…');
     this.filterChecked.textContent=this.feedback.textContent;
     this.hostIssueSummary.hidden=issues.length===0;
     const issueLabel=`${issues.length} machine${issues.length===1?'':'s'} unavailable`;this.hostIssueSummary.textContent=`⚠ ${issues.length}`;this.hostIssueSummary.title=issueLabel;this.hostIssueSummary.setAttribute('aria-label',issueLabel);this.hostIssueChecked.textContent=this.snapshot?`Checked ${new Date(this.snapshot.checked_at*1000).toLocaleTimeString()}`:'Checking machines…';
@@ -993,6 +1036,7 @@ export class AttentionQueue {
     return this.refreshing;
   }
   private async refreshSnapshot() {
+    if(!this.command&&this.visible)void this.streams.refresh();
     try {
       const response = await fetch('/api/v1/queue', { signal: AbortSignal.timeout(60000) });
       if (!response.ok) throw new Error(`Queue unavailable (${response.status})`);

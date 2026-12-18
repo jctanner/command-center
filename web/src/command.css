@@ -145,6 +145,8 @@
 @media(max-width:600px){.cmd-wakes.coordinator-settings{padding:12px}}
 .queue-watch {display:inline-block;vertical-align:middle;width:13px;height:9px;margin:0 5px 2px 1px;border:1px solid currentColor;border-radius:70% 20%;transform:rotate(45deg);color:var(--cc-accent)}
 .queue-watch::before {content:'';display:block;width:5px;height:5px;border-radius:50%;margin:1px auto;background:currentColor}
+.queue-watch.muted {position:relative;color:var(--cc-yellow)}
+.queue-watch.muted::after {content:'';position:absolute;top:-6px;left:5px;height:19px;width:2px;background:currentColor;box-shadow:0 0 0 1px var(--cc-bg)}
 .queue-watch.paused {color:var(--cc-muted);border-style:dashed}
 .cmd-butterfly[data-watch=watched]::after {content:'◉ ' attr(data-name)}
 .cmd-butterfly[data-watch=paused]::after {content:'Ⅱ ' attr(data-name)}
@@ -160,7 +162,7 @@
 .cmd-approvals pre {white-space:pre-wrap;overflow-wrap:anywhere;padding:12px;background:var(--cc-bg);border-radius:8px;font-size:13px}
 .cmd-approvals .cmd-actions {flex-wrap:wrap}
 .cmd-approvals .cmd-actions button {white-space:normal;height:auto;min-height:44px;text-align:left}
-.cmd-butterfly[data-state=approval]:is([data-watch=watched],[data-watch=paused])::before {content:"!";position:absolute;top:-8px;right:-3px;border-radius:50%;width:18px;background:var(--cc-yellow);color:var(--cc-bg);font:bold 14px/18px system-ui;box-shadow:0 0 14px var(--cc-yellow)}
+.cmd-butterfly[data-state=approval]:is([data-watch=watched],[data-watch=paused],[data-watch=muted])::before {content:"!";position:absolute;top:-8px;right:-3px;border-radius:50%;width:18px;background:var(--cc-yellow);color:var(--cc-bg);font:bold 14px/18px system-ui;box-shadow:0 0 14px var(--cc-yellow)}
 
 .cmd-panel aside:has(.cmd-approvals:not([hidden]))>p {display:none}
 

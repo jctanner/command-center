@@ -240,6 +240,8 @@ impl Live {
 #[derive(Default, Serialize, Deserialize)]
 pub(crate) struct Policy {
     #[serde(default)]
+    muted: Vec<Binding>,
+    #[serde(default)]
     watch_all: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     worker_cap: Option<u64>,
@@ -366,16 +368,22 @@ impl Policy {
             .as_ref()
             .is_some_and(|owner| !v.coordinator && v.binding.instance != owner.instance)
     }
+    fn muted(&self, key: &str) -> bool {
+        self.muted.iter().any(|b| b.key == key)
+    }
     fn watches(&self, v: &Live) -> bool {
+        self.covered(v) && !self.muted(&v.binding.key)
+    }
+    fn covered(&self, v: &Live) -> bool {
         self.eligible(v)
             && (self.watch_all || self.workers.iter().any(|w| w.worker.key == v.binding.key))
     }
     pub(crate) fn coverage(
         &self,
         live: &[Live],
-    ) -> std::collections::HashMap<String, &'static str> {
+    ) -> std::collections::HashMap<String, (&'static str, String, u64)> {
         live.iter()
-            .filter(|v| self.watches(v))
+            .filter(|v| self.covered(v))
             .map(|v| {
                 (
                     format!(
@@ -386,13 +394,24 @@ impl Policy {
                         v.target.window,
                         v.target.pane
                     ),
-                    if self.paused { "paused" } else { "watched" },
+                    (
+                        if self.muted(&v.binding.key) {
+                            "muted"
+                        } else if self.paused {
+                            "paused"
+                        } else {
+                            "watched"
+                        },
+                        v.binding.key.clone(),
+                        self.revision,
+                    ),
                 )
             })
             .collect()
     }
     pub(crate) fn permits_cleanup(&self, owner: &str, worker: &str) -> bool {
         !self.paused
+            && !self.muted(worker)
             && self
                 .owner
                 .as_ref()
@@ -406,8 +425,19 @@ impl Policy {
     // Keep cursors only for exact process/conversation keys. New identities
     // start at the observed tail, even if the pane or title is reused.
     fn reconcile(&mut self, live: &[Live]) -> bool {
+        // Absence can just be an offline host. Only retire a mute on positive replacement.
+        let before = self.muted.len();
+        self.muted.retain(|b| {
+            live.iter().any(|v| v.binding.key == b.key)
+                || !live.iter().any(|v| {
+                    v.binding.host == b.host
+                        && v.binding.pane == b.pane
+                        && v.binding.instance != b.instance
+                })
+        });
+        let pruned = before != self.muted.len();
         if !self.watch_all {
-            return false;
+            return pruned;
         }
         let mut workers = std::collections::BTreeMap::new();
         for v in live.iter().filter(|v| self.eligible(v)) {
@@ -420,7 +450,7 @@ impl Policy {
                     && w.scheduled_launch == v.schedule.as_ref().map(|g| g.launch.clone())
             })
         {
-            return false;
+            return pruned;
         }
         let mut previous: std::collections::HashMap<_, _> = std::mem::take(&mut self.workers)
             .into_iter()
@@ -531,7 +561,7 @@ fn observe(c: &Connection, p: &mut Policy, live: &[Live], time: u64) -> Result<(
     }
     let ready: std::collections::HashMap<_, _> = live
         .iter()
-        .filter(|v| !v.coordinator && v.ready)
+        .filter(|v| v.ready && p.watches(v))
         .map(|v| (&v.binding.key, v))
         .collect();
     for w in &mut p.workers {
@@ -680,6 +710,11 @@ async fn targets(State(s): State<Arc<AppState>>) -> Json<Vec<Live>> {
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 enum Control {
+    SetMuted {
+        revision: u64,
+        worker: String,
+        muted: bool,
+    },
     Configure {
         revision: u64,
         owner: String,
@@ -717,6 +752,7 @@ fn apply(c: &Connection, op: Control, live: &[Live], time: u64) -> Result<()> {
     let mut p = policy(c)?;
     let revision = match &op {
         Control::Configure { revision, .. }
+        | Control::SetMuted { revision, .. }
         | Control::SetBatch { revision, .. }
         | Control::SetLimit { revision, .. }
         | Control::Pause { revision }
@@ -737,6 +773,41 @@ fn apply(c: &Connection, op: Control, live: &[Live], time: u64) -> Result<()> {
         .map_err(db)?;
     let mut previous = p.owner.clone();
     let action = match op {
+        Control::SetMuted { worker, muted, .. } => {
+            let v = live
+                .iter()
+                .find(|v| v.binding.key == worker && p.covered(v))
+                .ok_or_else(|| {
+                    conflict("Worker changed or no longer watched. Refresh the queue.")
+                })?;
+            if p.muted(&worker) == muted {
+                return Err(conflict(
+                    "Worker notification setting changed. Refresh the queue.",
+                ));
+            }
+            p.reconcile(live);
+            if muted {
+                if p.muted.len() >= 1024 {
+                    return Err(conflict("Too many muted workers."));
+                }
+                p.muted.push(v.binding.clone());
+            } else {
+                p.muted.retain(|b| b.key != worker);
+                let watch = p
+                    .workers
+                    .iter_mut()
+                    .find(|w| w.worker.key == worker)
+                    .ok_or_else(|| conflict("Worker unavailable."))?;
+                watch.cursor = v.cursor.clone();
+                watch.scheduled_launch = v.schedule.as_ref().map(|g| g.launch.clone());
+            }
+            previous = Some(v.binding.clone());
+            if muted {
+                "worker_muted"
+            } else {
+                "worker_unmuted"
+            }
+        }
         Control::Configure {
             owner,
             workers,
@@ -787,6 +858,10 @@ fn apply(c: &Connection, op: Control, live: &[Live], time: u64) -> Result<()> {
             }
             p.owner = Some(selected.binding.clone());
             p.watch_all = watch_all;
+            if !watch_all {
+                p.muted
+                    .retain(|b| p.workers.iter().any(|w| w.worker.key == b.key));
+            }
             p.reconcile(live);
             p.paused = false;
             previous = p.owner.clone();
@@ -834,6 +909,7 @@ fn apply(c: &Connection, op: Control, live: &[Live], time: u64) -> Result<()> {
             }
             p.owner = None;
             p.watch_all = false;
+            p.muted.clear();
             p.workers.clear();
             p.paused = false;
             "disabled"
@@ -886,9 +962,15 @@ fn apply(c: &Connection, op: Control, live: &[Live], time: u64) -> Result<()> {
     save(c, &p)
 }
 async fn control(State(s): State<Arc<AppState>>, Json(op): Json<Control>) -> Result<Json<Value>> {
+    if matches!(op, Control::SetMuted { .. }) {
+        s.queue.invalidate();
+    }
     let live = if matches!(
         op,
-        Control::Configure { .. } | Control::Resume { .. } | Control::Ack { .. }
+        Control::SetMuted { .. }
+            | Control::Configure { .. }
+            | Control::Resume { .. }
+            | Control::Ack { .. }
     ) {
         targets(State(s.clone())).await.0
     } else {
@@ -1294,6 +1376,16 @@ pub fn worker(s: Arc<AppState>) -> tokio::task::JoinHandle<()> {
     })
 }
 
+pub(crate) async fn linked_coordinators(s: Arc<AppState>) -> Vec<String> {
+    targets(State(s))
+        .await
+        .0
+        .into_iter()
+        .filter(|v| v.coordinator && v.supported)
+        .map(|v| v.binding.key)
+        .collect()
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -1449,6 +1541,75 @@ pub(crate) mod tests {
         assert_eq!(reply_origin(&c, &owner, w).unwrap(), "unknown");
     }
 
+    #[test]
+    fn worker_mute_is_exact_persistent_and_resumes_at_tail() {
+        for all in [true, false] {
+            let (c, mut live) = fixture();
+            live[0].binding.pane = "%0".into();
+            let key = live[1].binding.key.clone();
+            let owner = live[0].binding.key.clone();
+            if all {
+                apply(
+                    &c,
+                    Control::Configure {
+                        revision: 1,
+                        owner: owner.clone(),
+                        watch_all: true,
+                        workers: vec![],
+                    },
+                    &live,
+                    102,
+                )
+                .unwrap();
+            }
+            let rev = policy(&c).unwrap().revision;
+            let op = |revision, muted| Control::SetMuted {
+                revision,
+                worker: key.clone(),
+                muted,
+            };
+            answer(&c, "pending", 1, 103).unwrap();
+            assert!(
+                apply(
+                    &c,
+                    Control::SetMuted {
+                        revision: rev,
+                        worker: owner.clone(),
+                        muted: true
+                    },
+                    &live,
+                    104
+                )
+                .is_err()
+            );
+            apply(&c, op(rev, true), &live, 105).unwrap();
+            assert!(apply(&c, op(rev, false), &live, 106).is_err());
+            let mut p = policy(&c).unwrap();
+            assert!(!p.permits_cleanup(&owner, &key));
+            assert_eq!(p.coverage(&live).values().next().unwrap().0, "muted");
+            observe(&c, &mut p, &live[..1], 107).unwrap();
+            live[1].cursor = Some("silent".into());
+            live[1].approval = Some(10);
+            observe(&c, &mut p, &live, 108).unwrap();
+            assert_eq!(read(&c).unwrap()["count"], 1);
+            assert_eq!(read(&c).unwrap()["policy"]["muted"][0]["key"], key);
+            live[1].approval = None;
+            apply(&c, op(rev + 1, false), &live, 109).unwrap();
+            let mut p = policy(&c).unwrap();
+            observe(&c, &mut p, &live, 110).unwrap();
+            assert_eq!(read(&c).unwrap()["count"], 1);
+            live[1].cursor = Some("new".into());
+            observe(&c, &mut p, &live, 111).unwrap();
+            assert_eq!(read(&c).unwrap()["count"], 2);
+            apply(&c, op(rev + 2, true), &live, 112).unwrap();
+            live[1] = agent("Cut", "restarted");
+            assert!(apply(&c, op(rev + 3, false), &live, 113).is_err());
+            let mut p = policy(&c).unwrap();
+            observe(&c, &mut p, &live, 114).unwrap();
+            assert!(policy(&c).unwrap().muted.is_empty());
+            assert_eq!(p.watches(&live[1]), all);
+        }
+    }
     #[test]
     fn watched_approval_notice_is_read_only_and_deduplicated() {
         let (c, mut live) = fixture();

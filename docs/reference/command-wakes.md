@@ -55,9 +55,15 @@ Attribution is advisory and self-reported. It never grants authority, suppresses
 
 Use the trusted CC API base and exact Origin header on writes. GET `/api/v1/command/wakes` reads policy, the first 64 outstanding events, count, last wake and latest 40 audit records. GET `/api/v1/command/wakes/targets` lists linked identities with process and conversation keys. Keys are opaque and tied to the observed endpoint, tmux scope, process and conversation. This shared API has no authenticated roles. Live matching guards against stale targets. A caller-supplied actor or worker key is attribution and cannot prove who made a request. Never extend access or expose credentials to enable reports.
 
-Configure with `{"action":"configure","revision":3,"owner":"<verified coordinator key>","watch_all":true,"workers":[]}` using the actual revision. Omit watch_all or set it false for an explicit list. Saving starts observation and requires an empty inbox. Automatic membership changes preserve the configuration revision. The policy returns the last reconciled workers. Queue items expose `wake_watch` as `watched` or `paused` for eligible live workers.
+Configure with `{"action":"configure","revision":3,"owner":"<verified coordinator key>","watch_all":true,"workers":[]}` using the actual revision. Omit watch_all or set it false for an explicit list. Saving starts observation and requires an empty inbox. Automatic membership changes preserve the configuration revision. The policy returns the last reconciled workers. Queue items expose `wake_watch` as `watched`, `muted` or `paused` for eligible live workers.
 
-For an authorized worker with access to CC, match your own host, pane, process and conversation to a watched entry in `policy.workers[].worker`. If ambiguous or unavailable, report normally in chat. Generate one UUID and POST `/api/v1/command/completions` once with JSON shaped like this example.
+Right-click a covered agent card and choose **Stop coordinator notifications**. A yellow crossed eye marks a mute. **Resume coordinator notifications** starts at the current reply cursor. A still-open approval can be observed again. Both actions leave the global pause, earlier pending wakes, decision answers, human approvals, unread state and browser alerts alone.
+
+POST `/api/v1/command/wakes` with `{"action":"set_muted","revision":3,"worker":"<binding key>","muted":true}` using the queue item's exact `wake_control` fields. Use false to resume. On conflict refresh and inspect the live worker before another action. The policy stores up to 1024 exclusions in `policy.muted` across disconnects and backend restarts. Match keys against live workers, since unavailable entries can remain. Muting overrides both manual and automatic coverage for that machine, pane, process and conversation. A replacement follows normal selection rules. Disabling the policy clears exclusions.
+
+While muted, CC skips new reply, approval and stall wakes, rejects explicit completion reports and withholds automatic scheduled cleanup. Human access to the agent remains unchanged.
+
+For an authorized worker with access to CC, match your own host, pane, process and conversation to a watched entry in `policy.workers[].worker`. If muted, ambiguous or unavailable, report normally in chat. Generate one UUID and POST `/api/v1/command/completions` once with JSON shaped like this example.
 
 ```json
 {

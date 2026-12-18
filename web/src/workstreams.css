@@ -1,0 +1,19 @@
+.ws-group {border-left:2px solid var(--cc-accent);padding:0 0 1px 7px;margin:6px 0 10px;overflow-wrap:anywhere;min-width:0;background:color-mix(in srgb,var(--cc-accent) 6%,transparent)}
+.ws-group header,.ws-editor .ws-controls {display:flex;align-items:center;gap:5px}
+.ws-group header.drop {outline:2px dashed var(--cc-accent);outline-offset:-2px}
+.ws-group button:first-child {flex:1;min-width:0;text-align:left;white-space:normal;overflow-wrap:anywhere;font-weight:600}
+.ws-group header button {background:none;border:0;padding:6px 4px}
+.ws-group :is(p,small,strong) {display:block;font-size:12px;margin:0 6px 5px;line-height:1.4}
+.ws-group small {color:var(--cc-muted)}
+.ws-group strong {color:var(--cc-accent)}
+.ws-editor {width:min(500px,94vw);max-height:90dvh;overflow:auto;box-sizing:border-box;padding:18px;background:var(--cc-raised);color:inherit;border:1px solid var(--cc-border);border-radius:12px}
+.ws-editor::backdrop {background:#0009}
+.ws-editor :is(label,select,fieldset) {display:block;margin:9px 0;overflow-wrap:anywhere;min-width:0}
+.ws-editor fieldset {border:1px solid var(--cc-border);max-height:32dvh;overflow:auto}
+.ws-editor fieldset label {display:flex;gap:8px;align-items:center}
+.ws-editor fieldset input {width:auto;flex:none}
+.ws-editor :is(select,form>label input) {display:block;width:100%;box-sizing:border-box}
+.ws-editor .ws-controls {justify-content:end;flex-wrap:wrap}
+.ws-editor .ws-controls button:last-child {color:var(--cc-accent)}
+.agent-card-menu {max-height:calc(100dvh - 16px);overflow:auto}
+.ws-group header {min-height:0;height:auto;position:static;background:none;padding:2px;border:0;flex-wrap:nowrap}
