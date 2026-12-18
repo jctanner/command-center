@@ -44,3 +44,5 @@ For durable infrastructure facts and cross-ticket handoff context, use `cc-memor
 If native pi history or status is unverified, use `cc-pi-bridge` to distinguish the installed file from live process evidence. Launch and inventory requests never authorize bridge installation, reload or restart.
 
 For earlier ticket launches, inspect the full ticket `runs` history, including released entries. Prefer `result.verified_conversation` over launch metadata. Use its candidate ID only if the current guarded resume preparation offers it on the original endpoint, project and harness and the candidate is not active. Never use historical `recorded_target` tmux IDs for live operations or choose a transcript by recency. Check an active launch while its original pane is alive to capture the verified association.
+
+Pi may request project trust before its bridge or session exists. For awaiting_trust, direct the human to Agents for a session-only choice. Never answer it, resend the prompt, or select an older conversation to work around the wait.

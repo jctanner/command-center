@@ -61,4 +61,29 @@ class Trust(unittest.TestCase):
   with patch.object(a,'observe',return_value=obs):
    with self.assertRaises(a.Failure):a.execute(dict(action='send',identity=obs['identity'],screen='screen',text='1'))
   self.assertFalse(any(len(c.args)>1 and c.args[1] in ('send-keys','load-buffer','paste-buffer') for c in self.tmux.call_args_list))
+ def pi(self,selection=1):
+  self.marker['provider']='pi';self.tmux.return_value=json.dumps(self.marker)
+  options=['Trust',f'Trust parent folder ({Path(self.root).parent})','Trust (this session only)','Do not trust','Do not trust (this session only)']
+  rows=['─'*120,' Trust project folder?',self.root,' This allows pi to load .pi settings and resources, install missing project packages, and execute project extensions.']
+  rows.extend((' → ' if n==selection else '   ')+v for n,v in enumerate(options,1))
+  rows.extend([' ↑↓ navigate  enter select  escape/ctrl+c cancel','─'*120])
+  return dict(self.obs,kind='pi',visible='\n'.join(rows))
+ def test_pi_verified_session_only_from_each_selection(self):
+  for n in range(1,6):
+   self.tmux.reset_mock()
+   obs=self.pi(n);request=self.request(obs)
+   self.assertEqual(a.provider_activity(obs)['state'],'awaiting_trust')
+   step=1 if n<3 else -1
+   with patch.object(a,'observe',side_effect=[self.pi(i) for i in range(n,3+step,step)]):
+    self.assertTrue(a.answer_folder_trust(request,obs)['submitted'])
+   self.assertEqual([c.args[-1] for c in self.tmux.call_args_list if 'send-keys' in c.args],['Down' if n<3 else 'Up']*abs(n-3)+['Enter'])
+ def test_pi_cannot_accept_parent_or_stale_screen(self):
+  obs=self.pi();request=self.request(obs)
+  for changed in [obs['visible'].replace('Trust (this session only)','Trust everywhere'),obs['visible'].replace('parent folder','sibling folder'),obs['visible']+'\nchat',obs['visible'].replace(self.root,'/tmp/other'),obs['visible'].replace('→',' ')]:
+   self.assertIsNone(a.folder_trust(dict(obs,visible=changed)))
+  with patch.object(a,'observe',return_value=obs):
+   self.assertTrue(a.answer_folder_trust(dict(request,choice='decline'),obs)['not_sent'])
+  with patch.object(a,'observe',side_effect=[obs,self.pi(2),dict(self.pi(3),identity='replacement')]):
+   with self.assertRaises(a.Failure):a.answer_folder_trust(request,obs)
+  self.assertEqual([c.args[-1] for c in self.tmux.call_args_list if 'send-keys' in c.args],['Down','Down'])
 if __name__=='__main__':unittest.main()

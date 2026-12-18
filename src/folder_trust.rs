@@ -138,7 +138,21 @@ pub(crate) async fn enrich(
         .is_some_and(|r| !matches!(r.status.as_str(), "declined" | "rejected"));
     let mut view = prompt_view(&prompt);
     view["submitted"] = json!(blocked);
-    view["choices"] = json!([{"id":"trust","label":"Trust this folder","description":format!("Native choice: {}. Confirms the displayed trust scope; the harness may save this decision.",prompt["labels"][0].as_str().unwrap_or("Trust and continue"))},{"id":"decline","label":"Decline — leave blocked","description":"Records your refusal without sending any keys. The native prompt remains blocked."}]);
+    let (label, description) = if prompt["profile"] == "pi-folder-v1" {
+        ("Trust for this session only", "Allows pi to load project resources, install missing packages and run extensions in this session. No parent or permanent trust.".to_owned())
+    } else {
+        (
+            "Trust this folder",
+            format!(
+                "Native choice: {}. Confirms the displayed trust scope; the harness may save this decision.",
+                prompt["labels"][0].as_str().unwrap_or("Trust and continue")
+            ),
+        )
+    };
+    view["choices"] = json!([
+        {"id":"trust","label":label,"description":description},
+        {"id":"decline","label":"Decline — leave blocked","description":"Records your refusal without sending any keys. The native prompt remains blocked."}
+    ]);
     if let Some(r) = receipt {
         view["receipt"] = public(&r);
     }

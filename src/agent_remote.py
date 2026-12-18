@@ -180,46 +180,61 @@ def process_runtime_seconds(start):
 
 def folder_trust(observation):
     """Only recognized live native folder disclosures, tied to a CC launch."""
-    if observation.get('kind') not in ('claude','codex') or not observation.get('identity') or observation.get('in_mode'):
+    if observation.get('kind') not in ('claude','codex','pi') or not observation.get('identity') or observation.get('in_mode'):
         return None
     visible=observation.get('visible','').rstrip()
     if not visible or len(visible)>24000: return None
     lines=visible.splitlines();plain=' '.join(visible.split());kind=observation['kind']
-    if kind=='claude':
-        heading=any(line.strip()=='Accessing workspace:' or line.strip()=='Do you trust the files in this folder?' for line in lines)
-        question='Quick safety check:' in plain or 'Do you trust the files in this folder?' in plain
-        yes='Yes, I trust this folder';negative=('No, exit','No, exit Claude Code','No, continue without these permissions')
-        footer=re.compile(r'(?i)^(?:enter to confirm(?:.*(?:esc|escape) to cancel)?|(?:esc|escape) to cancel.*enter to confirm)[. ]*$')
+    if kind=='pi':
+        # Require the entire native picker, including the wider parent scope.
+        # Never infer a permission from the heading or the absence of a log.
+        cwd=observation.get('cwd')
+        if not isinstance(cwd,str):return None
+        menu=[line.strip() for line in lines if line.strip() and not re.fullmatch('─+',line.strip())]
+        if len(menu)<9 or menu[:2]!=['Trust project folder?',cwd]:return None
+        if ' '.join(menu[2:-6])!='This allows pi to load .pi settings and resources, install missing project packages, and execute project extensions.':return None
+        if ' '.join(menu[-1].split())!='↑↓ navigate enter select escape/ctrl+c cancel':return None
+        labels=['Trust','Trust parent folder ('+os.path.dirname(cwd)+')','Trust (this session only)','Do not trust','Do not trust (this session only)']
+        options=menu[-6:-1]
+        if [v.removeprefix('→ ') for v in options]!=labels or sum(v.startswith('→ ') for v in options)!=1:return None
+        rows=[(i,v.startswith('→ '),i+1,label) for i,(v,label) in enumerate(zip(options,labels))]
+        profile='pi-folder-v1';trust_choice=3;yes=labels[2]
     else:
-        heading=any(line.strip()=='Folder access' or line.strip().startswith('You are in ') for line in lines)
-        question='Trust this folder?' in plain or 'Do you trust the contents of this directory?' in plain
-        yes='Trust and continue' if 'Trust this folder?' in plain else 'Yes, continue'
-        negative=('Quit','Back to Agent Command Center') if yes=='Trust and continue' else ('No, quit',)
-        footer=re.compile(r'(?i)^(?:press enter to continue|enter continue [·•] esc (?:quit|back)|enter to confirm.*esc to cancel)[. ]*$')
-    if not heading or not question: return None
-    rows=[]
-    for index,line in enumerate(lines):
-        match=re.fullmatch(r'\s*([›❯>])?\s*([12])[.)]\s+(.+?)\s*',line)
-        if match: rows.append((index,match.group(1),match.group(2),match.group(3)))
-    trust_choice=1
-    profile='claude-folder-v1' if kind=='claude' else 'codex-folder-v2' if yes=='Trust and continue' else 'codex-folder-v1'
-    if kind=='claude' and not rows:
-        # Claude 2.1.325: unnumbered picker with refusal first.
+        if kind=='claude':
+            heading=any(line.strip()=='Accessing workspace:' or line.strip()=='Do you trust the files in this folder?' for line in lines)
+            question='Quick safety check:' in plain or 'Do you trust the files in this folder?' in plain
+            yes='Yes, I trust this folder';negative=('No, exit','No, exit Claude Code','No, continue without these permissions')
+            footer=re.compile(r'(?i)^(?:enter to confirm(?:.*(?:esc|escape) to cancel)?|(?:esc|escape) to cancel.*enter to confirm)[. ]*$')
+        else:
+            heading=any(line.strip()=='Folder access' or line.strip().startswith('You are in ') for line in lines)
+            question='Trust this folder?' in plain or 'Do you trust the contents of this directory?' in plain
+            yes='Trust and continue' if 'Trust this folder?' in plain else 'Yes, continue'
+            negative=('Quit','Back to Agent Command Center') if yes=='Trust and continue' else ('No, quit',)
+            footer=re.compile(r'(?i)^(?:press enter to continue|enter continue [·•] esc (?:quit|back)|enter to confirm.*esc to cancel)[. ]*$')
+        if not heading or not question: return None
+        rows=[]
         for index,line in enumerate(lines):
-            match=re.fullmatch(r'\s*([›❯>])?\s*(No, exit|Yes, I trust this folder)\s*',line)
-            if match:rows.append((index,match.group(1),str(len(rows)+1),match.group(2)))
-        trust_choice=2;profile='claude-folder-v2'
-    if kind=='codex' and len(rows)==2 and rows[1][3]=='Back to Agent Command Center':profile='codex-folder-v3'
-    ordered=[r[3] for r in rows]
-    valid_order=ordered==['No, exit',yes] if trust_choice==2 else len(rows)==2 and rows[0][3]==yes and rows[1][3] in negative
-    if len(rows)!=2 or [r[2] for r in rows]!=['1','2'] or not valid_order or sum(bool(r[1]) for r in rows)!=1:
-        return None
-    after=[line.strip() for line in lines[rows[-1][0]+1:] if line.strip()]
-    if len(after)!=1 or not footer.fullmatch(after[0]): return None
+            match=re.fullmatch(r'\s*([›❯>])?\s*([12])[.)]\s+(.+?)\s*',line)
+            if match: rows.append((index,match.group(1),match.group(2),match.group(3)))
+        trust_choice=1
+        profile='claude-folder-v1' if kind=='claude' else 'codex-folder-v2' if yes=='Trust and continue' else 'codex-folder-v1'
+        if kind=='claude' and not rows:
+            # Claude 2.1.325: unnumbered picker with refusal first.
+            for index,line in enumerate(lines):
+                match=re.fullmatch(r'\s*([›❯>])?\s*(No, exit|Yes, I trust this folder)\s*',line)
+                if match:rows.append((index,match.group(1),str(len(rows)+1),match.group(2)))
+            trust_choice=2;profile='claude-folder-v2'
+        if kind=='codex' and len(rows)==2 and rows[1][3]=='Back to Agent Command Center':profile='codex-folder-v3'
+        ordered=[r[3] for r in rows]
+        valid_order=ordered==['No, exit',yes] if trust_choice==2 else len(rows)==2 and rows[0][3]==yes and rows[1][3] in negative
+        if len(rows)!=2 or [r[2] for r in rows]!=['1','2'] or not valid_order or sum(bool(r[1]) for r in rows)!=1:
+            return None
+        after=[line.strip() for line in lines[rows[-1][0]+1:] if line.strip()]
+        if len(after)!=1 or not footer.fullmatch(after[0]): return None
     cwd=observation.get('cwd','');launch=observation.get('env',{}).get('CC_LAUNCH_ID','')
     if not isinstance(cwd,str) or not os.path.isabs(cwd) or any(ord(c)<32 for c in cwd): return None
     # Wrapped paths are deliberately unsupported: do not accept truncated scope.
-    if not any(line.strip() in (cwd,'You are in '+cwd) for line in lines[:rows[0][0]]): return None
+    if kind!='pi' and not any(line.strip() in (cwd,'You are in '+cwd) for line in lines[:rows[0][0]]): return None
     if not re.fullmatch(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}',launch): return None
     try:
         raw=tmux(observation,'show-options','-w','-v','-t',observation['target'],'@cc_launch').strip()
@@ -232,16 +247,16 @@ def folder_trust(observation):
     except (Failure,OSError,ValueError,KeyError):return None
     # A wider trust target must be shown and validated, never hidden in a click.
     root=cwd
-    for index,line in enumerate(lines[:rows[0][0]]):
+    for index,line in enumerate([] if kind=='pi' else lines[:rows[0][0]]):
         text=line.strip()
         if 'repository root:' in text or 'part of the repository at ' in text:
             value=text.split('part of the repository at ',1)[1].strip() if 'part of the repository at ' in text else next((v.strip() for v in lines[index+1:rows[0][0]] if v.strip()),'')
             if not os.path.isabs(value) or os.path.realpath(value)!=value or os.path.commonpath([cwd,value])!=value:return None
             root=value
     if any(c.get('linked') for c in conversations(observation)):return None
-    normalized='\n'.join(re.sub(r'^\s*[›❯>]\s*','',line).strip() for line in lines)
+    normalized='\n'.join(re.sub(r'^\s*[›❯>→]\s*','',line).strip() for line in lines)
     _,root_identity=project_directory(root)
-    basis=dict(trust_root_identity=root_identity,profile=profile,trust_choice=trust_choice,disclosure=hashlib.sha256(normalized.encode()).hexdigest(),launch_id=launch,folder=cwd,trust_root=root,directory_identity=directory,provider=kind,labels=[yes,rows[0 if trust_choice==2 else 1][3]])
+    basis=dict(trust_root_identity=root_identity,profile=profile,trust_choice=trust_choice,disclosure=hashlib.sha256(normalized.encode()).hexdigest(),launch_id=launch,folder=cwd,trust_root=root,directory_identity=directory,provider=kind,labels=[yes,labels[4]] if kind=="pi" else [yes,rows[0 if trust_choice==2 else 1][3]])
     identifier=hashlib.sha256(json.dumps(basis,sort_keys=True).encode()).hexdigest()
     return dict(id=identifier,**basis,selected=next(int(r[2]) for r in rows if r[1]),context=visible,
                 title='Needs folder trust: '+cwd+(' (repository scope: '+root+')' if root!=cwd else ''),screen=hashlib.sha256(visible.encode()).hexdigest())
@@ -258,16 +273,17 @@ def answer_folder_trust(request, observation):
     if not current or current['screen']!=prompt['screen']:return dict(submitted=False,not_sent=True)
     if request.get('choice')=='decline':return dict(submitted=False,not_sent=True,declined=True)
     if request.get('choice')!='trust':fail(400,'Choose trust or decline')
-    # Only navigate within this exact recognized two-choice native picker.
-    # Once any key is attempted, any failure is uncertain and never replayed.
+    # Recheck each individual move. Never confirm pi's permanent or parent choice.
     desired=current['trust_choice']
-    if current['selected']!=desired:
-        tmux(request,'send-keys','-t',fresh['target'],'Down' if desired==2 else 'Up')
+    for _step in range(abs(current['selected']-desired)):
+        previous=current['selected']
+        expected=previous+(1 if previous<desired else -1)
+        tmux(request,'send-keys','-t',fresh['target'],'Down' if expected>previous else 'Up')
         for _ in range(10):
             fresh=observe(request);current=valid(fresh)
-            if not current or current['selected']==desired:break
+            if not current or current['selected']!=previous:break
             time.sleep(.025)
-        if not current or current['selected']!=desired:fail(502,'Trust selection changed; check terminal, no automatic retry')
+        if not current or current['selected']!=expected:fail(502,'Trust selection changed; check terminal, no automatic retry')
     if current['selected']!=desired:fail(502,'Trust selection is uncertain; check terminal')
     tmux(request,'send-keys','-t',fresh['target'],'Enter')
     return dict(submitted=True)
@@ -1987,7 +2003,7 @@ def launch_status(request):
     fields,metadata=matches[0];row=fields[:5];session_id=row[0]
     kind=metadata['provider']
     association={}
-    if row[3]=='0' and (metadata.get('named_card') or ((kind=='goose' or metadata.get('ticket') or metadata.get('pre_trust')) and kind in row[4].lower())):
+    if row[3]=='0' and (kind=='pi' or metadata.get('named_card') or ((kind=='goose' or metadata.get('ticket') or metadata.get('pre_trust')) and kind in row[4].lower())):
         try:
             observed=observe(dict(request,session=row[0],window=row[1],pane=row[2]))
             if (observed.get('identity') and observed['kind']==kind and observed['env'].get('CC_LAUNCH_ID')==identifier
