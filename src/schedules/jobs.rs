@@ -18,7 +18,7 @@ pub(crate) fn routes() -> Router<Arc<AppState>> {
         .route("/api/v1/jobs", get(index).post(write))
         .route("/api/v1/jobs/preview", post(preview_job))
         .route("/api/v1/jobs/operations/{op}", get(receipt))
-        .route("/api/v1/jobs/{id}", get(one))
+        .route("/api/v1/jobs/{id}", get(one).post(edit_paused))
         .route("/api/v1/jobs/{id}/runs", get(runs))
 }
 #[derive(Serialize, Deserialize, Clone)]
@@ -167,7 +167,10 @@ async fn index(State(s): State<Arc<AppState>>) -> Result<Json<Value>, ApiError> 
 async fn one(
     State(s): State<Arc<AppState>>,
     Path(id): Path<Uuid>,
+    headers: axum::http::HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
+    let inspect = headers.get("x-cc-workflow-view").is_some_and(|h| h == "1");
+    let policy = if inspect { catalog(&s).await } else { None };
     s.board
         .with(move |c| {
             let mut v = detail(c, &id.to_string())?;
@@ -177,6 +180,15 @@ async fn one(
                 [id.to_string()],
             )?;
             v["audit"] = json!(history);
+            if inspect {
+                let job = get_job(c, &id.to_string())?;
+                let matches = policy
+                    .as_ref()
+                    .and_then(|p| job.definition.bind(p).ok())
+                    .is_some_and(|j| j.sha256 == job.sha256);
+                v["workflow"] = json!({"matches":matches,"markov_revision":REV.trim(),
+                    "files":{"watch.yaml":YAML,"collector.py":PROGRAM}});
+            }
             Ok(Json(v))
         })
         .await
@@ -237,6 +249,63 @@ struct Mutation {
     sha256: Option<String>,
     decision: Option<Uuid>,
 }
+// Browser edits have a narrower scope than coordinator mutations. No
+// client-supplied action, actor, approval, enable flag or executable fields.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PausedEdit {
+    operation_id: Uuid,
+    revision: i64,
+    definition: Definition,
+    sha256: String,
+}
+async fn edit_paused(
+    State(s): State<Arc<AppState>>,
+    Path(id): Path<Uuid>,
+    Json(edit): Json<PausedEdit>,
+) -> Result<Json<Value>, ApiError> {
+    guard_fallback(&s, &id.to_string())?;
+    let policy = catalog(&s).await;
+    let m = Mutation {
+        operation_id: edit.operation_id,
+        action: Change::Update,
+        id,
+        revision: edit.revision,
+        definition: Some(edit.definition),
+        sha256: Some(edit.sha256),
+        instance: "human-ui".into(),
+        decision: None,
+    };
+    s.board
+        .with(move |c| {
+            let tx = c.transaction().map_err(db)?;
+            let receipt = apply_paused(&tx, &m, policy.as_ref())?;
+            tx.commit().map_err(db)?;
+            Ok(Json(receipt))
+        })
+        .await
+}
+
+fn apply_paused(
+    tx: &Connection,
+    m: &Mutation,
+    policy: Option<&Catalog>,
+) -> Result<Value, ApiError> {
+    if m.action != Change::Update
+        || (lookup(tx, m.operation_id)?.is_none()
+            && detail(tx, &m.id.to_string())?["enabled"] != false)
+    {
+        return Err(conflict("Only paused jobs can be edited here"));
+    }
+    apply(
+        tx,
+        m,
+        policy,
+        json!({"name":"human","source":"schedules"}),
+        now(),
+    )
+}
+
 async fn write(
     State(s): State<Arc<AppState>>,
     Json(m): Json<Mutation>,

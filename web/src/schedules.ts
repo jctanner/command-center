@@ -1,3 +1,4 @@
+import {showJob,uuid} from './schedule-job';
 import {dialogClose} from './dialog-close';
 import {inspectWorkflow,workflowRequest,type DraftLocation} from './workflow-definition';
 import {chain,openWorkflow,type WorkflowRun} from './workflow-runs';
@@ -12,10 +13,6 @@ const button=(text:string,action:()=>void)=>{const n=el('button',text);n.type='b
 async function api<T>(path:string,body?:unknown):Promise<T>{
  const response=await fetch('/api/v1/'+path,body===undefined?{cache:'no-store'}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
  const data=await response.json();if(!response.ok)throw Error(data.error||'Schedule request failed');return data as T;
-}
-function uuid(){
- const b=crypto.getRandomValues(new Uint8Array(16));b[6]=(b[6]&15)|64;b[8]=(b[8]&63)|128;
- return Array.from(b,n=>n.toString(16).padStart(2,'0')).join('').replace(/^(........)(....)(....)(....)(............)$/,'$1-$2-$3-$4-$5');
 }
 const time=(seconds:number,timeZone:string)=>new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeStyle:'short',timeZone}).format(new Date(seconds*1000));
 const phases:Record<string,string>={missed:'Missed',claimed:'Claimed',attempted:'Launch attempted',skipped:'Skipped',failed:'Launch failed',uncertain:'Launch uncertain',launched:'Launched',finished:'No longer active'};
@@ -83,7 +80,7 @@ export class SchedulesWorkspace {
     }else{
      kind.append('Agent · '+item.provider,el('span',item.model||'Default model'));
      const prompt=el('p',item.prompt);prompt.className='schedule-prompt';
-     details.append(el('summary','Details'),el('p',[item.singleton?'Singleton':'Overlap allowed',item.close_when_done?'Close when done':''].filter(Boolean).join(' · ')),el('p',item.path),el('p',label(item.timing)),prompt);
+     details.append(el('summary','Details'),el('p','Revision '+item.revision+' · '+item.id),el('p','Python environment · '+(item.python_venv??'Project default')),el('p',[item.singleton?'Singleton':'Overlap allowed',item.close_when_done?'Close when done':''].filter(Boolean).join(' · ')),el('p',item.path),el('p',label(item.timing)),prompt);
     }
     identity.append(kind,el('h3',item.title),el('p',[host,cadence].filter(Boolean).join(' · ')));
     if(!workflow&&item.prompt){const preview=el('p',item.prompt.slice(0,160));preview.className='schedule-preview';identity.append(preview);}
@@ -99,7 +96,11 @@ export class SchedulesWorkspace {
     const recent=item.latest_run;
     if(managed&&recent)latest.append(el('p',recent.note));
     if(!managed&&recent?.workflow)actions.prepend(button('Console & digest',()=>view(item,recent)));
-    if(execution&&!managed){
+    if(managed){
+     const show=(edit:boolean)=>showJob(this.dialog,item,host,edit,()=>void this.refresh());
+     actions.prepend(button('View workflow',()=>show(false)));
+     if(!item.enabled&&!item.retired)actions.append(button('Edit',()=>show(true)));
+    }else if(execution){
      const edit=button('Edit',()=>void editDraft());
      edit.title='Open YAML and targets in Files. Saving a draft leaves the live workflow unchanged.';
      const editDraft=async()=>{
@@ -113,7 +114,10 @@ export class SchedulesWorkspace {
      };
      actions.prepend(button('View workflow',()=>inspectWorkflow(item,host,()=>void editDraft(),revision=>{void this.refresh().then(()=>{this.status.textContent='Watch list updated · revision '+revision+' · effective next slot';});})),edit);
     }
-    if(reserved.has(item.id))actions.append(el('small','Paused fallback · managed by Markov'));
+    if(reserved.has(item.id)){
+     actions.append(el('small','Paused fallback · managed by Markov'));
+     if(!item.enabled&&!item.retired)actions.append(button('Edit',()=>this.edit(item,true)));
+    }
     else if(!item.retired&&!workflow){
      const edit=button('Edit',()=>this.edit(item)),run=button('Run now…',()=>void this.change(item,'run')),retire=button('Retire…',()=>void this.change(item,'retire'));
      edit.disabled=this.pending.has(item.id);run.disabled=retire.disabled=edit.disabled||!!item.completed;
@@ -199,7 +203,7 @@ export class SchedulesWorkspace {
   }catch(e){feedback=String(e);}
   finally{this.pending.delete(item.id);await this.refresh();this.status.textContent=feedback;}
  }
- private edit(item?:Schedule){
+ private edit(item?:Schedule,reserved=false){
   if(this.dialog.open)return;
   const form=el('form'), feedback=el('p');feedback.setAttribute('role','status');const previewList=el('ul');
   const field=(name:string,control:HTMLElement)=>{const label=el('label',name);label.append(control);form.append(label);return label;};
@@ -238,6 +242,10 @@ export class SchedulesWorkspace {
   const close=input('Close when done (scheduled launches only)', '', 'checkbox').node;close.checked=item?.close_when_done??false;
   form.append(el('small','Saves up to 16,000 characters of the final reply in run history. Requires verified Ready and waits at least 10 minutes after coordinator acknowledgement. Manual runs stay open.'));
   const enabled=input('Enabled (allow CC to launch at the configured times)', '', 'checkbox').node;enabled.checked=item?.enabled??false;
+  if(reserved){
+   host.disabled=enabled.disabled=true;
+   form.append(el('small','Markov owns the active timer. This fallback stays paused on its current machine.'));
+  }
   const save=el('button','Save schedule'), cancel=button('Cancel',()=>this.dialog.close());form.append(feedback,save,cancel);
   this.dialog.replaceChildren(el('h2',item?'Edit schedule':'New schedule'),form);this.dialog.showModal();
   const id=item?.id||uuid();let saving=false;

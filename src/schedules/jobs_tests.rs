@@ -190,3 +190,46 @@ fn crash_fences_the_claim_and_keeps_next_slot() {
     assert_eq!(phase, "uncertain");
     assert!(take(&mut c, t + 3600).unwrap().is_some());
 }
+
+#[test]
+fn browser_edits_require_paused_revision_and_invalidate_old_approval() {
+    let (mut c, p, mut m) = fixture();
+    let mut d = m.definition.clone().unwrap();
+    request(&mut c, &p, &mut m);
+    crate::decisions::test_job_answer(&mut c, m.decision.unwrap(), "Enable this schedule");
+    d.parameters.poll_seconds = 1800;
+    let mut change = Mutation {
+        action: Change::Update,
+        operation_id: Uuid::new_v4(),
+        id: m.id,
+        revision: 1,
+        instance: "human-ui".into(),
+        sha256: Some(d.bind(&p).unwrap().sha256),
+        definition: Some(d),
+        decision: None,
+    };
+    let tx = c.transaction().unwrap();
+    let saved = apply_paused(&tx, &change, Some(&p)).unwrap();
+    assert_eq!(saved["after"]["enabled"], false);
+    assert_eq!(saved["after"]["revision"], 2);
+    assert_eq!(saved["actor"]["name"], "human");
+    assert_eq!(apply_paused(&tx, &change, Some(&p)).unwrap(), saved);
+    change.operation_id = Uuid::new_v4();
+    assert!(apply_paused(&tx, &change, Some(&p)).is_err());
+    assert!(apply_paused(&tx, &m, Some(&p)).is_err());
+    assert_eq!(
+        tx.query_row("SELECT count(*) FROM job_approval", [], |r| r
+            .get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+    tx.commit().unwrap();
+    assert!(submit(&mut c, &p, &m, now()).is_err());
+    let (mut c, p, mut m) = fixture();
+    request(&mut c, &p, &mut m);
+    crate::decisions::test_job_answer(&mut c, m.decision.unwrap(), "Enable this schedule");
+    submit(&mut c, &p, &m, now()).unwrap();
+    change.id = m.id;
+    change.revision = 2;
+    assert!(apply_paused(&c, &change, Some(&p)).is_err());
+}

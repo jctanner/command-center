@@ -3,7 +3,7 @@ import {chain} from './workflow-runs';
 import './workflow-definition.css';
 
 type Pins={markov_revision:string;binary_sha256:string;sources:Record<string,string>;targets_sha256:string};
-type Definition={profile:string;version:number;revision:number;host:string;pins:Pins;files:Record<string,string>;
+type Definition={archived?:boolean;execution?:unknown;profile:string;version:number;revision:number;host:string;pins:Pins;files:Record<string,string>;
  targets:Target[];follow_until_closed?:string[];previous:List|null;editable_targets:boolean};
 export type DraftLocation={host:string;connection:string;folder:string};
 const node=<K extends keyof HTMLElementTagNameMap>(tag:K,text='',cls='')=>{
@@ -92,7 +92,9 @@ export function inspectWorkflow(item:{id:string;revision:number;host:string;titl
   const select=(name:string)=>{
    for(const child of nav.children)child.setAttribute('aria-pressed',String(child.textContent===name));
    body.replaceChildren();
-   if(name==='Overview'){
+   if(name==='Overview'&&d.archived){
+    body.append(node('p','Paused operator schedule. The manifest is unavailable. These are the stored bindings and current bundled sources. Historical pins cannot be verified.','wd-note'),node('pre',JSON.stringify(d.execution,null,2)));
+   }else if(name==='Overview'){
     const grid=node('div','','wd-grid'),steps=node('section'),targets=node('section');
     const label=node('h3','Steps in order');steps.append(label);
     const list=node('ol');
@@ -127,16 +129,17 @@ export function inspectWorkflow(item:{id:string;revision:number;host:string;titl
     body.append(reviews(d,item.id,revision=>{dialog.close();updated(revision);}));
    }else{
     const lang=name.endsWith('.py')?'python':name.endsWith('.json')?'json':'yaml';
-    const pre=node('pre'),code=node('code',lang==='json'?JSON.stringify(d.targets,null,2):d.files[name],'language-'+lang);
+    const pre=node('pre'),code=node('code',name==='schedule.json'?JSON.stringify(item,(key,value)=>['latest_run','endpoint'].includes(key)?undefined:value,2):lang==='json'?JSON.stringify(d.targets,null,2):d.files[name],'language-'+lang);
     pre.append(code);
-    body.append(node('p',name==='watch.yaml'?'Raw template. CC fills in the SSH destination, targets and time slot at dispatch.':lang==='json'?'Live targets · read only':'Bundled Python source · read only','wd-note'),pre);
+    body.append(node('p',name==='watch.yaml'?'Raw template. CC fills in the SSH destination, targets and time slot at dispatch.':lang==='json'?'Saved definition · read only':'Bundled Python source · read only','wd-note'),pre);
     highlightChatCode(body);
    }
    content.scrollTop=0;
   };
-  for(const name of ['Overview',...(d.editable_targets?['Changes']:[]),'watch.yaml','targets.json','read.py','assemble.py'])nav.append(button(name,()=>select(name)));
+  for(const name of ['Overview',...(d.editable_targets?['Changes']:[]),'watch.yaml',...(d.archived?[]:['targets.json']),'read.py','assemble.py','schedule.json'])nav.append(button(name,()=>select(name)));
   const bar=node('div','','wd-meta');
-  bar.append(node('strong',d.profile+' v'+d.version),node('span','Markov '+d.pins.markov_revision.slice(0,7)),node('span','Steps pinned'),button('Edit draft',()=>{dialog.close();edit();}));
+  bar.append(node('strong',d.profile+' v'+d.version),node('span','Markov '+d.pins.markov_revision.slice(0,7)),node('span',d.archived?'Unbound · read only':'Steps pinned'));
+  if(!d.archived)bar.append(button('Edit draft',()=>{dialog.close();edit();}));
   content.replaceChildren(nav,body);dialog.insertBefore(bar,content);select('Overview');
  }).catch(e=>{content.textContent=String(e);});
 }

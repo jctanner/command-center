@@ -114,6 +114,23 @@ pub(crate) async fn view(
     Path(id): Path<String>,
     h: axum::http::HeaderMap,
 ) -> Result<impl axum::response::IntoResponse, ApiError> {
+    // A stopped operator pilot may no longer have a manifest. Show the
+    // stored execution and clearly distinguish today's bundled source.
+    if h.get("x-cc-workflow-view").is_some_and(|v| v == "1")
+        && !s.shadow.as_ref().is_some_and(|p| p.id.to_string() == id)
+    {
+        let v=s.board.with(move|c|{
+            let cfg=read_schedule(c,&id)?;
+            if !matches!(&cfg.fields.execution,Some(Execution::Workflow{profile:Profile::PrWatch,..})) || cfg.fields.enabled {
+                return Err(ApiError(StatusCode::NOT_FOUND,"Workflow unavailable".into()));
+            }
+            let files:BTreeMap<_,_>=SOURCES.into();
+            Ok(json!({"profile":"pr-watch","version":1,"revision":cfg.revision,"host":cfg.fields.host,
+              "archived":true,"files":files,"execution":cfg.fields.execution,"editable_targets":false,
+              "pins":{"markov_revision":REV.trim()},"targets":[],"previous":null}))
+        }).await?;
+        return Ok(([("Cache-Control", "no-store")], Json(v)));
+    }
     let (_, view) = current(&s, id, &h).await?;
     Ok(([("Cache-Control", "no-store")], Json(view)))
 }

@@ -6223,6 +6223,14 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "name": "X-CC-Workflow-View",
+            "in": "header",
+            "schema": {
+              "const": "1"
+            },
+            "description": "Include current bundled sources and whether the saved job matches the catalog."
           }
         ],
         "responses": {
@@ -6238,6 +6246,73 @@
           },
           "409": {
             "description": "Check live coordinator, revision, policy, preview and decision. Inspect the original receipt before any further operation."
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Schedules"
+        ],
+        "operationId": "editPausedJob",
+        "summary": "Save a previewed edit to a paused managed job and invalidate any outstanding approval. Cannot enable.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "operation_id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "revision": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "definition": {
+                    "$ref": "#/components/schemas/JobDefinition"
+                  },
+                  "sha256": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{64}$"
+                  }
+                },
+                "required": [
+                  "operation_id",
+                  "revision",
+                  "definition",
+                  "sha256"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Paused revision and durable edit receipt",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobReceipt"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Stale, enabled, in flight or policy changed. Inspect the original receipt."
           }
         }
       }
@@ -6680,7 +6755,23 @@
                       "type": "string"
                     },
                     "pins": {
-                      "$ref": "#/components/schemas/WorkflowPins"
+                      "oneOf": [
+                        {
+                          "$ref": "#/components/schemas/WorkflowPins"
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "markov_revision": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "markov_revision"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ]
                     },
                     "files": {
                       "type": "object",
@@ -6811,6 +6902,14 @@
                       "items": {
                         "type": "string"
                       }
+                    },
+                    "archived": {
+                      "type": "boolean",
+                      "description": "Paused without the original operator manifest. Files are current bundled sources."
+                    },
+                    "execution": {
+                      "type": "object",
+                      "description": "Stored workflow settings when archived."
                     }
                   },
                   "required": [
@@ -15760,6 +15859,39 @@
             "items": {
               "$ref": "#/components/schemas/JobReceipt"
             }
+          },
+          "workflow": {
+            "type": "object",
+            "properties": {
+              "matches": {
+                "type": "boolean"
+              },
+              "markov_revision": {
+                "type": "string"
+              },
+              "files": {
+                "type": "object",
+                "properties": {
+                  "watch.yaml": {
+                    "type": "string"
+                  },
+                  "collector.py": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "watch.yaml",
+                  "collector.py"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "matches",
+              "markov_revision",
+              "files"
+            ],
+            "additionalProperties": false
           }
         },
         "required": [

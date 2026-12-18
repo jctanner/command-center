@@ -334,7 +334,14 @@ async fn save(
     Json(w): Json<Write>,
 ) -> Result<Json<Value>, ApiError> {
     validate(&w)?;
-    guard_fallback(&s, &w.id)?;
+    let reserved = s
+        .shadow
+        .as_ref()
+        .and_then(|p| p.fallback)
+        .is_some_and(|id| id.to_string() == w.id);
+    if reserved && w.entry.enabled {
+        return Err(conflict("Markov fallback must remain paused"));
+    }
     let next = w.entry.timing.next(now())?;
     if w.entry.enabled && next.is_none() {
         return Err(bad("Enabled schedules need a future occurrence"));
@@ -346,6 +353,12 @@ async fn save(
         let current:Option<i64>=tx.query_row("SELECT revision FROM schedules WHERE id=? AND coalesce(json_extract(data,'$.retired'),0)=0",[&w.id],|r|r.get(0)).optional().map_err(db)?;
         if current.is_none() && tx.query_row("SELECT EXISTS(SELECT 1 FROM schedules WHERE id=?)",[&w.id],|r|r.get::<_,bool>(0)).map_err(db)? {return Err(conflict("Retired schedules cannot be edited"));}
         if current.is_some() && read_schedule(&tx,&w.id)?.fields.execution.is_some(){return Err(conflict("Operator-owned workflow"));}
+        if reserved {
+            let old=read_schedule(&tx,&w.id)?;
+            if old.fields.enabled || old.fields.host!=w.entry.host || old.endpoint!=endpoint {
+                return Err(conflict("Keep the paused fallback on its reserved machine"));
+            }
+        }
         if current!=w.revision{return Err(conflict("Schedule changed. Refresh before saving."));}
         if current.is_none() && tx.query_row("SELECT count(*)>=100 FROM schedules",[],|r|r.get::<_,bool>(0)).map_err(db)? {return Err(conflict("Schedule limit reached"));}
         let v=Schedule{id:w.id,revision:current.unwrap_or(0)+1,endpoint,retired:false,fields:w.entry};
@@ -691,7 +704,7 @@ fn guard_fallback(s: &AppState, id: &str) -> Result<(), ApiError> {
         .is_some_and(|v| v.to_string() == id)
     {
         return Err(conflict(
-            "Agent fallback reserved by Markov. Disable the operator watch before changing or launching it.",
+            "Agent fallback reserved by Markov. Disable the operator watch before enabling or launching it.",
         ));
     }
     Ok(())

@@ -290,7 +290,38 @@ for(const width of [390,1920])test('managed jobs show collector digest without P
  await page.goto(base+'/#/schedules');
  const card=page.locator('.schedule-row').filter({hasText:'Collector'});
  await expect(card.getByText('Observatory collection v1')).toBeVisible();
- await expect(card.getByRole('button')).toHaveCount(1);
+ const definition={operation:'observatory-collect.v1',name:'Collector',machine:'local',timing:{kind:'cron',expression:'47 * * * *',timezone:'America/New_York'},singleton:true,parameters:{poll_seconds:1800}};
+ const workflow={markov_revision:'63759e9',matches:true,files:{'watch.yaml':'type: ssh_shell_exec','collector.py':'STATUS = "/api/collector/status?lifecycle=1"'}};
+ const writes:any[]=[];
+ await page.route('**/api/v1/jobs/'+id,r=>{
+  if(r.request().method()==='POST'){
+   writes.push(r.request().postDataJSON());
+   return r.fulfill({json:{after:{enabled:false,revision:4}}});
+  }
+  return r.fulfill({json:{id,revision:3,enabled:false,job:{definition,sha256:'a'.repeat(64)},workflow}});
+ });
+ await page.route('**/api/v1/jobs/preview',r=>r.fulfill({json:{registration_allowed:true,job:{definition:r.request().postDataJSON(),sha256:'b'.repeat(64)},next_runs:[1700000000]}}));
+ await card.getByText('View workflow').click();
+ const view=page.getByRole('dialog',{name:'Workflow definition'});
+ await expect(view.getByText('Steps in order')).toBeVisible();
+ for(const name of ['job.json','collector.py','watch.yaml'])await view.getByText(name,{exact:true}).click();
+ await expect(view).toContainText('lifecycle=1');
+ await expect(view).toContainText('ssh_shell_exec');
+ await expect(view).toContainText('poll_seconds');
+ expect(await view.evaluate(n=>n.scrollWidth<=n.clientWidth)).toBe(true);
+ await view.getByLabel('Close dialog').click();
+ await card.getByText('Edit',{exact:true}).click();
+ const edit=page.getByRole('dialog',{name:'Edit paused job'});
+ await expect(edit.getByRole('checkbox')).toHaveCount(0);
+ await edit.getByText('Preview next runs').click();
+ const save=edit.getByText('Save paused');
+ await expect(save).toBeEnabled();
+ await edit.getByLabel('Cron expression').fill('27 * * * *');
+ await expect(save).toBeDisabled();
+ await edit.getByText('Preview next runs').click();
+ await save.click();
+ await expect(edit).toHaveCount(0);
+ expect(writes).toEqual([{operation_id:expect.any(String),revision:3,sha256:'b'.repeat(64),definition:{...definition,timing:{...definition.timing,expression:'27 * * * *'}}}]);
  await card.getByText('Job details').click();
  await expect(card.getByText(/skip if busy/)).toBeVisible();
  await card.getByText('Run history').click();

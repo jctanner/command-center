@@ -213,6 +213,40 @@ print(reply)
         self.assertEqual(len((d/'observations').read_text().splitlines()), len(replies))
         self.assertFalse(runs[0]['workflow']['event_recorded'])
 
+        # Inspect the real compiled sources with an enabled and paused job.
+        url=base+'/api/v1/jobs/'+key
+        def inspect():
+            with urlopen(Request(url,headers={'X-CC-Workflow-View':'1'})) as response:
+                return json.load(response)
+        view=inspect()
+        self.assertTrue(view['workflow']['matches'])
+        self.assertEqual(view['workflow']['files']['collector.py'],program)
+        self.assertNotIn(str(binary),json.dumps(view))
+        definition['name']='Changed'
+        (d/'job').write_text(json.dumps(definition))
+        edit=dict(operation_id=str(uuid.uuid4()),revision=2,**cli('preview',d/'job')['job'])
+        def update(intent):
+            with urlopen(Request(url,data=json.dumps(intent).encode(),
+                    headers={'Origin':base,'Content-Type':'application/json'})) as response:
+                return json.load(response)
+        with self.assertRaises(HTTPError) as active:
+            update(edit)
+        self.assertEqual(active.exception.code,409)
+        active.exception.close()
+        with sqlite3.connect(config.with_suffix('.board.sqlite3')) as db:
+            db.execute("UPDATE schedules SET data=json_set(data,'$.enabled',json('false')),next_at=NULL WHERE id=?",(key,))
+        db.close()
+        self.assertEqual(inspect()['workflow'],view['workflow'])
+        with self.assertRaises(HTTPError) as bad:
+            update(dict(edit,enabled=True))
+        self.assertEqual(bad.exception.code,422)
+        bad.exception.close()
+        receipt=update(edit)
+        self.assertEqual(receipt,update(edit))
+        self.assertFalse(receipt['after']['enabled'])
+        self.assertEqual(receipt['after']['revision'],3)
+        self.assertEqual(receipt['after']['job']['definition'],definition)
+
     def test_slot(self):
         d, env, daemon, config, route = self.loopback(STUB)
         pins = (d/"pins").read_text()
@@ -296,12 +330,23 @@ ssh_jump="{route[4]}"
             self.assertFalse(items[fallback]["enabled"])
             self.assertEqual(items[watch["id"]]["next_at"],watch["slot"] if enabled else None)
             self.assertEqual(items[watch["id"]]["execution"]["notify"],"exceptions")
+            if not enabled:
+                with urlopen(Request(origin+'/api/v1/schedules/'+watch["id"]+'/workflow',
+                        headers={'X-CC-Workflow-View':'1'})) as response:
+                    view=json.load(response)
+                self.assertTrue(view['archived'])
+                self.assertEqual(view['execution'],items[watch["id"]]['execution'])
+                self.assertIn('watch.yaml',view['files'])
             edit=dict(id=fallback, revision=saved["revision"], entry=entry)
             if enabled:
                 with self.assertRaises(HTTPError) as locked:
-                    post(origin, '', edit)
+                    post(origin, '', dict(edit, entry=dict(entry,enabled=True)))
                 self.assertEqual(locked.exception.code,409)
                 locked.exception.close()
+                saved=post(origin,'',dict(edit,entry=dict(entry,prompt="Updated fallback")))
+                self.assertFalse(saved["enabled"])
+                self.assertIsNone(saved["next_at"])
+                self.assertEqual(saved["prompt"],"Updated fallback")
             else:
                 self.assertFalse(post(origin, '', edit)["enabled"])
             stop(proc)
