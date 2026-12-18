@@ -83,6 +83,32 @@ test('Command keeps human choices across coordinator changes without sending age
  expect(cli('history',id)).toHaveLength(5);
  await expect(pane.getByRole('textbox')).toHaveCount(0);
 });
+for(const action of ['apply','supersede']){
+ test('Command clears the matching follow-up notice on automatic '+action+' refresh',async({page})=>{
+  const id=randomUUID();
+  const brief={kind:'decision',about:'The example project needs a release for new users.',if_deferred:'The release waits.',consequences:['Prepare the release.','Keep the current version.'],question:'Prepare this release?',context:'Ready to review',source:'Example',options:['Yes','No'],recommendation:'Yes'};
+  save({id,topic:'notice.'+action,revision:0,action:'create',brief});
+  await page.clock.install();
+  await page.goto(base+'/#/command');
+  const pane=page.locator('#command-pane'),notice=pane.locator(':scope > .cmd-status');
+  await pane.getByRole('button',{name:'Toggle decisions'}).click();
+  await pane.locator('.cmd-cards button').filter({hasText:brief.question}).click();
+  await pane.locator('.cmd-options').getByText('Yes',{exact:true}).click();
+  await pane.getByText('Record answer',{exact:true}).click();
+  await expect(notice).toContainText('Answer recorded');
+  const poll=async()=>{
+   const updated=page.waitForResponse(r=>r.url()===base+'/api/v1/decisions'&&r.request().method()==='GET');
+   await page.clock.fastForward(12000);
+   await updated;
+  };
+  await poll();
+  await expect(notice).toContainText('Answer recorded');
+  save({id,revision:2,action,evidence:'Release reviewed'});
+  await poll();
+  await expect(notice).toBeEmpty();
+ });
+}
+
 test('confirmed answers advance in inbox order, wrap to saved drafts and close only at the end',async({page})=>{
  for(const name of ['alpha','beta','gamma']){
   save({id:randomUUID(),topic:'advance.'+name,revision:0,action:'create',brief:{kind:'decision',about:'The example project needs a release for new users.',if_deferred:'The release waits.',consequences:['Prepare the release.','Keep the current version.'],question:'Choose '+name+'?',context:'Ready to review',source:'Example',options:['Yes','No'],recommendation:'Yes'}});
@@ -877,7 +903,8 @@ test('allowance bar and percentage share the same three colors on desktop and ph
    await page.setViewportSize({width,height:width===390?844:1506});
    const cell=strip.locator('.capacity-cell:visible');
    await expect(cell).toHaveAttribute('data-level',band);
-   const color=await cell.evaluate((el,hue)=>{
+   // A refresh replaces the cells. Resolve the theme color on their stable parent.
+   const color=await strip.evaluate((el,hue)=>{
     const probe=document.createElement('span');
     probe.style.color='var(--cc-wb-'+hue+')';
     el.append(probe);

@@ -54,6 +54,11 @@ export class CommandWorkspace {
  private list=el('aside');
  private detail=el('article');
  private status=el('div','','cmd-status');
+ private notice?:Pick<Decision,'id'|'revision'|'status'>|'refresh-error';
+ private setStatus(text='',notice?:typeof this.notice){
+  this.notice=notice;
+  this.status.textContent=text;
+ }
  private chats=el('select');
  private queue=document.getElementById('queue-pane')!;
  private anchor=document.createComment('Agents');
@@ -217,7 +222,7 @@ export class CommandWorkspace {
  private refresh(){
   void this.capacity.refresh();
   void this.wakes.refresh();
-  this.status.textContent='';
+  this.setStatus();
   void this.load();
  }
  choose(choices:{id:string;key:string;label:string}[],loaded:boolean){
@@ -272,10 +277,10 @@ export class CommandWorkspace {
   if(!d||!input||input.disabled||input.readOnly){this.error.textContent='Wait for the coordinator chat to be ready.';return}
   if(compactClient())this.mobile.select('Chat');
   if(input.value.trim()){
-   this.panel.close();this.status.textContent='Finish or save the current chat draft before starting a discussion.';
+   this.panel.close();this.setStatus('Finish or save the current chat draft before starting a discussion.');
    input.focus();return;
   }
-  this.status.textContent='';
+  this.setStatus();
   input.value=['Let’s discuss this Command decision before taking action.',d.brief.question,
    'Source: '+d.brief.source,'Decision '+d.id+' · revision '+d.revision,''].join('\n');
   input.dispatchEvent(new Event('input',{bubbles:true}));
@@ -287,7 +292,9 @@ export class CommandWorkspace {
   try{
    const items=await read<Decision[]>('decisions');
    if(gen!==this.generation||request!==this.request)return;
-   if(this.status.textContent==='Refresh failed. Check your connection.')this.status.textContent='';
+   const notice=this.notice;
+   if(notice==='refresh-error'||(notice&&!items.some(d=>
+    d.id===notice.id&&d.revision===notice.revision&&d.status===notice.status)))this.setStatus();
    const selected=items.find(d=>d.id===this.selected);
    if(selected&&group(selected)!==this.shelf&&this.drafts.has(selected.id))this.shelf=group(selected);
    const fresh=this.initialized?items.find(d=>d.status==='open'&&!this.items.some(p=>p.id===d.id&&p.status==='open')):undefined;
@@ -474,7 +481,8 @@ export class CommandWorkspace {
    const updated:Decision=await r.json();
    if(updated.status==="answered"){this.drafts.delete(d.id);void this.wakes.refresh()}
    else if(this.drafts.get(d.id)?.revision===d.revision)this.drafts.get(d.id)!.revision=updated.revision;
-   this.status.textContent=updated.status==='answered'?'Answer recorded for coordinator follow-up.':updated.status==='snoozed'?'Decision deferred.':'Decision reopened.';
+   this.setStatus(updated.status==='answered'?'Answer recorded for coordinator follow-up.':updated.status==='snoozed'?'Decision deferred.':'Decision reopened.',
+    {id:updated.id,revision:updated.revision,status:updated.status});
    this.items=this.items.map(v=>v.id===d.id?updated:v);
    // A slow save must not redirect someone who already left this card.
    if(this.selected===d.id&&this.panel.open&&!this.detail.hidden){
