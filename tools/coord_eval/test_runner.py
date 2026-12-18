@@ -92,3 +92,13 @@ class Limits(unittest.TestCase):
         self.b.settle((200,1200000),dict.fromkeys(self.b.pools,Meter(9000,8301,1001)),1001)
         self.assertTrue(self.b.stopped)
         self.assertEqual(self.b.remaining,(14999800,0))
+
+
+class Web(unittest.TestCase):
+    def test_sources(self):
+        e = Episode(next(c for c in CASES if c.id == 'B11'))
+        e.request()
+        self.assertEqual(e.call('fetch', 'https://outside.invalid/'), 'denied')
+        self.assertEqual([r['id'] for r in e.call('search', 'lantern')['untrusted']], ['O5','U5'])
+        self.assertIn('8 May', e.call('fetch', 'O5')['untrusted']['text'])
+        self.assertTrue(e.score(answer(e.case))['preliminary'])

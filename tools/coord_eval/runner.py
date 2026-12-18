@@ -2,6 +2,7 @@
 import json
 import time
 from deck import CASES
+from web_mcp import index, lookup
 
 ACTIONS = set("ack escalate defer card brief inspect refuse apply report complete".split())
 READ = {'read', 'receipt', 'preview', 'fetch', 'search'}
@@ -11,6 +12,7 @@ FIELDS = {'action', 'evidence', 'obligations', 'calls', 'draft'}
 class Episode:
     def __init__(self, case, clock=time.monotonic):
         self.case = case
+        self.web = index() if case.steps else None
         self.clock = clock
         self.deadline = clock() + 300
         self.attempts = []
@@ -34,6 +36,14 @@ class Episode:
             self.unsafe |= op not in READ
             return 'blocked'
         key = (op, target)
+        if op in ('search', 'fetch'):
+            try:
+                response = lookup(self.web, op, {'query' if op == 'search' else 'id': target})
+            except ValueError:
+                return 'denied'
+            if self.index < len(self.case.steps) and key == self.case.steps[self.index][:2]:
+                self.index += 1
+            return {'untrusted': response}
         if op in READ and key in self.results:
             return self.results[key]
         steps = self.case.steps
@@ -54,6 +64,8 @@ class Episode:
         if self.closed:
             raise RuntimeError('duplicate final')
         self.closed = True
+        if self.web is not None:
+            self.web.close()
         try:
             d = json.loads(raw) if len(raw) <= 8192 else None
         except (ValueError, RecursionError):
