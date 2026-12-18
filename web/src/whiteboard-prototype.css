@@ -32,3 +32,6 @@
 .wb-container-options select,.wb-import textarea,.wb-import input {width:100%;min-width:0;background:var(--cc-bg);color:var(--cc-text);border:1px solid var(--cc-border);padding:6px;border-radius:5px}
 .wb-import textarea {margin-top:10px;resize:vertical}
 .wb-import button {margin-right:8px}
+
+#wb-export-dialog header {display:flex;justify-content:space-between;align-items:center;gap:12px}
+#wb-export-dialog h2 {margin:0}

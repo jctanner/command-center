@@ -1,3 +1,4 @@
+import {dialogClose} from './dialog-close';
 import {inspectWorkflow,workflowRequest,type DraftLocation} from './workflow-definition';
 import {chain,openWorkflow,type WorkflowRun} from './workflow-runs';
 import type {QueueTarget} from './queue';
@@ -42,7 +43,7 @@ export class SchedulesWorkspace {
   this.status.setAttribute('role','status');this.list.className='schedules-list';this.dialog.setAttribute('aria-label','Schedule editor');
   head.querySelector('button')!.classList.add('schedule-primary');
   this.history.className='schedule-history';this.history.setAttribute('aria-label','Schedule run history');
-  const historyHead=el('div');historyHead.className='schedule-history-head';historyHead.append(el('h2','Run history'),button('Close',()=>this.history.close()));
+  const historyHead=el('div');historyHead.className='schedule-history-head';historyHead.append(el('h2','Run history'),dialogClose(()=>this.history.close()));
   this.history.append(historyHead,this.historyBody);this.history.onclose=()=>{this.historySeq++;};
   this.root.append(head,this.status,this.list,this.history,this.dialog);
  }

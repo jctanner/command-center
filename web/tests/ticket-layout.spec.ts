@@ -28,7 +28,7 @@ test('compact cards, sortable list, spacious details and safe sequential ticket 
  const edited='Keep this unsaved draft';await dialog.getByLabel('Ticket title',{exact:true}).fill(edited);page.once('dialog',d=>d.dismiss());await dialog.getByRole('button',{name:'Next ticket',exact:true}).click();await expect(dialog.getByLabel('Ticket title',{exact:true})).toHaveValue(edited);
  page.once('dialog',d=>d.accept());await dialog.getByRole('button',{name:'Next ticket',exact:true}).click();await expect(dialog.getByLabel('Ticket title',{exact:true})).toHaveValue(tickets[2].title);expect((await api('board/tickets/'+tickets[1].id)).title).toBe(tickets[1].title);
  await dialog.getByRole('button',{name:'Edit Markdown',exact:true}).click();await expect(dialog.getByLabel('Ticket Markdown description',{exact:true})).toBeVisible();await dialog.getByRole('button',{name:'Preview Markdown',exact:true}).click();await expect(dialog.locator('.ticket-markdown h2').first()).toHaveText('Intent');await page.screenshot({path:'../test-results/ticket-detail-after.png'});
- await dialog.getByRole('button',{name:'Close',exact:true}).click();await page.reload();await expect(page.getByRole('button',{name:'List view',exact:true})).toHaveAttribute('aria-pressed','true');expect(sockets).toBe(0);
+ await dialog.getByRole('button',{name:'Close dialog',exact:true}).click();await page.reload();await expect(page.getByRole('button',{name:'List view',exact:true})).toHaveAttribute('aria-pressed','true');expect(sockets).toBe(0);
 });
 
 test('phone list and full-screen detail scroll naturally and keep terminal traffic absent',async({browser})=>{
@@ -36,8 +36,8 @@ test('phone list and full-screen detail scroll naturally and keep terminal traff
  try{
   await page.goto(base+'/#/board');await page.getByRole('button',{name:'List view',exact:true}).click();await expect(page.locator('.ticket-table tbody tr')).toHaveCount(26);expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);expect((await page.getByLabel('Board column',{exact:true}).boundingBox())!.width).toBeGreaterThan(150);expect((await page.getByLabel('Sort tickets',{exact:true}).boundingBox())!.width).toBeGreaterThan(150);await page.screenshot({path:'../test-results/tickets-list-phone.png'});
   await page.locator('.ticket-list-title').first().click();const dialog=page.getByRole('dialog',{name:'Ticket',exact:true});const box=await dialog.boundingBox();expect(box!.width).toBe(393);expect(box!.height).toBe(852);
-  const layout=dialog.locator('.ticket-detail-layout');expect(await layout.evaluate(el=>el.scrollHeight>el.clientHeight)).toBe(true);await layout.evaluate(el=>{el.scrollTop=150;});expect(await layout.evaluate(el=>el.scrollTop)).toBeGreaterThan(0);await layout.evaluate(el=>{el.scrollTop=0;});await expect(dialog.getByRole('button',{name:'Close',exact:true})).toBeInViewport();await page.screenshot({path:'../test-results/ticket-detail-phone.png'});
-  await page.setViewportSize({width:852,height:393});await expect(dialog).toBeVisible();expect(await dialog.evaluate(el=>el.scrollWidth<=innerWidth)).toBe(true);await expect(dialog.getByRole('button',{name:'Close',exact:true})).toBeInViewport();expect(sockets).toBe(0);
+  const layout=dialog.locator('.ticket-detail-layout');expect(await layout.evaluate(el=>el.scrollHeight>el.clientHeight)).toBe(true);await layout.evaluate(el=>{el.scrollTop=150;});expect(await layout.evaluate(el=>el.scrollTop)).toBeGreaterThan(0);await layout.evaluate(el=>{el.scrollTop=0;});await expect(dialog.getByRole('button',{name:'Close dialog',exact:true})).toBeInViewport();await page.screenshot({path:'../test-results/ticket-detail-phone.png'});
+  await page.setViewportSize({width:852,height:393});await expect(dialog).toBeVisible();expect(await dialog.evaluate(el=>el.scrollWidth<=innerWidth)).toBe(true);await expect(dialog.getByRole('button',{name:'Close dialog',exact:true})).toBeInViewport();expect(sockets).toBe(0);
  }finally{await page.close();}
 });
 
@@ -71,7 +71,7 @@ for(const width of [1440,393])test(`Review column, editor and list filter at ${w
  await page.getByRole('button',{name:'Refresh board',exact:true}).click();
  await page.getByRole('button',{name:ticket.title,exact:true}).click();const dialog=page.getByRole('dialog',{name:'Ticket',exact:true});
  await dialog.getByLabel('Ticket status',{exact:true}).selectOption('review');await dialog.getByRole('button',{name:'Save ticket',exact:true}).click();await expect(dialog).toContainText('Saved');
- await dialog.getByRole('button',{name:'Close',exact:true}).click();
+ await dialog.getByRole('button',{name:'Close dialog',exact:true}).click();
  await expect(page.locator('.board-lane[data-status=review]')).toContainText(ticket.title);
  await page.getByRole('button',{name:'List view',exact:true}).click();await page.getByLabel('Board column',{exact:true}).selectOption('review');
  await expect(page.locator('.ticket-table tbody')).toContainText(ticket.title);await expect(page.locator('.ticket-status').first()).toHaveText('Review');
@@ -111,4 +111,30 @@ test('released runs show verified evidence without a live agent action',async({p
  await expect(runs.first().getByRole('button')).toHaveCount(0);
  await runs.last().locator(':scope > summary').click();
  await expect(runs.last()).toContainText('Recorded session (not independently verified): legacy-session');
+});
+
+for(const width of [1440,390,320])test('ticket header dismissal preserves ticket state at '+width,async({page})=>{
+ await page.setViewportSize({width,height:844});
+ await page.goto(base+'/#/board');
+ await page.getByRole('button',{name:'List view',exact:true}).click();
+ await page.getByLabel('Sort tickets',{exact:true}).selectOption('number');
+ const open=page.locator('.ticket-list-title').first();
+ const before=await api('board/tickets/'+tickets[0].id);
+ await open.click();
+ const dialog=page.getByRole('dialog',{name:'Ticket',exact:true});
+ const close=dialog.getByRole('button',{name:'Close dialog',exact:true});
+ await expect(close).toHaveAttribute('title','Close dialog');
+ await expect(dialog.locator('.ticket-actions')).not.toContainText('Close');
+ const box=(await close.boundingBox())!,bounds=(await dialog.boundingBox())!;
+ expect(bounds.x+bounds.width-box.x-box.width).toBeLessThan(30);
+ expect(box.y-bounds.y).toBeLessThan(24);
+ await dialog.getByLabel('Ticket title',{exact:true}).fill('Unsaved draft');
+ page.once('dialog',d=>d.dismiss());
+ await close.click();
+ await expect(dialog.getByLabel('Ticket title',{exact:true})).toHaveValue('Unsaved draft');
+ page.once('dialog',d=>d.accept());
+ await close.focus();await page.keyboard.press('Enter');
+ await expect(dialog).toBeHidden();
+ await open.click();await page.keyboard.press('Escape');await expect(dialog).toBeHidden();
+ expect(await api('board/tickets/'+tickets[0].id)).toEqual(before);
 });

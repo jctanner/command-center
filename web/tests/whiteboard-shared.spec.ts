@@ -206,3 +206,12 @@ for(const width of [1920,390])test(`editor dots are an opt-in local display pref
  await expect(dots).toHaveCount(0);
  expect((await api(path)).revision).toBe(revision);
 });
+
+test('whiteboard export dismisses from the header',async({page})=>{
+ await setup();await page.goto(base+'/#/whiteboard');
+ const frame=page.frameLocator('#whiteboard-frame');
+ await frame.locator('#wb-export').click();
+ const dialog=frame.getByRole('dialog',{name:'Export drawing'});
+ await dialog.locator('header').getByRole('button',{name:'Close dialog'}).click();
+ await expect(dialog).toBeHidden();
+});

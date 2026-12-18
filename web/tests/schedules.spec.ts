@@ -263,6 +263,7 @@ for(const [width,height] of [[1440,900],[1920,2160],[390,844],[844,390]]){
    expect(await pane.evaluate(n=>n.scrollWidth<=n.clientWidth&&n.parentElement!.scrollTop===0)).toBe(true);
    await last.getByText('Run history').click();
    const history=page.getByRole('dialog',{name:'Schedule run history'});
+   await expect(history.getByRole('button',{name:'Close dialog',exact:true})).toBeVisible();
    await expect(history.locator('.schedule-run')).toHaveCount(items.length);
    const position=await pane.evaluate(n=>n.scrollTop);
    await scroll();

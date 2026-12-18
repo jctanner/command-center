@@ -761,7 +761,8 @@ button:disabled { opacity: .5; cursor: default; }
 .ticket-editor { display:flex;flex:1;flex-direction:column;min-height:0;min-width:0; }
 .ticket-detail-header { display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:16px 24px;border-bottom:1px solid var(--cc-border); }
 .ticket-dialog h2 { margin:0;font-size:18px; }
-.ticket-detail-navigation { display:flex;align-items:center;gap:12px; }
+.ticket-detail-navigation { display:flex;align-items:center;gap:12px;margin-left:auto; }
+@media(max-width:480px) { .ticket-detail-navigation button span { display:none; } }
 .ticket-detail-navigation small { color:var(--cc-muted);min-width:45px;text-align:center; }
 .ticket-detail-header > p { flex-basis:100%;margin:0;font-size:12px;color:var(--cc-muted); }
 .ticket-detail-header > p:empty { display:none; }

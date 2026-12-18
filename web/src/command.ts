@@ -1,3 +1,4 @@
+import {dialogClose} from './dialog-close';
 import {compactClient} from './layout';
 import {CommandMobile,type PhoneTab} from './command-mobile';
 import './command-mobile.css';
@@ -76,7 +77,7 @@ export class CommandWorkspace {
  private history=button('History',()=>this.showHistory(!this.full));
  private full=false;
  private initialized=false;
- private close=button('Close',()=>this.panel.close());
+ private close=dialogClose(()=>this.panel.close());
  private back=button('All decisions',()=>this.showDecisions());
  private error=el('div','','cmd-status');
  private motion=button('Pause',()=>{
@@ -408,7 +409,7 @@ export class CommandWorkspace {
   };
   this.detail.append(history);
   const actions=this.detail.querySelector('.cmd-actions');
-  if(compactClient()&&actions)this.detail.append(actions);
+  if(actions)this.detail.append(actions);
  }
  private compose(d:Decision){
   const choices=el('div','','cmd-options'),input=el('textarea'),actions=el('div','','cmd-actions');

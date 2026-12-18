@@ -1152,3 +1152,38 @@ test('routing preview loads only on expansion and never changes policy',async({p
  await expect(page.getByText(/Check possible follow-up/)).toBeVisible();
  expect(reads).toBe(1);expect(writes).toBe(0);
 });
+
+for(const [width,height,scale] of [[3840,2160,1],[2560,1440,1.5],[1920,1080,1],[390,844,1],[430,932,1]]){
+ test('decision reading height and actions '+width,async({browser})=>{
+  const page=await browser.newPage({viewport:{width,height},deviceScaleFactor:scale});
+  try {
+   const question='Which cut should we publish?';
+   const d={id:randomUUID(),actor:'Gordon',topic:'demo.review',status:'open',revision:1,updated_at:Math.floor(Date.now()/1000),
+    brief:{kind:'decision',about:'The demo shows contributors how to start a project.',question,
+     context:Array.from({length:28},(_,i)=>'Step '+(i+1)+' shows the project in a different environment.').join('\n'),
+     recommendation:'Use the short cut.',source:'Review notes',options:['Short cut','Long cut'],consequences:['One minute','Three minutes'],if_deferred:'No publishing.'}};
+   await page.route('**/api/v1/decisions',r=>r.fulfill({json:[d]}));
+   await page.goto(base+'/#/command');
+   if(width>720)await page.getByRole('button',{name:'Toggle decisions'}).click();
+   await page.locator('.cmd-cards button').filter({hasText:question}).click();
+   const panel=page.locator('.cmd-panel'),brief=panel.locator('.cmd-brief');
+   await expect(panel.getByRole('button',{name:'Close dialog',exact:true})).toBeInViewport();
+   const record=brief.getByText('Record answer',{exact:true});
+   await expect(record).toBeInViewport({ratio:1});
+   await page.waitForTimeout(300);
+   if(height===2160)expect(await brief.evaluate(e=>e.scrollHeight-e.clientHeight)).toBeLessThan(2);
+   await brief.locator('.cmd-about').evaluate(e=>e.textContent='More context.\n'.repeat(180));
+   await expect(record).toBeInViewport({ratio:1});
+   const box=(await panel.boundingBox())!;
+   expect(box.height).toBeGreaterThan(height*.88);
+   expect(box.height).toBeLessThanOrEqual(height*(width>720?.91:1));
+   expect(await panel.evaluate(e=>e.scrollHeight-e.clientHeight)).toBeLessThan(2);
+   await brief.evaluate(e=>e.scrollTop=e.scrollHeight/2);
+   expect(await brief.evaluate(e=>e.scrollTop)).toBeGreaterThan(0);
+   await expect(record).toBeInViewport({ratio:1});
+   await brief.getByText('Short cut',{exact:true}).click();
+   await expect(record).toBeEnabled();
+   await expect(record).toBeInViewport({ratio:1});
+  }finally{await page.context().close();}
+ });
+}
