@@ -8,6 +8,21 @@ Read [AGENTS.md](AGENTS.md) and the [work ledger](docs/work-ledger.md) before st
 - [Milestone 0001: maintainable project records](docs/milestones/0001-maintainable-project-records.md) — complete.
 
 ## Active work
+- [Task 0315: CC-236 compact allowance colors](docs/tasks/done/0315-compact-allowance.md) live.
+- [Task 0314: CC-235 Done ticket badges](docs/tasks/done/0314-done-badges.md) live.
+- [Task 0313: Split-screen capacity meters](docs/tasks/done/0313-split-meters.md) live.
+- [Task 0312: CC-223 worker mutes](docs/tasks/done/0312-worker-mutes.md) live.
+- [Task 0311: Dialog dismissal](docs/tasks/done/0311-dialog-close.md) live.
+- [Task 0310: Watch diagnostics](docs/tasks/done/0310-watch-errors.md) available in coordinator CLI.
+- [Task 0309: Jobs deployment](docs/tasks/done/0309-jobs-deployment.md) live, registration disabled.
+- [Plan 0008: Coordinator-managed Markov schedules](docs/plans/0008-coordinator-jobs.md) approved.
+- [Task 0308: Coordinator jobs](docs/tasks/done/0308-coordinator-jobs.md) deployed.
+- [Task 0307: Observatory](docs/tasks/blocked/0307-observatory.md) blocked on the Observatory service contract.
+- [Task 0306: Decision review](docs/tasks/done/0306-decision-height.md) live.
+- [Task 0305: Pi project trust](docs/tasks/done/0305-pi-trust.md) deployed and verified.
+- [Task 0304: Workstreams](docs/tasks/done/0304-workstreams.md) deployed and verified.
+- [Task 0303: Watch management](docs/tasks/done/0303-watch-management.md) deployed and verified.
+- [Task 0302: Watch target](docs/tasks/done/0302-watch-target.md) deployed and verified.
 - [Task 0301: Whiteboard editor dots](docs/tasks/done/0301-whiteboard-dots.md) deployed and verified.
 - [Task 0300: In-session compaction routine](docs/tasks/done/0300-compaction.md) hooks enabled, synthetic tests passed.
 - [Task 0299: Second independent rehearsal](docs/tasks/done/0299-rehearsal.md) offline comparison complete.

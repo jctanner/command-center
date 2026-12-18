@@ -5657,6 +5657,664 @@
         ]
       }
     },
+    "/agents/workstreams": {
+      "get": {
+        "operationId": "listWorkstreams",
+        "responses": {
+          "200": {
+            "description": "Shared workstreams",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "revision",
+                    "groups"
+                  ],
+                  "properties": {
+                    "revision": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "groups": {
+                      "type": "array",
+                      "maxItems": 64,
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "id",
+                          "name",
+                          "status",
+                          "members"
+                        ],
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "ticket": {
+                            "type": [
+                              "integer",
+                              "null"
+                            ],
+                            "minimum": 1
+                          },
+                          "name": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 80
+                          },
+                          "status": {
+                            "type": "string",
+                            "maxLength": 240
+                          },
+                          "members": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "pattern": "^[a-f0-9]{64}$"
+                            },
+                            "uniqueItems": true,
+                            "maxItems": 64
+                          }
+                        }
+                      }
+                    },
+                    "decisions": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "ticket": {
+                            "type": "integer"
+                          },
+                          "question": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "saveWorkstreams",
+        "description": "Replace all groups at the observed revision. Keep unrelated groups intact. Member IDs are queue card.order_key values. Display metadata only.",
+        "parameters": [
+          {
+            "name": "Origin",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Workstreams"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Shared workstreams",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Workstreams"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Stale workstreams revision"
+          },
+          "400": {
+            "description": "Invalid links, members or fields"
+          }
+        }
+      }
+    },
+    "/schedules/{id}/workflow/watch": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "get": {
+        "operationId": "listWatchTargets",
+        "tags": [
+          "Schedules"
+        ],
+        "parameters": [
+          {
+            "name": "operation_id",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current list and recent changes, or one receipt by operation_id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "schedule": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "revision": {
+                          "type": "integer",
+                          "minimum": 1
+                        },
+                        "enabled": {
+                          "type": "boolean"
+                        },
+                        "repositories": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "targets": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "url": {
+                                "type": "string",
+                                "format": "uri",
+                                "description": "Canonical HTTPS GitHub PR or GitLab.com MR URL in an operator-approved repository."
+                              },
+                              "target": {
+                                "type": "string"
+                              },
+                              "ticket": {
+                                "type": "integer",
+                                "minimum": 1
+                              },
+                              "note": {
+                                "type": "string",
+                                "maxLength": 120,
+                                "pattern": "^[a-zA-Z0-9 .,_()#-]*$"
+                              },
+                              "until_closed": {
+                                "type": "boolean"
+                              }
+                            },
+                            "required": [
+                              "url",
+                              "target",
+                              "ticket",
+                              "note",
+                              "until_closed"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "maxItems": 12
+                        },
+                        "recent": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/WatchReceipt"
+                          },
+                          "maxItems": 20
+                        }
+                      },
+                      "required": [
+                        "schedule",
+                        "revision",
+                        "enabled",
+                        "repositories",
+                        "targets",
+                        "recent"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "$ref": "#/components/schemas/WatchReceipt"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown operation"
+          },
+          "400": {
+            "description": "Invalid request or disallowed binding"
+          },
+          "409": {
+            "description": "Refresh list and check owner, revision, fallback, run and UUID"
+          }
+        }
+      },
+      "post": {
+        "operationId": "changeWatchTarget",
+        "parameters": [
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "tags": [
+          "Schedules"
+        ],
+        "description": "Same Origin required. Supply current wake owner instance for attribution. No dispatch. Same UUID and intent returns original receipt.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "const": "add"
+                      },
+                      "operation_id": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "revision": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "instance": {
+                        "type": "string"
+                      },
+                      "url": {
+                        "type": "string",
+                        "format": "uri",
+                        "description": "Canonical HTTPS GitHub PR or GitLab.com MR URL in an operator-approved repository."
+                      },
+                      "ticket": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "note": {
+                        "type": "string",
+                        "maxLength": 120,
+                        "pattern": "^[a-zA-Z0-9 .,_()#-]*$"
+                      },
+                      "until_closed": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "operation_id",
+                      "revision",
+                      "instance",
+                      "url",
+                      "ticket"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "const": "remove"
+                      },
+                      "operation_id": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "revision": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "instance": {
+                        "type": "string"
+                      },
+                      "url": {
+                        "type": "string",
+                        "format": "uri",
+                        "description": "Canonical HTTPS GitHub PR or GitLab.com MR URL in an operator-approved repository."
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "operation_id",
+                      "revision",
+                      "instance",
+                      "url"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Committed watch change",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WatchReceipt"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request or disallowed binding"
+          },
+          "409": {
+            "description": "Refresh list and check owner, revision, fallback, run and UUID"
+          }
+        }
+      }
+    },
+    "/jobs": {
+      "get": {
+        "tags": [
+          "Schedules"
+        ],
+        "operationId": "listJobs",
+        "summary": "Reviewed operation catalog and coordinator-managed jobs",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "catalog": {
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    },
+                    "jobs": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/JobSnapshot"
+                      }
+                    }
+                  },
+                  "required": [
+                    "catalog",
+                    "jobs"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Check live coordinator, revision, policy, preview and decision. Inspect the original receipt before any further operation."
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Schedules"
+        ],
+        "operationId": "changeJob",
+        "summary": "Create or update paused, pause, request a human decision, or consume an exact one-use enable decision",
+        "parameters": [
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobReceipt"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Check live coordinator, revision, policy, preview and decision. Inspect the original receipt before any further operation."
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JobMutation"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/jobs/preview": {
+      "post": {
+        "tags": [
+          "Schedules"
+        ],
+        "operationId": "previewJob",
+        "summary": "Preview without remote IO or registration",
+        "parameters": [
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "job": {
+                      "$ref": "#/components/schemas/ManagedJob"
+                    },
+                    "next_runs": {
+                      "type": "array",
+                      "items": {
+                        "type": "integer",
+                        "minimum": 0
+                      }
+                    },
+                    "effects": {
+                      "type": "string"
+                    },
+                    "registration_allowed": {
+                      "type": "boolean"
+                    },
+                    "markov_revision": {
+                      "type": "string"
+                    },
+                    "secret_references": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "job",
+                    "next_runs",
+                    "effects",
+                    "registration_allowed",
+                    "markov_revision",
+                    "secret_references"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Check live coordinator, revision, policy, preview and decision. Inspect the original receipt before any further operation."
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JobDefinition"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/jobs/{id}": {
+      "get": {
+        "tags": [
+          "Schedules"
+        ],
+        "operationId": "getJob",
+        "summary": "Job and the last 50 audit receipts",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobDetail"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Check live coordinator, revision, policy, preview and decision. Inspect the original receipt before any further operation."
+          }
+        }
+      }
+    },
+    "/jobs/{id}/runs": {
+      "get": {
+        "tags": [
+          "Schedules"
+        ],
+        "operationId": "jobRuns",
+        "summary": "Last 50 managed job receipts with job_digest",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ScheduleRun"
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Check live coordinator, revision, policy, preview and decision. Inspect the original receipt before any further operation."
+          }
+        }
+      }
+    },
+    "/jobs/operations/{op}": {
+      "get": {
+        "tags": [
+          "Schedules"
+        ],
+        "operationId": "jobReceipt",
+        "summary": "Recover a mutation by operation UUID",
+        "parameters": [
+          {
+            "name": "op",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobReceipt"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Check live coordinator, revision, policy, preview and decision. Inspect the original receipt before any further operation."
+          }
+        }
+      }
+    },
     "/schedules": {
       "get": {
         "operationId": "listSchedules",
@@ -6063,6 +6721,16 @@
                           "ticket": {
                             "type": "integer",
                             "minimum": 1
+                          },
+                          "gitlab": {
+                            "type": "boolean"
+                          },
+                          "note": {
+                            "type": "string",
+                            "maxLength": 120
+                          },
+                          "until_closed": {
+                            "type": "boolean"
                           }
                         },
                         "required": [
@@ -6098,6 +6766,16 @@
                                   "ticket": {
                                     "type": "integer",
                                     "minimum": 1
+                                  },
+                                  "gitlab": {
+                                    "type": "boolean"
+                                  },
+                                  "note": {
+                                    "type": "string",
+                                    "maxLength": 120
+                                  },
+                                  "until_closed": {
+                                    "type": "boolean"
                                   }
                                 },
                                 "required": [
@@ -6127,6 +6805,12 @@
                     },
                     "editable_targets": {
                       "type": "boolean"
+                    },
+                    "follow_until_closed": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
                     }
                   },
                   "required": [
@@ -6155,6 +6839,16 @@
       },
       "post": {
         "operationId": "openScheduleWorkflowDraft",
+        "parameters": [
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "tags": [
           "Schedules"
         ],
@@ -6238,6 +6932,16 @@
       ],
       "post": {
         "operationId": "reviewWorkflowTargets",
+        "parameters": [
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "tags": [
           "Schedules"
         ],
@@ -6343,6 +7047,16 @@
                               "ticket": {
                                 "type": "integer",
                                 "minimum": 1
+                              },
+                              "gitlab": {
+                                "type": "boolean"
+                              },
+                              "note": {
+                                "type": "string",
+                                "maxLength": 120
+                              },
+                              "until_closed": {
+                                "type": "boolean"
                               }
                             },
                             "required": [
@@ -8297,9 +9011,18 @@
       "QueueItem": {
         "type": "object",
         "properties": {
+          "wake_control": {
+            "type": "object",
+            "required": ["worker", "revision"],
+            "properties": {
+              "worker": {"type": "string", "description": "Exact live binding key"},
+              "revision": {"type": "integer", "minimum": 0}
+            }
+          },
           "wake_watch": {
             "enum": [
               "watched",
+              "muted",
               "paused"
             ],
             "description": "Current verified worker is covered by the coordinator policy. Omitted for unlinked, unavailable or excluded agents."
@@ -11069,6 +11792,18 @@
           {
             "type": "object",
             "additionalProperties": false,
+            "required": ["action", "revision", "worker", "muted"],
+            "description": "Stop or resume coordinator notifications for this exact covered worker. Existing pending events remain.",
+            "properties": {
+              "action": {"const": "set_muted"},
+              "revision": {"type": "integer", "minimum": 0},
+              "worker": {"type": "string"},
+              "muted": {"type": "boolean"}
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
             "required": [
               "action",
               "revision",
@@ -11299,6 +12034,11 @@
                 "minimum": 1,
                 "maximum": 60,
                 "description": "Optional worker limit override."
+              },
+              "muted": {
+                "type": "array",
+                "description": "Exact worker exclusions, including temporarily offline bindings.",
+                "items": {"$ref": "#/components/schemas/WakeBinding"}
               },
               "watch_all": {
                 "type": "boolean",
@@ -14505,6 +15245,550 @@
         ],
         "additionalProperties": false
       },
+      "Workstreams": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "revision",
+          "groups"
+        ],
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "groups": {
+            "type": "array",
+            "maxItems": 64,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "name",
+                "status",
+                "members"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "ticket": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 1
+                },
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 80
+                },
+                "status": {
+                  "type": "string",
+                  "maxLength": 240
+                },
+                "members": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{64}$"
+                  },
+                  "uniqueItems": true,
+                  "maxItems": 64
+                }
+              }
+            }
+          }
+        }
+      },
+      "WatchReceipt": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "format": "uri",
+            "description": "Canonical HTTPS GitHub PR or GitLab.com MR URL in an operator-approved repository."
+          },
+          "target": {
+            "type": "string"
+          },
+          "ticket": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 120,
+            "pattern": "^[a-zA-Z0-9 .,_()#-]*$"
+          },
+          "until_closed": {
+            "type": "boolean"
+          },
+          "schedule": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "operation_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "action": {
+            "enum": [
+              "add",
+              "remove"
+            ]
+          },
+          "actor": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "instance": {
+                "type": "string"
+              },
+              "host": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "instance",
+              "host"
+            ],
+            "additionalProperties": false
+          },
+          "at": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "prior_revision": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "targets_sha256": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "url",
+          "target",
+          "ticket",
+          "note",
+          "until_closed",
+          "schedule",
+          "operation_id",
+          "action",
+          "actor",
+          "at",
+          "prior_revision",
+          "revision",
+          "targets_sha256"
+        ],
+        "additionalProperties": false
+      },
+      "JobDefinition": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 80,
+            "pattern": "^[A-Za-z0-9 ._-]+$"
+          },
+          "operation": {
+            "const": "observatory-collect.v1"
+          },
+          "machine": {
+            "type": "string"
+          },
+          "timing": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "cron"
+              },
+              "expression": {
+                "type": "string",
+                "description": "Five cron fields: minute, hour, day of month, month, day of week."
+              },
+              "timezone": {
+                "type": "string",
+                "description": "IANA timezone, such as America/New_York."
+              }
+            },
+            "required": [
+              "kind",
+              "expression",
+              "timezone"
+            ],
+            "additionalProperties": false
+          },
+          "singleton": {
+            "const": true
+          },
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "poll_seconds": {
+                "type": "integer",
+                "minimum": 20,
+                "maximum": 90
+              }
+            },
+            "required": [
+              "poll_seconds"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "name",
+          "operation",
+          "machine",
+          "timing",
+          "singleton",
+          "parameters"
+        ],
+        "additionalProperties": false,
+        "description": "One numeric minute per hour. Machine must be in the operator catalog. No credentials, commands or URLs."
+      },
+      "JobMutation": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "const": "create"
+              },
+              "operation_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "revision": {
+                "const": 0
+              },
+              "instance": {
+                "type": "string"
+              },
+              "sha256": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              "definition": {
+                "$ref": "#/components/schemas/JobDefinition"
+              }
+            },
+            "required": [
+              "action",
+              "operation_id",
+              "id",
+              "revision",
+              "instance",
+              "sha256",
+              "definition"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "const": "update"
+              },
+              "operation_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "revision": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "instance": {
+                "type": "string"
+              },
+              "sha256": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              "definition": {
+                "$ref": "#/components/schemas/JobDefinition"
+              }
+            },
+            "required": [
+              "action",
+              "operation_id",
+              "id",
+              "revision",
+              "instance",
+              "sha256",
+              "definition"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "const": "pause"
+              },
+              "operation_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "revision": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "instance": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "action",
+              "operation_id",
+              "id",
+              "revision",
+              "instance"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "const": "request_enable"
+              },
+              "operation_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "revision": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "instance": {
+                "type": "string"
+              },
+              "sha256": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              }
+            },
+            "required": [
+              "action",
+              "operation_id",
+              "id",
+              "revision",
+              "instance",
+              "sha256"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "const": "enable"
+              },
+              "operation_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "revision": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "instance": {
+                "type": "string"
+              },
+              "sha256": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              "decision": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "required": [
+              "action",
+              "operation_id",
+              "id",
+              "revision",
+              "instance",
+              "sha256",
+              "decision"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "JobSnapshot": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "next_at": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "job": {
+            "$ref": "#/components/schemas/ManagedJob"
+          }
+        },
+        "required": [
+          "id",
+          "revision",
+          "enabled",
+          "next_at",
+          "job"
+        ],
+        "additionalProperties": false
+      },
+      "JobReceipt": {
+        "type": "object",
+        "properties": {
+          "operation_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "action": {
+            "type": "string"
+          },
+          "actor": {
+            "type": "object"
+          },
+          "at": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "before": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JobSnapshot"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "after": {
+            "$ref": "#/components/schemas/JobSnapshot"
+          },
+          "decision": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "operation_id",
+          "action",
+          "actor",
+          "at",
+          "before",
+          "after",
+          "decision"
+        ],
+        "additionalProperties": false
+      },
+      "JobDetail": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "next_at": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "job": {
+            "$ref": "#/components/schemas/ManagedJob"
+          },
+          "audit": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/JobReceipt"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "revision",
+          "enabled",
+          "next_at",
+          "job",
+          "audit"
+        ],
+        "additionalProperties": false
+      },
+      "ManagedJob": {
+        "type": "object",
+        "properties": {
+          "definition": {
+            "$ref": "#/components/schemas/JobDefinition"
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          }
+        },
+        "required": [
+          "definition",
+          "sha256"
+        ],
+        "additionalProperties": false
+      },
       "Schedule": {
         "type": "object",
         "properties": {
@@ -14533,7 +15817,8 @@
               "claude",
               "pi",
               "goose",
-              ""
+              "",
+              "markov"
             ]
           },
           "prompt": {
@@ -14604,19 +15889,40 @@
                 "const": "workflow"
               },
               "profile": {
-                "const": "pr-watch"
+                "enum": [
+                  "pr-watch",
+                  "observatory-collect"
+                ]
               },
               "revision": {
                 "type": "integer"
               },
               "notify": {
-                "enum": ["digest", "exceptions"]
+                "enum": [
+                  "digest",
+                  "exceptions"
+                ]
               },
-              "fallback": {"type":"string","format":"uuid","description":"Operator-reserved paused agent schedule."},
-              "sources": {"type":"object","additionalProperties":{"type":"string","format":"uri"}},
+              "fallback": {
+                "type": "string",
+                "format": "uuid",
+                "description": "Operator-reserved paused agent schedule."
+              },
+              "sources": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string",
+                  "format": "uri"
+                }
+              },
               "known": {
                 "type": "object",
-                "additionalProperties": {"type": "array", "items": {"type": "string"}}
+                "additionalProperties": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
               },
               "targets": {
                 "type": "object",
@@ -14835,7 +16141,36 @@
                 "type": "integer"
               },
               "pins": {
-                "$ref": "#/components/schemas/WorkflowPins"
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/WorkflowPins"
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "operation": {
+                        "const": "observatory-collect.v1"
+                      },
+                      "definition_sha256": {
+                        "type": "string",
+                        "pattern": "^[a-f0-9]{64}$"
+                      },
+                      "markov_revision": {
+                        "type": "string"
+                      },
+                      "parameters": {
+                        "type": "object"
+                      }
+                    },
+                    "required": [
+                      "operation",
+                      "definition_sha256",
+                      "markov_revision",
+                      "parameters"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
               },
               "profile_revision": {
                 "type": "integer"
@@ -14851,17 +16186,77 @@
                     "ticket": {
                       "type": "integer"
                     },
-                    "source": {"type":"string","format":"uri"},
-                    "current": {"type": ["object", "null"], "description": "Normalized state, head, checks, review_decision, reviews, commits, comments and reported GraphQL cost. No prose."},
-                    "reviewers": {"type": "object", "additionalProperties": {"type": "object", "properties": {"latest": {"type": ["object","null"]}, "opinion": {"type": ["object","null"]}}}},
-                    "since": {"type": ["integer","null"]},
-                    "exclusions": {"type": "array", "items":{"type":"string"}},
+                    "source": {
+                      "type": "string",
+                      "format": "uri"
+                    },
+                    "current": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "description": "Normalized state, head, checks, review_decision, reviews, commits, comments and reported GraphQL cost. No prose."
+                    },
+                    "reviewers": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "object",
+                        "properties": {
+                          "latest": {
+                            "type": [
+                              "object",
+                              "null"
+                            ]
+                          },
+                          "opinion": {
+                            "type": [
+                              "object",
+                              "null"
+                            ]
+                          }
+                        }
+                      }
+                    },
+                    "since": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "exclusions": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
                     "activity": {
                       "type": "array",
-                      "items": {"type": "object", "properties": {
-                        "key": {"type":"string"}, "author":{"type":["string","null"]},
-                        "at":{"type":"integer"}, "gist":{"type":"string"}
-                      }, "required":["key","author","at","gist"]}
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "key": {
+                            "type": "string"
+                          },
+                          "author": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "at": {
+                            "type": "integer"
+                          },
+                          "gist": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "key",
+                          "author",
+                          "at",
+                          "gist"
+                        ]
+                      }
                     },
                     "changes": {
                       "type": "array",
@@ -14899,6 +16294,43 @@
                   "string",
                   "null"
                 ]
+              },
+              "job_digest": {
+                "type": "object",
+                "properties": {
+                  "outcome": {
+                    "enum": [
+                      "failed",
+                      "unknown",
+                      "skipped",
+                      "finished"
+                    ]
+                  },
+                  "reason": {
+                    "type": "string"
+                  },
+                  "exception": {
+                    "type": "boolean"
+                  },
+                  "started": {
+                    "type": "boolean"
+                  },
+                  "run_id": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "uuid"
+                  }
+                },
+                "required": [
+                  "outcome",
+                  "reason",
+                  "exception",
+                  "started",
+                  "run_id"
+                ],
+                "additionalProperties": false
               }
             },
             "required": [
@@ -14922,7 +16354,13 @@
             "type": "string"
           },
           "failed_step": {
-            "enum": ["preflight", "manifest", "inspect", "assemble", "publish"]
+            "enum": [
+              "preflight",
+              "manifest",
+              "inspect",
+              "assemble",
+              "publish"
+            ]
           },
           "step_exit_code": {
             "type": "integer",
@@ -14935,7 +16373,11 @@
           "query_costs": {
             "type": "object",
             "description": "Observed GitHub GraphQL points by target. Missing means unknown.",
-            "additionalProperties": {"type":"integer","minimum":0,"maximum":10000}
+            "additionalProperties": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 10000
+            }
           },
           "step_index": {
             "type": "integer"
