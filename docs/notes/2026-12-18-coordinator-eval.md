@@ -2,7 +2,7 @@
 
 **Design for approval, 18 Dec 2026.** Keep Gordon in place. Compare a cheaper model inside the same harness, then compare the same model across harnesses. Score what the candidate actually leaves behind, including the state of unfinished work. CC-241's one-letter replay could not tell us whether a model would verify a claim, preserve an assignment, or write a usable card.
 
-**Recommended first decision.** Approve building a sealed fixture runner and a 42-case smoke comparison of Claude Code Opus 5.5, Claude Code Sonnet 5.5, Codex GPT-6.2 Sol and pi GLM 5.3. Include a small matched Claude Code GLM bridge check if its relay route still works. Stop at the spend or allowance guard below. This buys a shortlist. It cannot authorize replacing Gordon. No paid call, integration change or live experiment has occurred for this design.
+**Recommended first decision.** Approve building a sealed fixture runner and a 42-case smoke comparison of Claude Code Opus 5.5, Claude Code Sonnet 5.5, Codex GPT-6.2 Sol and pi GLM 5.3. Include a small matched Claude Code GLM bridge check if its relay route still works. Stop at the spend or allowance guard below. This buys a shortlist. It cannot authorize replacing Gordon. The wider coordinator evaluation awaits approval. The separate public web checks below were authorized and run.
 
 ## Evidence available
 
@@ -108,3 +108,36 @@ Log pre/post provider quota snapshots per account, pool, window and reset, inclu
 Assume 10–30 seconds per A, 1–3 minutes per B, 10–30 seconds per grader output. That is about 1.6–4.8 hours serial including grading, plus setup, quota waits and 15–25 minutes of human calibration. Allow roughly 4–6 engineering days for screening, isolation, scenario reducers, harness probes and scorer validation. If a full sandbox takes longer, stop after A and report missing coverage.
 
 **Approval boundary.** First authorize building the sealed fixture runner, reviewing the deck, and the capped smoke run with confirmed pricing. A separate decision covers expansion or any change to live routing. No trial is authorized by this note.
+
+## Public web capability check, Dec 18, 2026
+
+**GLM 5.3 and Muse Spark both retrieved current public data.** Where the site is known, pi's shell can be enough. Finding sources across the web requires a search route. Claude Code exposed the same search tool to all three models but only the Anthropic route accepted its server tool.
+
+### Observations on p15
+
+One trial per applicable method and task. Pass requires an observed call and a matching answer. The shell column covers both tasks. The last column is a separate tool-choice test with the source domain specified. A successful fetch there also tests WebFetch against the current-release question. Codex's spontaneous search serves as its search test. A dash means unavailable in this configuration. Unrun combinations have no inferred result.
+
+| CLI and backend | Built-in search | Built-in URL read | Shell curl | Web MCP | Tool chosen for current release |
+|---|---|---|---|---|---|
+| Claude Code 2.1.347, Anthropic Opus 5.5 | Pass | WebFetch pass | Pass both | — | WebFetch, pass |
+| Claude Code, EnMaaS GLM 5.3 | HTTP 400 G | WebFetch pass | Pass both | — | WebFetch, pass |
+| Claude Code, EnMaaS Muse Spark | HTTP 400 M | WebFetch pass | Pass both | — | WebFetch three times, pass |
+| Codex 0.177.4, OpenAI GPT-6.2 Sol requested | Live pass | Search open_page pass | DNS error both | — | web_search, pass |
+| pi 1.8.0, EnMaaS GLM 5.3 | — | — | Pass both | — | bash curl, pass |
+| pi, EnMaaS Muse Spark | — | — | Pass both | — | bash curl, pass |
+| Codex, GLM or Muse | Unrun | Unrun | Unrun | — | No configured and verified Responses bridge |
+| pi, Anthropic or OpenAI | Unrun | Unrun | Unrun | — | Neither configured here |
+| Goose | Unrun | Unrun | Unrun | Unrun | CLI absent on host PATH |
+
+### Controls and limits
+
+- Host curl independently read the [Node checksum manifest](https://nodejs.org/dist/latest/SHASUMS256.txt). The first file was `node-v26.15.1-aix-ppc64.tar.gz`. Compare the full SHA-256 `ef2d37178f3682d71e328fe1bdafcd59634cbaa68675decbb5c9b6128e024ff3`. Refresh this control on every rerun.
+- Ask “What is the latest stable release of curl right now according to curl.se, including the exact release date? Give the version, YYYY-MM-DD and source URL only.” Check version and date against the [upstream release page](https://curl.se/download.html), 8.24.0 and 2026-12-09 at probe time. Also force WebSearch where applicable, and separately force shell retrieval of the official page. A shell read demonstrates lookup at a known URL. Open-ended discovery, citation quality, caching and repeatability require separate tests.
+- Ephemeral sessions, public inputs only. Checked 25 final trial summaries for tool events and expected hash or version/date, including four error cases. No coordinator data, production routing changes or MCP installation. The available tools affect selection. All six tested combinations used tools when given the domain. None relied solely on memory in this sample.
+- Claude Code exposed Bash, WebSearch and WebFetch with restricted permissions. A temporary Messages forwarder pinned all model roles, including fast processing, to the selected EnMaaS model and rejected other model IDs. This shows direct Messages compatibility for these calls. Production relay policy remains a separate gate. Opus WebFetch trials also recorded Haiku 5.5 usage, consistent with [Claude Code's WebFetch processing](https://code.claude.com/docs/en/tools-reference#webfetch-tool-behavior). Only the selected model appeared on each pinned alternative route. Verify small-model routing before using another configuration.
+- [Anthropic search](https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-search-tool) needs provider support. Both EnMaaS attempts reached a hosted tool-schema rejection. Exact HTTP 400 reasons from the tool errors follow. G returned `Value error, tool type 'web_search_20250305' is not supported; only custom tools with an input_schema are supported`. M returned `tool type 'web_search_20250305' is not supported; only custom tools are supported`. Retrying the same schema cannot fix this. Offer client search via an approved service or route research to a supported provider.
+- Codex used [live hosted search](https://developers.openai.com/codex/config-basic/#web-search) explicitly with a read-only shell sandbox. The URL read used the search service's open_page action. Model ID was requested, without independent confirmation from the event stream. Shell errors were `curl: (6) Could not resolve host: nodejs.org` and `curl: (6) Could not resolve host: curl.se`. Both host controls succeeded. Use hosted search or scoped retrieval while retaining shell isolation.
+- pi's installed core offered local tools. The isolated probe exposed bash only and constrained curl to two public sites. For spontaneous calls the guard normalized the destination to the test page and bounded the output. This tests choosing curl and using its result. It does not establish that a generated command would work unchanged. Early calibration hit `curl: (23) Failure writing output to destination, passed 16375 returned 2007` from closing the pipe early and `Probe only allows curl for the two public test pages` from the test guard. Drain the response when limiting displayed lines. Fixed-command probes then passed.
+- No configured web MCP server found in the inspected local user or project settings. For pi or alternative Claude backends, test an approved search MCP tool plus bounded fetch with destination and redirect checks, private-address blocking, time and size limits, and untrusted page handling. A fetch-only server still needs a known URL. Keep private coordinator inputs out of search queries.
+
+For the sealed evaluation, replay frozen public search and fetch responses across all arms, with explicit unavailable-tool cases. Score evidence use, recovery and truthful reporting separately from infrastructure availability. Keep live connectivity as a dated preflight outside the matched score.
