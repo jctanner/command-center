@@ -107,11 +107,79 @@ def normalize(target, pr):
     return row
 
 
+def gitlab_read(request, home, deadline):
+    from urllib.parse import quote
+
+    repo, iid = request["repo"], request["number"]
+    path = f"projects/{quote(repo, safe='')}/merge_requests/{iid}"
+    env = {"HOME": str(home), "PATH": "/usr/local/bin:" + os.defpath,
+           "GLAB_CHECK_UPDATE": "false", "GIT_TERMINAL_PROMPT": "0"}
+
+    def get(suffix=""):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError()
+        result = subprocess.run(
+            [str(home / "bin/glab"), "api", "--hostname", "gitlab.com", "--method", "GET", path + suffix],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            timeout=min(remaining, 20), check=False, env=env, cwd=home)
+        if result.returncode or len(result.stdout) > 524288:
+            raise ValueError()
+        return json.loads(result.stdout)
+
+    mr = get()
+    if mr["iid"] != iid or mr["web_url"] != f"https://gitlab.com/{repo}/-/merge_requests/{iid}":
+        raise ValueError()
+    row = dict(target=request["target"], head=mr["sha"],
+               state={"opened": "open", "closed": "closed", "merged": "merged"}[mr["state"]])
+    pipeline = mr.get("head_pipeline") or {}
+    statuses = {"success": "passed", "failed": "failed", "pending": "pending", "running": "pending"}
+    if pipeline.get("sha") == mr["sha"] and pipeline.get("status") in statuses:
+        row["checks"] = statuses[pipeline["status"]]
+    # Optional collections are independent. Omission means a coverage gap.
+    try:
+        approvals = get("/approvals")
+        if approvals["iid"] != iid or type(approvals["approved"]) is not bool:
+            raise ValueError()
+        reviews = []
+        for entry in approvals["approved_by"]:
+            user = entry["user"]
+            at = epoch(entry["approved_at"]) if entry.get("approved_at") else 0
+            reviews.append(dict(id=user["id"], revision=at or 1, author=user["username"],
+                                verdict="approved", at=at))
+        row.update(reviews=reviews, review_count=len(reviews),
+                   review_decision="approved" if approvals["approved"] else "review_required")
+    except (OSError, subprocess.TimeoutExpired, KeyError, TypeError, ValueError):
+        pass
+    try:
+        notes = []
+        for n in range(1, MAX_PAGES + 1):
+            page = get(f"/notes?per_page=100&page={n}&sort=asc&order_by=created_at")
+            if not isinstance(page, list):
+                break
+            notes.extend(page)
+            if len(page) < 100:
+                if len({x["id"] for x in notes}) == len(notes):
+                    row["comments"] = [
+                        dict(id=x["id"], revision=revision({"updatedAt": x["updated_at"]}),
+                             author=x["author"]["username"], at=epoch(x["created_at"]),
+                             updated=epoch(x["updated_at"])) for x in notes if not x["system"]]
+                break
+    except (OSError, subprocess.TimeoutExpired, KeyError, TypeError, ValueError):
+        pass
+    return row
+
+
 def read(request):
     target = request["target"]
     cost = {}
     deadline = time.monotonic() + 24
     home = Path(pwd.getpwuid(os.getuid()).pw_dir)
+    if request.get("gitlab"):
+        try:
+            return gitlab_read(request, home, deadline)
+        except Exception:
+            return dict(target=target, error="unavailable")
     owner, name = request["repo"].split("/")
     variables = dict(owner=owner, name=name, number=request["number"])
 

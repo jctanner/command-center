@@ -1,0 +1,23 @@
+# CC supplies the pinned SSH destination and literal, reviewed Python program.
+entrypoint: main
+workflows:
+  - name: main
+    steps:
+      - name: collect
+        type: ssh_shell_exec
+        timeout: 120
+        params:
+          host: __HOST__
+          __USER__
+          command: /usr/bin/python3
+          args: ["-I", "-"]
+          stdin: __COLLECTOR__
+          connect_timeout_seconds: 8
+          command_timeout_seconds: 105
+        register: result
+      - name: digest
+        type: write_file
+        params:
+          path: report.json
+          mode: "0600"
+          content: "{{ result.stdout }}"

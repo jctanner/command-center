@@ -274,3 +274,25 @@ for(const [width,height] of [[1440,900],[1920,2160],[390,844],[844,390]]){
   }finally{await page.close();}
  });
 }
+
+for(const width of [390,1920])test('managed jobs show collector digest without PR or launch controls '+width,async({page})=>{
+ await page.setViewportSize({width,height:width===390?844:1080});
+ const id=randomUUID();
+ const run={phase:'skipped',due:1700000000,note:'Observatory · skipped · busy',
+  workflow:{id:randomUUID(),digest:[],schedule_revision:2,job_digest:{outcome:'skipped',reason:'busy'}}};
+ await page.route('**/api/v1/schedules',r=>r.fulfill({json:[{
+  id,title:'Collector',host:'local',provider:'markov',enabled:false,revision:3,
+  timing:{kind:'cron',expression:'47 * * * *',timezone:'America/New_York'},
+  execution:{profile:'observatory-collect',revision:1,notify:'exceptions',targets:{}},latest_run:run
+ }]}));
+ await page.route('**/api/v1/schedules/*/runs',r=>r.fulfill({json:[run]}));
+ await page.goto(base+'/#/schedules');
+ const card=page.locator('.schedule-row').filter({hasText:'Collector'});
+ await expect(card.getByText('Observatory collection v1')).toBeVisible();
+ await expect(card.getByRole('button')).toHaveCount(1);
+ await card.getByText('Job details').click();
+ await expect(card.getByText(/skip if busy/)).toBeVisible();
+ await card.getByText('Run history').click();
+ await page.getByText('Job receipt').click();
+ await expect(page.getByText('CC run '+run.workflow.id+' · revision 2')).toBeVisible();
+});

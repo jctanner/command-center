@@ -14,7 +14,7 @@ type Outcome='Quiet'|'Routine'|'Exception'|'Coverage gap';
 export type WorkflowRun={
  schedule:string;title:string;started:number;ended?:number;sequence:number;
  phase:string;step?:string;step_index?:number;complete?:number;total?:number;last?:Outcome;
- workflow:{id:string;digest:Fact[];result_sha256?:string;profile_revision?:number;schedule_revision?:number;pins?:{markov_revision:string;binary_sha256:string;targets_sha256:string;sources:Record<string,string>}};
+ workflow:{id:string;job_digest?:{outcome:string;reason:string;run_id?:string|null};digest:Fact[];result_sha256?:string;profile_revision?:number;schedule_revision?:number;pins?:{markov_revision:string;binary_sha256:string;targets_sha256:string;sources:Record<string,string>}};
 };
 const key=(r:WorkflowRun)=>r.schedule+'/'+r.workflow.id;
 const colors=['#63aeff','#43d6d9','#8addaa','#ffd363','#ffa052','#be9cf6'];

@@ -1,0 +1,8 @@
+{
+  "name": "Observatory collection",
+  "operation": "observatory-collect.v1",
+  "machine": "<approved machine ID>",
+  "singleton": true,
+  "parameters": {"poll_seconds": 90},
+  "timing": {"kind": "cron", "expression": "47 * * * *", "timezone": "America/New_York"}
+}

@@ -233,8 +233,13 @@ impl Item {
     }
 }
 fn persist(db: &mut Connection, w: Write, time: u64) -> Result<Item, ApiError> {
-    check(&w.actor, 100)?;
     let tx = db.transaction().map_err(error)?;
+    let item = persist_tx(&tx, w, time)?;
+    tx.commit().map_err(error)?;
+    Ok(item)
+}
+fn persist_tx(tx: &Connection, w: Write, time: u64) -> Result<Item, ApiError> {
+    check(&w.actor, 100)?;
     let id = w.id.to_string();
     let existing: Option<String> = tx
         .query_row(
@@ -281,7 +286,7 @@ fn persist(db: &mut Connection, w: Write, time: u64) -> Result<Item, ApiError> {
             d.wake(time);
             let pending = matches!(d.status, Status::Open | Status::Snoozed);
             match w.action {
-                Action::Revise { brief } if pending => {
+                Action::Revise { brief } if pending && !d.topic.starts_with("jobs.enable.") => {
                     brief.validate()?;
                     d.brief = brief;
                 }
@@ -321,7 +326,7 @@ fn persist(db: &mut Connection, w: Write, time: u64) -> Result<Item, ApiError> {
             d
         }
     };
-    images::store(&tx, &id, &item.brief.images)?;
+    images::store(tx, &id, &item.brief.images)?;
     let data = serde_json::to_string(&item).map_err(error)?;
     let changed = tx
         .execute(
@@ -340,9 +345,8 @@ fn persist(db: &mut Connection, w: Write, time: u64) -> Result<Item, ApiError> {
     )
     .map_err(error)?;
     if item.status == Status::Answered && item.actor == "human" {
-        crate::wakes::answer(&tx, &id, item.revision, time)?;
+        crate::wakes::answer(tx, &id, item.revision, time)?;
     }
-    tx.commit().map_err(error)?;
     Ok(item)
 }
 async fn save(
@@ -385,6 +389,119 @@ async fn history(
             .await?,
     ))
 }
+pub(crate) fn job_card(
+    tx: &Connection,
+    id: Uuid,
+    context: String,
+    at: u64,
+) -> Result<(), ApiError> {
+    let brief=serde_json::from_value(serde_json::json!({
+        "kind":"decision","question":"Enable recurring Observatory collection?",
+        "about":"Observatory collects pipeline activity on the work laptop. This schedule asks that service to refresh automatically, without starting an AI agent.",
+        "context":context,"source":"Command Center Schedules · reviewed operation",
+        "options":["Enable this schedule","Keep paused"],
+        "consequences":["The coordinator can activate this exact revision once. It will trigger collection when idle. Pause stops future starts.","The job stays paused and makes no calls."],
+        "if_deferred":"No scheduled requests will run. The request expires after 24 hours.",
+        "recommendation":"Check the destination and local times before enabling."
+    })).map_err(error)?;
+    persist_tx(
+        tx,
+        Write {
+            id,
+            revision: 0,
+            actor: "Command Center".into(),
+            action: Action::Create {
+                topic: format!("jobs.enable.{id}"),
+                brief,
+            },
+        },
+        at,
+    )?;
+    Ok(())
+}
+pub(crate) fn withdraw_job_card(tx: &Connection, id: Uuid, at: u64) -> Result<(), ApiError> {
+    let item: Item = serde_json::from_str(
+        &tx.query_row(
+            "SELECT data FROM command_decisions WHERE id=?",
+            [id.to_string()],
+            |r| r.get::<_, String>(0),
+        )
+        .map_err(error)?,
+    )
+    .map_err(error)?;
+    if item.topic == format!("jobs.enable.{id}")
+        && matches!(
+            item.status,
+            Status::Open | Status::Snoozed | Status::Answered
+        )
+    {
+        persist_tx(
+            tx,
+            Write {
+                id,
+                revision: item.revision,
+                actor: "Command Center".into(),
+                action: Action::Supersede {
+                    evidence: "Enable request replaced or schedule changed.".into(),
+                },
+            },
+            at,
+        )?;
+    }
+    Ok(())
+}
+pub(crate) fn use_job_card(tx: &Connection, id: Uuid, at: u64) -> Result<(), ApiError> {
+    let item: Item = serde_json::from_str(
+        &tx.query_row(
+            "SELECT data FROM command_decisions WHERE id=?",
+            [id.to_string()],
+            |r| r.get::<_, String>(0),
+        )
+        .map_err(error)?,
+    )
+    .map_err(error)?;
+    if item.topic != format!("jobs.enable.{id}")
+        || item.status != Status::Answered
+        || item.actor != "human"
+        || item.answer.as_deref() != Some("Enable this schedule")
+    {
+        return Err(ApiError(
+            StatusCode::CONFLICT,
+            "Requires the exact human enable choice on this job card".into(),
+        ));
+    }
+    persist_tx(
+        tx,
+        Write {
+            id,
+            revision: item.revision,
+            actor: "Command Center".into(),
+            action: Action::Apply {
+                evidence: "Enabled the reviewed schedule revision.".into(),
+            },
+        },
+        at,
+    )?;
+    Ok(())
+}
+
+#[cfg(test)]
+pub(crate) fn test_job_answer(c: &mut Connection, id: Uuid, answer: &str) {
+    persist(
+        c,
+        Write {
+            id,
+            revision: 1,
+            actor: "human".into(),
+            action: Action::Answer {
+                answer: answer.into(),
+            },
+        },
+        now(),
+    )
+    .unwrap();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

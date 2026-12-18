@@ -7,6 +7,8 @@ import os
 from pathlib import Path
 import pwd
 import socket
+import sqlite3
+import sys
 import subprocess
 import tempfile
 import time
@@ -60,7 +62,7 @@ def stop(p):
 @unittest.skipUnless(os.environ.get('MARKOV_BIN') and os.environ.get('CC_BINARY'),
                      'set MARKOV_BIN and CC_BINARY to test loopback')
 class Shadow(unittest.TestCase):
-    def test_slot(self):
+    def loopback(self, stub):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         d = Path(tmp.name)
@@ -73,7 +75,7 @@ class Shadow(unittest.TestCase):
         for name in ('client','target','relay'):
             subprocess.run(['ssh-keygen','-q','-t','ed25519','-N','','-f',d/name], check=True)
         subprocess.run(['ssh-add',d/'client'], env=env, check=True)
-        (d/'stub').write_text(STUB)
+        (d/'stub').write_text(stub)
         (d/'stub').chmod(0o700)
         pins = ''
         config = ''
@@ -108,6 +110,89 @@ ForceCommand {d}/stub
         (d/'ssh.conf').write_text(config)
         user=pwd.getpwuid(os.getuid()).pw_name
         route=['fixture',user+'@target',None,str(d/'ssh.conf'),user+'@127.0.0.1']
+        return d, env, daemon, config, route
+
+    def test_observatory(self):
+        # No service IO. Verify the reviewed program reaches the far side intact.
+        folder = ROOT / "workflows/observatory-collect"
+        program = (folder / "collector.py").read_text()
+        stub = """#!/usr/bin/python3 -I
+import os, sys, hashlib
+assert 'SSH_AUTH_SOCK' not in os.environ
+assert os.environ['SSH_ORIGINAL_COMMAND'] == "exec '/usr/bin/python3' '-I' '-'"
+assert hashlib.sha256(sys.stdin.buffer.read()).hexdigest() == %r
+print('{"outcome":"skipped","reason":"busy","started":false,"exception":false}')
+""" % hashlib.sha256(program.encode()).hexdigest()
+        d, env, daemon, _, route = self.loopback(stub)
+        user, host = route[1].split('@')
+        binary = Path(os.environ['MARKOV_BIN']).resolve()
+        work = d/'run'
+        work.mkdir(mode=0o700)
+        workflow = (folder/'watch.yaml').read_text().replace(
+            '__HOST__', json.dumps(host)).replace('__USER__', 'user: '+json.dumps(user))
+        (work/'watch.yaml').write_text(workflow.replace('__COLLECTOR__', json.dumps(program)))
+        subprocess.run([binary, 'validate', 'watch.yaml'], env=env, cwd=work, timeout=15, check=True)
+        endpoint = hashlib.sha256(json.dumps(route,separators=(',',':')).encode()).hexdigest()
+        config = d/'fixture.toml'
+        config.write_text(f'[[hosts]]\nid="fixture"\nname="Lab"\nssh="{route[1]}"\nssh_config="{route[3]}"\nssh_jump="{route[4]}"\n')
+        policy = d/'catalog'
+        pins = dict(host='fixture', endpoint=endpoint, binary=str(binary),
+                    sha256=hashlib.sha256(binary.read_bytes()).hexdigest(), lifecycle_verified=False)
+        policy.write_text(json.dumps(pins))
+        policy.chmod(0o600)
+        addr=f'127.0.0.1:{port()}'
+        daemon([Path(os.environ['CC_BINARY']).resolve(),'--config',config,'--listen',addr,
+                '--web-dir',ROOT/'web/dist'],CC_JOBS_POLICY=str(policy))
+        base='http://'+addr
+        def cli(*args, success=True):
+            result = subprocess.run([sys.executable,ROOT/'coordinator/tools/cc_jobs.py','--url',base,*args],
+                                    env=env,capture_output=True,text=True,timeout=35)
+            if success:
+                self.assertEqual(result.returncode,0,result.stderr)
+                return json.loads(result.stdout)
+            self.assertNotEqual(result.returncode,0)
+            return result.stderr
+        for _ in range(100):
+            try:
+                with urlopen(base+'/api/v1/health',timeout=1):
+                    break
+            except OSError:
+                time.sleep(.05)
+        self.assertFalse(cli('list')['catalog']['registration_allowed'])
+        pins['lifecycle_verified']=True
+        policy.write_text(json.dumps(pins))
+        definition=dict(name='Fixture',operation='observatory-collect.v1',machine='fixture',
+                        timing=dict(kind='cron',expression='47 * * * *',timezone='America/New_York'),
+                        singleton=True,parameters=dict(poll_seconds=90))
+        (d/'job').write_text(json.dumps(definition))
+        preview=cli('preview',d/'job')
+        self.assertTrue(preview['registration_allowed'])
+        job=preview['job']
+        self.assertIn('409',cli('create',d/'job','--sha256',job['sha256'],'--instance','unlinked',success=False))
+        self.assertEqual(cli('list')['jobs'],[])
+        # Seed only the disposable DB clock. Real save/approval gates are tested in Rust.
+        key=str(uuid.uuid4())
+        row=dict(id=key,title='Fixture',revision=2,endpoint=endpoint,enabled=True,host='fixture',
+                 path='',provider='markov',prompt='',singleton=True,timing=definition['timing'],
+                 execution=dict(kind='workflow',profile='observatory-collect',revision=1,
+                                targets={},notify='exceptions'))
+        with sqlite3.connect(config.with_suffix('.board.sqlite3')) as db:
+            db.execute('INSERT INTO managed_jobs(id,data) VALUES(?,?)',(key,json.dumps(job)))
+            db.execute('INSERT INTO schedules VALUES(?,2,?,?)',(key,int(time.time()),json.dumps(row)))
+        db.close()
+        for _ in range(40):
+            runs=cli('runs',key)
+            if runs and runs[0]['phase']!='claimed':
+                break
+            time.sleep(.25)
+        self.assertEqual(len(runs),1)
+        self.assertEqual(runs[0]['phase'],'skipped',runs)
+        self.assertEqual(runs[0]['workflow']['job_digest']['reason'],'busy')
+        self.assertFalse(runs[0]['workflow']['event_recorded'])
+
+    def test_slot(self):
+        d, env, daemon, config, route = self.loopback(STUB)
+        pins = (d/"pins").read_text()
         (d/'cc.toml').write_text(f'''[[hosts]]
 id="fixture"
 name="Loopback"

@@ -1,0 +1,5 @@
+# 0302 Add requested PR to the pilot
+
+Expanded the private approved list by one requested PR, verified its owning ticket and kept the nine existing bindings. Added opt-in follow_until_closed for hourly watches. Selected activity uses the existing workflow exception path. Explicit merged or closed observations retire the selected target through the same saved-list transaction as the receipt. No GitHub writes. Added coordinator and schedule documentation.
+
+cargo fmt --check, cargo clippy --offline --all-targets -- -D warnings, cargo test --offline --lib (176 passed), cargo build --release --offline. The fixture covers missing observations, head and review changes, no repeated alert, merge and closure, and persistent removal across restart. Verified the previous occurrence finished, no saved overrides and a private policy backup before RESTART.sh --no-build. All four access paths healthy, tmux unchanged, same SSH agent and transfer route. Active revision 10 has ten targets, fallback paused at revision 21. First slot including the addition is 2026-12-17 23:05 UTC. No manual run.

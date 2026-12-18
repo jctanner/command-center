@@ -45,6 +45,9 @@ class Client:
         self.url = url.rstrip('/')
         self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
 
+    def http_error(self, error):
+        return ReadError(f'CC returned HTTP {error.code}; refresh discovery before retrying')
+
     def get(self, route, **query):
         query = {k: v for k, v in query.items() if v is not None}
         url = self.url + '/api/v1/' + route
@@ -58,8 +61,8 @@ class Client:
                 raise ReadError('Response exceeded 8 MiB; narrow the request')
             return json.loads(data)
         except urllib.error.HTTPError as error:
-            error.close()
-            raise ReadError(f'CC returned HTTP {error.code}; refresh discovery before retrying') from None
+            with error:
+                raise self.http_error(error) from None
         except (urllib.error.URLError, TimeoutError, OSError):
             raise ReadError('CC connection unavailable; no automatic retry was made') from None
         except (ValueError, UnicodeError):

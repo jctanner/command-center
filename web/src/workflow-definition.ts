@@ -4,7 +4,7 @@ import './workflow-definition.css';
 
 type Pins={markov_revision:string;binary_sha256:string;sources:Record<string,string>;targets_sha256:string};
 type Definition={profile:string;version:number;revision:number;host:string;pins:Pins;files:Record<string,string>;
- targets:Target[];previous:List|null;editable_targets:boolean};
+ targets:Target[];follow_until_closed?:string[];previous:List|null;editable_targets:boolean};
 export type DraftLocation={host:string;connection:string;folder:string};
 const node=<K extends keyof HTMLElementTagNameMap>(tag:K,text='',cls='')=>{
  const n=document.createElement(tag);n.textContent=text;if(cls)n.className=cls;return n;
@@ -23,16 +23,17 @@ export async function workflowRequest<T>(id:string,revision?:number):Promise<T>{
  return data;
 }
 
-type Target={target:string;repo:string;number:number;ticket:number};
+type Target={target:string;repo:string;number:number;ticket:number;gitlab?:boolean;note?:string;until_closed?:boolean};
 type List={targets:Target[];sha256:string};
-const format=(t:Target)=>JSON.stringify({target:t.target,repo:t.repo,number:t.number,ticket:t.ticket});
+const describe=(t:Target)=>(t.gitlab?'GitLab ':'')+t.repo+(t.gitlab?' !':' #')+t.number;
+const format=(t:Target)=>JSON.stringify({target:t.target,repo:t.repo,number:t.number,ticket:t.ticket,gitlab:t.gitlab,note:t.note,until_closed:t.until_closed});
 function diff(from:Target[],to:Target[]){
  const panel=node('div','','wd-diff');
  const rows=(list:Target[],other:Target[],add:boolean)=>{
   for(const t of list){
    if(other.some(v=>format(v)===format(t)))continue;
    const row=node('div','',add?'wd-plus':'wd-minus');
-   row.append(node('b',add?'+':'−'),node('span',t.repo+' #'+t.number),node('code',t.target),node('strong','CC-'+t.ticket));
+   row.append(node('b',add?'+':'−'),node('span',[describe(t),t.note,t.until_closed?'Until merged or closed':''].filter(Boolean).join(' · ')),node('code',t.target),node('strong','CC-'+t.ticket));
    panel.append(row);
   }
  };
@@ -57,7 +58,7 @@ function reviews(d:Definition,id:string,changed:(revision:number)=>void){
    if(!res.ok)throw Error(data.error||'Refresh Schedules and review again.');
    if(action!=='preview'){changed(data.revision);return;}
    if(data.sha256===d.pins.targets_sha256){status.textContent='Saved targets match the live list.';return;}
-   status.textContent='Saved targets.json · '+d.targets.length+' → '+data.targets.length+' PRs. Applies at the next slot. Steps stay pinned.';
+   status.textContent='Saved targets.json · '+d.targets.length+' → '+data.targets.length+' targets. Applies at the next slot. Steps stay pinned.';
    const apply=button('Apply',()=>void request('apply',data.sha256));apply.className='schedule-primary';
    preview.append(diff(d.targets,data.targets),apply);
   }catch(e){status.textContent=String(e)+(action==='preview'?'':' Refresh and check the live version before trying again.');}
@@ -103,15 +104,17 @@ export function inspectWorkflow(item:{id:string;revision:number;host:string;titl
      list.append(li);
     };
     step('Preflight','ssh_shell_exec','SSH · '+host,'Check Python with /usr/bin/python3 --version. Timeout 10 s.');
-    step('Manifest','set_fact','Local','Load the '+d.targets.length+' watched pull requests and their owner tickets.');
-    step('Inspect','ssh_script_exec','SSH · '+host,'Run the fixed GitHub GraphQL queries via ~/bin/gh. Two PRs at a time, 30 s each. Register readings.','read.py');
+    step('Manifest','set_fact','Local','Load the '+d.targets.length+' watched targets.');
+    step('Inspect','ssh_script_exec','SSH · '+host,'Run the fixed GitHub GraphQL queries via ~/bin/gh.'+(d.targets.some(t=>t.gitlab)?' GitLab MRs use fixed GETs via ~/bin/glab.':'')+' Two targets at a time, 30 s each. Register readings.','read.py');
     step('Assemble','script_exec','Local','Combine readings into a single report for this time slot. Register report.','assemble.py');
     step('Publish','write_file','Local','Write report.stdout to private report.json (0600) for CC to compare.');
     steps.append(list,node('p','No step marks its output as secret. This view contains no runtime output.','wd-note'));
     targets.append(node('h3','Watch list · '+d.targets.length));
     for(const t of d.targets){
      const row=node('div','','wd-target');
-     row.append(node('span',t.repo),node('strong','#'+t.number),node('span','CC-'+t.ticket));targets.append(row);
+     row.append(node('span',(t.gitlab?'GitLab · ':'')+t.repo),node('strong',(t.gitlab?'!':'#')+t.number),node('span','CC-'+t.ticket));targets.append(row);
+     const details=[t.note,t.until_closed||d.follow_until_closed?.includes(t.target)?'Until merged or closed':''].filter(Boolean);
+     if(details.length)targets.append(node('div',details.join(' · '),'wd-note'));
     }
     const pins=node('div','','wd-pins');
     pins.append(node('h3','Version & integrity'));

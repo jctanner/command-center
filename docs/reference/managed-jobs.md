@@ -1,0 +1,35 @@
+# Coordinator-managed Markov jobs
+
+CC runs named operations from reviewed source. A job supplies a label, machine ID, cron, timezone, singleton and typed parameters. The operation sets the executable, host policy, request paths, digest and exception handling. Never put credentials in job data. No operation currently takes a secret reference or accepts free-form commands, URLs or YAML.
+
+## Operator setup
+
+The catalog is disabled unless the CC process has CC_JOBS_POLICY pointing to an operator-owned, mode 0600 regular JSON file. Supply exactly host (configured SSH machine ID), endpoint (CC endpoint fingerprint), binary (absolute path), sha256 (binary pin) and lifecycle_verified (boolean). Use the same operator-verified Markov build and jump configuration as PR watch. Use a separate file. CC checks the current endpoint, build hash and clean Markov revision from workflows/pr-watch/shadow/MARKOV_REVISION. No credentials are copied. The initial environment setting requires normal deployment. File replacements and job mutations take effect without a restart.
+
+The first operation is observatory-collect.v1. Keep lifecycle_verified false until the [upstream lifecycle contract](observatory-collector-contract.md) has been implemented and verified on that host. While false, preview is available but creation, editing and enablement are blocked. Missing policy disables dispatch. Changes to source, policy or endpoint require a fresh preview, update and approval. Pause remains available to the linked owner even if the policy file is removed.
+
+## Coordinator procedure
+
+Use the current live wake owner's process instance from GET /command/wakes, never its wake key. The instance must still match a linked coordinator in the live queue. Use tools/cc_jobs.py from coordinator/. The REST routes below use /api/v1 and require a matching Origin on POST. CC's existing trusted-client model applies. The binding prevents mismatched decisions and accidental replay. It does not authenticate the person behind a client that can write decisions as human.
+
+1. Run `tools/cc_jobs.py list` (GET /jobs). Confirm the approved machine and registration state. Check existing jobs first. Operator PR watch and its fallback are outside this API.
+2. Prepare a private JSON definition. Replace the machine placeholder with the exact listed ID.
+
+```json
+{
+  "name": "Observatory collection",
+  "operation": "observatory-collect.v1",
+  "machine": "<machine ID>",
+  "singleton": true,
+  "timing": {"kind":"cron","expression":"47 * * * *","timezone":"America/New_York"},
+  "parameters": {"poll_seconds":90}
+}
+```
+
+3. Run `tools/cc_jobs.py preview job.json` (POST /jobs/preview). Review the five upcoming Unix times in the named timezone, effects and job.sha256. Use one numeric minute per hour and an IANA zone. poll_seconds is a 20–90 second budget for the check, trigger and status polls. Preview issues no SSH requests.
+4. With human scope, use `tools/cc_jobs.py create job.json --instance INSTANCE --sha256 HASH` or `tools/cc_jobs.py update JOB job.json --revision REV --instance INSTANCE --sha256 HASH`. Both save paused. Update blocks during an active occurrence. Inspect after.id and after.revision. Get the latest snapshot and 50 audit entries with `tools/cc_jobs.py get JOB`.
+5. Use `tools/cc_jobs.py request-enable JOB --revision REV --instance INSTANCE --sha256 HASH` to create a server-generated Command card. Only the exact human choice “Enable this schedule” qualifies. The card expires for authorization after 24 hours. A new request supersedes the previous card. Never answer it for the human. After that choice run `tools/cc_jobs.py enable JOB --revision REV --instance INSTANCE --sha256 HASH --decision CARD_UUID`. CC consumes the approval, marks the card applied, records the receipt and schedules the next future occurrence in one transaction. A custom answer, decline, superseded card, expired request, changed hash or stale revision cannot enable it.
+6. `tools/cc_jobs.py pause JOB --revision REV --instance INSTANCE` prevents future claims and invalidates pending approval. It cannot interrupt an already claimed operation.
+7. Inspect Schedules → Job details and Run history → Job receipt or `tools/cc_jobs.py runs JOB`. The latest 50 occurrences include workflow.job_digest with normalized outcome, reason, started, exception and a run ID when known. A missed slot or an early error may have only a phase and note. Each claim is durable before IO. Missed slots over 90 seconds late are skipped. An interrupted or uncertain trigger is never replayed. Repeated identical exceptions are coalesced until recovery. A busy skip and successful completion stay quiet.
+
+Each mutation posts to /jobs. Keep the operation UUID printed before submission. On a lost response, use `tools/cc_jobs.py receipt OPERATION_UUID` (GET /jobs/operations/{op}) and inspect the current schedule. Never infer failure from a timeout or create a replacement operation automatically. Exact duplicate intents recover the same receipt. Conflicting UUID reuse is rejected.

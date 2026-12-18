@@ -72,9 +72,11 @@ with sqlite3.connect(sys.argv[1]) as c:c.execute('insert into schedules values(?
   const paused={...schedule,id:fallback,execution:undefined,provider:'pi',title:'Hourly PR watch'};
   execFileSync('python3',['-c',`import sqlite3,sys
 with sqlite3.connect(sys.argv[1]) as c:
+ c.execute("insert or replace into wake_policy values(1,?)",('{"revision":1,"paused":false,"owner":{"key":"test","instance":"fixture","host":"local","pane":"%1","conversation":"test","name":"Test"},"workers":[],"reason":"fixture"}',))
+ c.execute("insert into tickets values('fixture','0',?)",('{"number":123}',))
  c.execute("delete from schedules")
  c.execute("insert into schedules values(?,2,NULL,?)",sys.argv[2:])`,join(dir,'config.board.sqlite3'),fallback,JSON.stringify(paused)]);
-  writeFileSync(manifest,JSON.stringify({id,approval:'hourly-read-only-watch',host,endpoint,fallback,
+  writeFileSync(manifest,JSON.stringify({id,approval:'hourly-read-only-watch',host,endpoint,fallback,watch_repositories:['gitlab.com/group/sub/repo'],
     slot:(Math.floor(Date.now()/3600000)+10)*3600+300,binary:'/unused',sha256:'d'.repeat(64),targets}));
   backend=spawn(resolve(process.env.CC_BINARY||'../target/debug/command-center'),['--listen',base.slice(7),'--config',config,'--web-dir',resolve(process.env.CC_WEB_DIR||'dist-next')],{stdio:'ignore',env:{PATH:process.env.PATH,HOME:dir,CC_MARKOV_WATCH:manifest}});
   const live=async()=>await(await fetch(url,{headers})).json();
@@ -107,6 +109,17 @@ with sqlite3.connect(sys.argv[1]) as c:
   await expect(view).toHaveCount(0);
   await expect(watch).toContainText('10 targets');
   expect((await live()).pins).toEqual(source.pins);
+  const tool=(...args:string[])=>JSON.parse(execFileSync('python3',[resolve('../coordinator/tools/cc_watch.py'),'--url',base,'--schedule',id,...args],{encoding:'utf8'}));
+  const mr='https://gitlab.com/group/sub/repo/-/merge_requests/8';
+  const added=tool('add',mr,'--instance','fixture','--revision',String(tool('list').revision),'--ticket','123','--until-closed','--note','Check release');
+  expect(tool('receipt',added.operation_id)).toEqual(added);
+  await page.reload();
+  await expect(watch).toContainText('11 targets');
+  await watch.getByText('View workflow').click();
+  await expect(view).toContainText('GitLab · group/sub/repo');
+  await expect(view).toContainText('Check release · Until merged or closed');
+  tool('remove',mr,'--instance','fixture','--revision',String(added.revision));
+  expect(tool('list').targets).toHaveLength(10);
  }finally{
   if(backend.exitCode===null){const done=new Promise<void>(r=>backend.once('exit',()=>r()));backend.kill('SIGTERM');await done;}
   rmSync(dir,{recursive:true,force:true});

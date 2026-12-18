@@ -1,0 +1,7 @@
+# 0303 Coordinator-managed workflow targets
+
+Added exact operator-approved repositories, coordinator instance attribution, transactional revision guards, durable operation receipts, per-target follow settings and GitLab.com snapshot normalization. The CLI, Schedules and OpenAPI use the same effective list. No production change or live reads. Before activation confirm repository scope and provider readiness. The previous operator-only pilot remains active.
+
+Validated with cargo test --offline --lib, cargo fmt --check, cargo clippy --offline --all-targets -- -D warnings, Python OpenAPI contract and HTTP tests, eight reader and local Markov replay tests with MARKOV_BIN set, npm --prefix web run build -- --outDir dist-next and workflow-definition.spec.ts at 1440 and 390. The UI tests exercised the real helper against a disposable server. GitLab responses were synthetic.
+
+December 17 activation approved. Eight exact repository paths enabled (five GitHub, three GitLab). Existing operator seeds preserved. The running pilot has no GitLab rows. Prior pipeline references established the three paths. GitLab authentication still needs renewal. Live CLI returned revision 11, ten targets, original next slot, paused fallback. The December 18, 2026 17:27 EST pilot review now covers the expanded authorization scope, coordinator change receipts and actual coverage gaps including GitLab. No change to the review time.

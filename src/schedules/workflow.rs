@@ -28,6 +28,8 @@ pub(super) enum Execution {
 pub(super) enum Profile {
     #[serde(rename = "pr-watch")]
     PrWatch,
+    #[serde(rename = "observatory-collect")]
+    Observatory,
 }
 #[derive(Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
@@ -46,6 +48,8 @@ pub(super) struct Receipt {
     pub(super) pins: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     result_sha256: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    job_digest: Option<Value>,
     digest: Vec<Entry>,
     event_recorded: bool,
 }
@@ -58,6 +62,7 @@ impl Receipt {
             profile_revision: *revision,
             pins: None,
             result_sha256: None,
+            job_digest: None,
             digest: Vec::new(),
             event_recorded: false,
         }
@@ -336,6 +341,7 @@ fn compare(
     prior: &mut Baseline,
     known: Option<&BTreeSet<String>>,
     slot: i64,
+    gitlab: bool,
 ) -> Entry {
     let mut row = Entry {
         target: target.into(),
@@ -369,7 +375,11 @@ fn compare(
                 first && seeded(&format!("{}/{}", reason, o.head.as_deref().unwrap()))
             };
             let open = o.state == Some(State::Open);
-            let structured = o.commits.is_some();
+            let structured = o.commits.is_some() || gitlab;
+            if gitlab {
+                row.exclusions
+                    .extend(["merge_queue".into(), "commit_history".into()]);
+            }
             if structured {
                 row.exclusions.push("bot_finding_counts".into());
             }
@@ -455,7 +465,7 @@ fn compare(
                     row.changes.push("queued".into());
                 }
                 old.queue = Some(queued);
-            } else {
+            } else if !gitlab {
                 row.gaps.push("queue".into());
             }
             // The aggregate includes current policy and reviews beyond page one.
@@ -749,12 +759,18 @@ fn parse(bytes: &[u8]) -> Result<Report, ApiError> {
 
 fn import(c: &mut Connection, id: &str, expected: Uuid, report: Report) -> Result<Run, ApiError> {
     let tx = c.transaction().map_err(db)?;
-    let result = import_tx(&tx, id, expected, report)?;
+    let result = import_tx(&tx, id, expected, report, None)?;
     tx.commit().map_err(db)?;
     Ok(result)
 }
 
-fn import_tx(tx: &Connection, id: &str, expected: Uuid, report: Report) -> Result<Run, ApiError> {
+fn import_tx(
+    tx: &Connection,
+    id: &str,
+    expected: Uuid,
+    report: Report,
+    policy: Option<&shadow::Policy>,
+) -> Result<Run, ApiError> {
     let slot = report.slot;
     let cfg = read_schedule(tx, id)?;
     let Some(Execution::Workflow {
@@ -818,6 +834,12 @@ fn import_tx(tx: &Connection, id: &str, expected: Uuid, report: Report) -> Resul
         .into_iter()
         .map(|o| (o.target.clone(), o))
         .collect();
+    let follow = policy.filter(|p| p.id.to_string() == id && (p.fallback.is_some()));
+    let active_follow = follow
+        .map(|p| shadow::definition::active(tx, p).map(|(a, _)| a.follow_until_closed))
+        .transpose()?
+        .unwrap_or_default();
+    let mut retired = BTreeSet::new();
     let mut exceptions = vec![];
     let mut complete = 0;
     for (target, ticket) in targets {
@@ -831,8 +853,14 @@ fn import_tx(tx: &Connection, id: &str, expected: Uuid, report: Report) -> Resul
             baseline.entry(target.clone()).or_default(),
             known.get(target),
             slot,
+            sources
+                .get(target)
+                .is_some_and(|url| url.starts_with("https://gitlab.com/")),
         );
         row.source = sources.get(target).cloned();
+        if active_follow.contains(target) && follow_activity(&mut row) {
+            retired.insert(target.clone());
+        }
         if row.gaps.is_empty() {
             complete += 1;
         }
@@ -872,7 +900,43 @@ fn import_tx(tx: &Connection, id: &str, expected: Uuid, report: Report) -> Resul
     {
         return Err(conflict("Workflow claim changed"));
     }
+    if let Some(p) = follow.filter(|_| !retired.is_empty()) {
+        shadow::definition::retire(tx, p, &retired)?;
+    }
     Ok(run)
+}
+
+// Only explicit operator opt-ins promote routine activity to coordinator wakes.
+// Never infer closure from missing data or a previous baseline.
+fn follow_activity(row: &mut Entry) -> bool {
+    let Some(o) = row.current.as_ref().filter(|o| o.error.is_none()) else {
+        return false;
+    };
+    for change in &row.changes {
+        if matches!(
+            change.as_str(),
+            "head_changed" | "review_changed" | "review_decision_changed"
+        ) {
+            row.exceptions.push(change.clone());
+        }
+    }
+    if row.changes.iter().any(|c| c == "baseline")
+        && row.activity.iter().any(|a| a.key.starts_with("commit/"))
+    {
+        row.exceptions.push("recent_commit".into());
+    }
+    let terminal = match o.state {
+        Some(State::Merged) => Some("merged"),
+        Some(State::Closed) => Some("closed"),
+        _ => None,
+    };
+    if let Some(reason) = terminal {
+        row.exceptions.push(reason.into());
+        row.changes.push("watch_ended".into());
+    }
+    row.exceptions.sort();
+    row.exceptions.dedup();
+    terminal.is_some()
 }
 
 /// Replay synthetic Markov reports against a disposable scheduler. No app

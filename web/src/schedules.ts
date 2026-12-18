@@ -61,17 +61,23 @@ export class SchedulesWorkspace {
     const identity=el('div');identity.className='schedule-identity';
     const cadence=item.timing.kind==='once'?'Once · '+label(item.timing):(item.cadence||item.timing.expression)+' · '+item.timing.timezone;
     const execution=item.execution,workflow=!!execution||!!item.latest_run?.workflow;
+    const managed=execution?.profile==='observatory-collect';
     const host=hosts.find(h=>h.id===item.host)?.name||item.host;
     const kind=el('strong');kind.className='schedule-kind';
     row.dataset.kind=workflow?'workflow':'agent';
     const details=el('details');
     if(workflow){
      kind.append(chain(-1),'Markov');
-     if(execution){
+     if(managed){
+      kind.append(el('span','Observatory collection v1'));
+      details.append(el('summary','Job details'),el('p','Singleton · skip if busy · exceptions wake Gordon'),
+       el('p','Check health, start one collection when idle, and track that run over SSH. Enabling requires a Command decision.'),
+       el('p','Revision '+item.revision+' · '+item.id));
+     }else if(execution){
       const targets=Object.entries(execution.targets);
       kind.append(el('span',execution.profile+' v'+execution.revision+' · '+targets.length+' target'+(targets.length===1?'':'s')));
       details.append(el('summary','Watch list'),el('p','Read only · '+(execution.notify==='exceptions'?'Exceptions wake Gordon':'Digest only')),
-       ...targets.map(([key,ticket])=>el('p',(execution.sources?.[key]?.replace('https://github.com/','').replace('/pull/',' #')||key)+' · CC-'+ticket)));
+       ...targets.map(([key,ticket])=>el('p',(execution.sources?.[key]?.replace('https://github.com/','').replace('/pull/',' #').replace('https://gitlab.com/','GitLab ').replace('/-/merge_requests/',' !')||key)+' · CC-'+ticket)));
      }else details.append(el('summary','Details'),el('p','Read-only workflow'));
     }else{
      kind.append('Agent · '+item.provider,el('span',item.model||'Default model'));
@@ -90,8 +96,9 @@ export class SchedulesWorkspace {
     const actions=el('div');actions.className='schedule-actions';
     actions.append(button('Run history',()=>void this.runs(item)));
     const recent=item.latest_run;
-    if(recent?.workflow)actions.prepend(button('Console & digest',()=>view(item,recent)));
-    if(execution){
+    if(managed&&recent)latest.append(el('p',recent.note));
+    if(!managed&&recent?.workflow)actions.prepend(button('Console & digest',()=>view(item,recent)));
+    if(execution&&!managed){
      const edit=button('Edit',()=>void editDraft());
      edit.title='Open YAML and targets in Files. Saving a draft leaves the live workflow unchanged.';
      const editDraft=async()=>{
@@ -140,6 +147,13 @@ export class SchedulesWorkspace {
    const feedback=el('p');feedback.setAttribute('role','status');
    this.historyBody.replaceChildren(el('h3',item.title),feedback,...rows.map(r=>{
     const row=el('article');row.className='schedule-run';row.append(this.runBadge(r),el('p',time(r.due,item.timing.timezone)+(r.manual_id?' · Manual':' · Scheduled')),el('p',r.note),...this.openAction(r,feedback));
+    if(item.execution?.profile==='observatory-collect'&&r.workflow){
+     const report=r.workflow.job_digest;
+     const detail=el('details');
+     detail.append(el('summary','Job receipt'),el('p','CC run '+r.workflow.id+' · revision '+r.workflow.schedule_revision));
+     if(report)detail.append(el('p',report.outcome+' · '+report.reason.replaceAll('_',' ')+(report.run_id?' · Observatory run '+report.run_id:'')));
+     row.append(detail);return row;
+    }
     if(r.workflow){
      row.append(button('Console & digest',()=>view(item,r)));return row;
     }

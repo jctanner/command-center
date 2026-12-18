@@ -115,3 +115,42 @@ The active watch requires a separate operator decision. A shadow authorization n
 6. **Rollback** at a quiet boundary. Remove the watch setting and restart. Verify Markov has no next occurrence and the fallback is paused, inspect the last receipt and re-enable the agent by its current revision. While the manifest is present the fallback cannot be edited, run manually or retired. CC never changes the agent timer automatically. Check the next slot for exactly one watcher.
 
 The initial pilot measures PR-level discussions, formal reviews, aggregate checks and head changes only. It cannot substitute for reading review prose, inline threads, interpreting bot findings, or auditing transient pushes between observations.
+
+### Follow individual PRs until closure
+
+An hourly operator manifest can opt specific target IDs into `"follow_until_closed":["sample-a"]`. This is separate from the editable target list. Leave at least one regular target in the active selection so the timer can continue after removal. The default is empty. The follow setting applies to an approved PR binding even if its ticket is reassigned.
+
+For opted-in PRs, new heads, recent commits on the initial observation, submitted review activity, changes in the aggregate review decision, merges and closures also reach the coordinator via the existing workflow exception batch. These reasons indicate requested attention, not necessarily failures. The first successful observation establishes a baseline with the usual 70-minute activity window. Earlier events and inline threads may be absent. Read the digest for coverage gaps.
+
+An explicit merged or closed observation records the final result and removes the target from the active selection in the same transaction. A missing PR, provider error or timeout does not remove it. The receipt retains the old list hash. Other targets retain their baselines. The removal survives restarts and can be reversed like a list edit. Changing the operator seed targets, endpoint, fallback or known events resets selections, so remove previously retired entries when changing the manifest. Reopening a PR does not automatically resume a retired watch.
+
+### Coordinator watch changes
+
+The hourly operator manifest may include `"watch_repositories":["github.com/example/project","gitlab.com/group/sub/project"]`. Default empty disables coordinator changes. Each entry authorizes reads of PRs or MRs in exactly that repository, with case-sensitive paths, no globs or redirects supplied by the caller. This is broader than granting a single PR. Existing manifest targets can still run without a coordinator grant. To allow coordinator removal of a seed target, include its repository. Configure this once at startup. Remove dynamic entries before withdrawing a repository grant. An invalid active binding fails closed and an unauthorized previous list is unavailable for rollback.
+
+GET `/api/v1/schedules/{id}/workflow/watch` returns the revision, enabled state, allowed repositories, active URLs with owner tickets, short notes and effective until_closed flags, plus the latest 20 coordinator receipts. POST the same path with matching Origin and JSON. For example:
+
+```json
+{
+  "operation_id": "5ca9c9b9-4ec4-4cb5-827c-d02ed07c30bd",
+  "revision": 10,
+  "instance": "current-coordinator-process-instance",
+  "action": "add",
+  "url": "https://github.com/example/project/pull/18",
+  "ticket": 220,
+  "note": "CC-220 follow-up",
+  "until_closed": true
+}
+```
+
+For remove, send only operation_id, revision, instance, action and URL. Use canonical HTTPS URLs without query, fragment or credentials. The repository and positive number determine the ID except where a seed binding already exists. New entries need an existing CC ticket number. Keep notes public-safe, at most 120 ASCII letters, digits, spaces or `.,_()-#`. Never put secrets in them. The reader receives only target ID, repository, number and forge selector. No provider access occurs during edits.
+
+The server checks the configured wake owner instance and stamps the owner name, host and instance. Like the rest of this private CC deployment, this is attribution within a trusted network. It cannot authenticate the caller. Keep the timer enabled, fallback paused and drained, and at least one ongoing target among 1–12 unique entries. A claimed run blocks edits. The next slot uses the new selection without restart. The existing Files preview and rollback share this revision and baseline. Files cannot introduce a new dynamic binding. An operator follow setting takes precedence over omission of until_closed.
+
+The helper validates note characters before submission. Use a comma instead of a colon. HTTP 400 and 422 rejections create no receipt. Each successful mutation commits the new list and receipt together. GET the same URL with `?operation_id=UUID` to recover the receipt. A 404 means no receipt was found for that schedule and UUID. After a timeout, inspect the list and reconcile without replay. Identical submissions return the original result. Changed intent with a reused UUID or a stale revision returns 409. Automatic removal is recorded as watch_ended in the run digest. See Schedules → View workflow for live bindings and Console & digest for historical coverage.
+
+GitHub uses the existing pinned reader. GitLab.com requires the configured remote account’s working ~/bin/glab wrapper. The reader uses fixed [glab api](https://docs.gitlab.com/cli/api/) GETs for the [MR](https://docs.gitlab.com/api/merge_requests/), [current approvals](https://docs.gitlab.com/api/merge_request_approvals/) and [notes](https://docs.gitlab.com/api/notes/) under the same 24-second target deadline. Only matching head pipeline results count. Approval snapshots are per user and do not establish which commit was approved. Up to four pages of 100 notes are checked, excluding system notes. A full fourth page leaves coverage uncertain. Missing optional collections remain gaps. Head changes are compared across observations. Commit history, merge queue and prose-derived findings are excluded. Approval or notes gaps alone cannot erase an open watch. An explicit terminal MR state can end a followed watch even with partial coverage.
+
+## Named Markov operations
+
+Use the [managed job procedure](managed-jobs.md) for reviewed operations. New jobs and edits are paused. Enable requires an exact, one-use Command decision. The PR-watch pilot and its fallback remain operator-managed.

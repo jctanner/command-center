@@ -117,3 +117,41 @@ class ReviewPages(unittest.TestCase):
         self.assertNotIn("reviews", row)
         self.assertEqual(row["review_decision"], "changes_requested")
         self.assertEqual(self.pages(drift=True), dict(target="sample", error="unavailable", graphql_cost=2))
+
+
+class GitLabReader(unittest.TestCase):
+    request = dict(target="watch-a", gitlab=True, repo="group/sub/repo", number=18)
+    mr = dict(iid=18, web_url="https://gitlab.com/group/sub/repo/-/merge_requests/18",
+              sha="abc12345", state="opened", head_pipeline=dict(status="success", sha="abc12345"))
+
+    def run_fixture(self, responses):
+        from subprocess import CompletedProcess
+        replies = [CompletedProcess([], 0, stdout=json.dumps(data).encode()) for data in responses]
+        with patch.object(reader.subprocess, "run", side_effect=replies) as run:
+            row = reader.read(self.request)
+        for call in run.call_args_list:
+            cmd = call.args[0]
+            self.assertTrue(cmd[0].endswith("/bin/glab"))
+            self.assertEqual(cmd[1:6], ["api", "--hostname", "gitlab.com", "--method", "GET"])
+            self.assertTrue(cmd[6].startswith("projects/group%2Fsub%2Frepo/merge_requests/18"))
+            self.assertEqual(call.kwargs["stdin"], reader.subprocess.DEVNULL)
+        self.assertEqual(run.call_count, len(responses))
+        return row
+
+    def test_nested_mr(self):
+        at = "2026-12-17T15:00:00Z"
+        note = dict(id=1, author={"username": "writer"}, system=False, body="private", created_at=at, updated_at=at)
+        approvals = dict(iid=18, approved=True, approved_by=[dict(user=dict(id=12, username="dev"))])
+        row = self.run_fixture([self.mr, approvals, [note, dict(note, id=2, system=True)]])
+        self.assertEqual(row["checks"], "passed")
+        self.assertEqual(row["reviews"][0]["author"], "dev")
+        self.assertEqual(len(row["comments"]), 1)
+        self.assertNotIn("private", json.dumps(row))
+
+    def test_unavailable_or_partial(self):
+        for mr in [{"message": "auth failed"}, dict(self.mr, iid=99)]:
+            self.assertEqual(self.run_fixture([mr]), dict(target="watch-a", error="unavailable"))
+        row = self.run_fixture([dict(self.mr, state="merged"), {}, {}])
+        self.assertEqual(row["state"], "merged")
+        self.assertNotIn("reviews", row)
+        self.assertNotIn("comments", row)

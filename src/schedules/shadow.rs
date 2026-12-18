@@ -3,6 +3,8 @@
 pub(crate) mod definition;
 #[path = "hourly.rs"]
 mod hourly;
+#[path = "jobs.rs"]
+pub(crate) mod jobs;
 use super::*;
 use crate::config::Host;
 use anyhow::{Result as Checked, ensure};
@@ -28,17 +30,27 @@ pub(crate) struct Policy {
     slot: i64,
     binary: PathBuf,
     sha256: String,
+    #[serde(default)]
+    watch_repositories: BTreeSet<String>,
     targets: Vec<Target>,
+    #[serde(default)]
+    pub(super) follow_until_closed: BTreeSet<String>,
     #[serde(default)]
     known: BTreeMap<String, BTreeSet<String>>,
 }
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct Target {
+pub(super) struct Target {
     target: String,
     repo: String,
     number: u32,
     ticket: u32,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    gitlab: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    note: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    until_closed: bool,
 }
 impl Policy {
     pub(crate) fn load() -> Checked<Option<Arc<Self>>> {
@@ -90,12 +102,21 @@ impl Policy {
                 && Utc.timestamp_opt(self.slot, 0).single().is_some()
         );
         ensure!((1..=12).contains(&self.targets.len()));
+        ensure!(
+            self.watch_repositories.is_empty()
+                || (self.fallback.is_some()
+                    && self.watch_repositories.len() <= 128
+                    && self
+                        .watch_repositories
+                        .iter()
+                        .all(|key| definition::watch::allowed_repo(key)))
+        );
         let mut ids = BTreeSet::new();
         let mut prs = BTreeSet::new();
         for t in &self.targets {
             ensure!(
                 ids.insert(&t.target)
-                    && prs.insert((t.repo.to_ascii_lowercase(), t.number))
+                    && prs.insert((t.gitlab, t.repo.to_ascii_lowercase(), t.number))
                     && t.ticket > 0
                     && t.number > 0
                     && t.number <= i32::MAX as u32
@@ -107,13 +128,32 @@ impl Policy {
                         .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
             );
             ensure!(
-                t.repo.split('/').count() == 2
-                    && t.repo.split('/').all(|v| !matches!(v, "." | "..")
-                        && (1..=100).contains(&v.len())
-                        && v.bytes()
-                            .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b)))
+                definition::watch::allowed_repo(&t.repository())
+                    && t.note.len() <= 120
+                    && ![
+                        "ghp_",
+                        "github_pat_",
+                        "glpat-",
+                        "gho_",
+                        "ghs_",
+                        "ghu_",
+                        "ghr_"
+                    ]
+                    .iter()
+                    .any(|prefix| t.note.to_ascii_lowercase().contains(prefix))
+                    && t.note
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || " .,_()-#".contains(c))
             );
+            ensure!(!t.gitlab || self.watch_repositories.contains(&t.repository()));
+            ensure!(!t.until_closed || self.follow_until_closed.contains(&t.target));
         }
+        ensure!(
+            self.follow_until_closed.is_empty()
+                || (self.fallback.is_some()
+                    && self.follow_until_closed.len() < ids.len()
+                    && self.follow_until_closed.iter().all(|k| ids.contains(k)))
+        );
         ensure!(
             self.known
                 .iter()
@@ -149,12 +189,7 @@ impl Policy {
                     sources: self
                         .targets
                         .iter()
-                        .map(|t| {
-                            (
-                                t.target.clone(),
-                                format!("https://github.com/{}/pull/{}", t.repo, t.number),
-                            )
-                        })
+                        .map(|t| (t.target.clone(), t.url()))
                         .collect(),
                     known: self.known.clone(),
                     targets: self
@@ -452,6 +487,7 @@ impl Observer {
         let r = self.run.clone();
         let out = checked(&self.output)?;
         let run = self.id;
+        let policy = s.shadow.clone();
         s.board
             .with(move |c| {
                 let id = id.to_string();
@@ -470,7 +506,7 @@ impl Observer {
                 )
                 .map_err(db)?;
                 if let Some(report) = report {
-                    import_tx(&tx, &id, run, report)?;
+                    import_tx(&tx, &id, run, report, policy.as_deref())?;
                 }
                 tx.commit().map_err(db)
             })
@@ -490,7 +526,12 @@ if [ -n "$CC_CONFIG" ]; then set -- -F "$CC_CONFIG" "$@"; fi
 /usr/bin/ssh "$@" | /usr/bin/sed -E 's/^(proxyjump ([^ @,]+@)?)\[([0-9]{1,3}(\.[0-9]{1,3}){3})\](:[0-9]+)?$/\1\3\5/'
 "#;
 
-fn prepare(p: &Policy, h: &Host, dir: &FsPath) -> Checked<String> {
+fn prepare_cli<'a>(
+    binary: &FsPath,
+    sha256: &str,
+    h: &'a Host,
+    dir: &FsPath,
+) -> Checked<(String, &'a str)> {
     let dest = h
         .ssh
         .as_deref()
@@ -502,11 +543,11 @@ fn prepare(p: &Policy, h: &Host, dir: &FsPath) -> Checked<String> {
     let bytes = fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(&p.binary)?;
+        .open(binary)?;
     ensure!(bytes.metadata()?.is_file() && bytes.metadata()?.len() <= 160 << 20);
     let mut bin = vec![];
     bytes.take(160 << 20).read_to_end(&mut bin)?;
-    ensure!(format!("{:x}", Sha256::digest(&bin)) == p.sha256);
+    ensure!(format!("{:x}", Sha256::digest(&bin)) == sha256);
     let executable = dir.join("markov");
     fs::write(&executable, bin)?;
     fs::set_permissions(&executable, fs::Permissions::from_mode(0o700))?;
@@ -527,11 +568,19 @@ fn prepare(p: &Policy, h: &Host, dir: &FsPath) -> Checked<String> {
                 .lines()
                 .any(|l| l.trim() == "build\tvcs.modified=false")
     );
+    Ok((user, host))
+}
+
+fn prepare(p: &Policy, h: &Host, dir: &FsPath) -> Checked<String> {
+    let (user, host) = prepare_cli(&p.binary, &p.sha256, h, dir)?;
     let yaml = definition::TEMPLATE
         .replace("__SLOT__", &p.slot.to_string())
         .replace("__USER__", &user)
         .replace("__HOST__", &json!(host).to_string())
-        .replace("__TARGETS__", &serde_json::to_string(&p.targets)?);
+        .replace(
+            "__TARGETS__",
+            &serde_json::to_string(&p.targets.iter().map(Target::query).collect::<Vec<_>>())?,
+        );
     fs::write(dir.join("watch.yaml"), yaml)?;
     fs::create_dir(dir.join("scripts"))?;
     fs::write(dir.join("scripts/read.py"), definition::READ)?;
@@ -545,22 +594,7 @@ async fn endpoint(s: &AppState, p: &Policy) -> Option<Host> {
     let h = s.registry.get(&p.host).await.ok()?.config.clone();
     (crate::attention::scope(&h, "", "", "").0 == p.endpoint).then_some(h)
 }
-async fn execute(s: &AppState, p: Arc<Policy>, o: &mut Observer) -> Checked<Report> {
-    let h = endpoint(s, &p)
-        .await
-        .ok_or_else(|| anyhow::anyhow!("Endpoint changed"))?;
-    let dir = tempfile::Builder::new()
-        .prefix("shadow-")
-        .tempdir_in(s.runtime.path())?;
-    let policy = p.clone();
-    let machine = h.clone();
-    let (dir, host) = tokio::task::spawn_blocking(move || {
-        prepare(&policy, &machine, dir.path()).map(|host| (dir, host))
-    })
-    .await??;
-    ensure!(endpoint(s, &p).await.is_some() && !*s.shutdown.borrow() && now() - p.slot <= 90);
-    let path = dir.path();
-    let events = path.join("events.jsonl");
+fn cli_command(path: &FsPath, host: &str, h: Host) -> Checked<tokio::process::Command> {
     let mut cmd = tokio::process::Command::new(path.join("markov"));
     cmd.current_dir(path)
         .env_clear()
@@ -580,24 +614,43 @@ async fn execute(s: &AppState, p: Arc<Policy>, o: &mut Observer) -> Checked<Repo
         .env(
             "SSH_AUTH_SOCK",
             std::env::var_os("SSH_AUTH_SOCK").unwrap_or_default(),
-        )
-        .args([
-            "run",
-            "watch.yaml",
-            "--state-store",
-            "state.db",
-            "--max-output",
-            "512KB",
-            "--run-id",
-            &o.id.to_string(),
-            "--callback",
-            &format!("jsonl://{}", events.display()),
-        ])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .process_group(0)
-        .kill_on_drop(true);
+        );
+    Ok(cmd)
+}
+async fn execute(s: &AppState, p: Arc<Policy>, o: &mut Observer) -> Checked<Report> {
+    let h = endpoint(s, &p)
+        .await
+        .ok_or_else(|| anyhow::anyhow!("Endpoint changed"))?;
+    let dir = tempfile::Builder::new()
+        .prefix("shadow-")
+        .tempdir_in(s.runtime.path())?;
+    let policy = p.clone();
+    let machine = h.clone();
+    let (dir, host) = tokio::task::spawn_blocking(move || {
+        prepare(&policy, &machine, dir.path()).map(|host| (dir, host))
+    })
+    .await??;
+    ensure!(endpoint(s, &p).await.is_some() && !*s.shutdown.borrow() && now() - p.slot <= 90);
+    let path = dir.path();
+    let events = path.join("events.jsonl");
+    let mut cmd = cli_command(path, &host, h)?;
+    cmd.args([
+        "run",
+        "watch.yaml",
+        "--state-store",
+        "state.db",
+        "--max-output",
+        "512KB",
+        "--run-id",
+        &o.id.to_string(),
+        "--callback",
+        &format!("jsonl://{}", events.display()),
+    ])
+    .stdin(Stdio::null())
+    .stdout(Stdio::null())
+    .stderr(Stdio::piped())
+    .process_group(0)
+    .kill_on_drop(true);
     // A backend crash must not leave an unbounded job running on Linux.
     #[cfg(target_os = "linux")]
     unsafe {
@@ -676,6 +729,7 @@ fn read_report(dir: &FsPath, id: Uuid, slot: i64) -> Checked<Report> {
 }
 
 pub(crate) fn recover(c: &mut Connection) -> Result<(), ApiError> {
+    jobs::recover(c)?;
     let tx = c.transaction().map_err(db)?;
     tx.execute("UPDATE workflow_console SET output=json_set(output,'$.sealed',json('true')) WHERE json_extract(output,'$.sealed')=0",[]).map_err(db)?;
     tx.execute("UPDATE schedule_runs SET phase='failed',data=json_set(data,'$.ended',?,'$.phase','failed','$.note','Interrupted workflow. No retry.') WHERE phase='claimed' AND json_extract(data,'$.workflow.id') IS NOT NULL",[now()]).map_err(db)?;
@@ -769,12 +823,15 @@ mod tests {
             slot: 1_800_000_000,
             binary: "/unused".into(),
             sha256: "d".repeat(64),
+            watch_repositories: BTreeSet::new(),
             known: BTreeMap::new(),
+            follow_until_closed: BTreeSet::new(),
             targets: vec![Target {
                 target: "alpha".into(),
                 repo: "sample/repo".into(),
                 number: 10,
                 ticket: 20,
+                ..Target::default()
             }],
         }
     }
@@ -819,6 +876,7 @@ mod tests {
             repo: "Sample/Repo".into(),
             number: 10,
             ticket: 22,
+            ..Target::default()
         });
         assert!(p.validate().is_err());
         let mut p = policy();

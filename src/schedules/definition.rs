@@ -1,6 +1,8 @@
 //! Only reviewed, compiled sources may be displayed. Never serialize Policy,
 //! remote environment, expanded SSH settings or a run's working directory.
 use super::*;
+#[path = "watch.rs"]
+pub(crate) mod watch;
 use std::{io::Write, os::unix::fs::DirBuilderExt};
 
 pub(super) const TEMPLATE: &str = include_str!("../../workflows/pr-watch/shadow/watch.yaml");
@@ -34,7 +36,7 @@ impl Policy {
         let execution = json!(cfg.fields.execution);
         Ok(
             json!({"profile":execution["profile"],"version":execution["revision"],"revision":cfg.revision,
-            "host":self.host,"targets":self.targets,"pins":self.pins(),"files":files}),
+            "host":self.host,"targets":self.targets,"follow_until_closed":self.follow_until_closed,"pins":self.pins(),"files":files}),
         )
     }
     fn folder(&self, home: &FsPath) -> PathBuf {
@@ -160,10 +162,9 @@ pub(super) fn scope(p: &Policy) -> String {
 fn select(p: &Policy, list: Vec<Target>) -> Result<Policy, ApiError> {
     let mut next = p.clone();
     for t in &list {
-        if !p
-            .targets
-            .iter()
-            .any(|a| a.repo == t.repo && a.number == t.number && a.target == t.target)
+        if !p.targets.iter().any(|a| {
+            a.gitlab == t.gitlab && a.repo == t.repo && a.number == t.number && a.target == t.target
+        }) && !watch::dynamic(p, t)
         {
             return Err(bad(
                 "Use only approved target IDs with their original repository and PR number.",
@@ -171,6 +172,14 @@ fn select(p: &Policy, list: Vec<Target>) -> Result<Policy, ApiError> {
         }
     }
     next.targets = list;
+    next.follow_until_closed
+        .retain(|k| next.targets.iter().any(|t| t.target == *k));
+    next.follow_until_closed.extend(
+        next.targets
+            .iter()
+            .filter(|t| t.until_closed)
+            .map(|t| t.target.clone()),
+    );
     next.known.retain(|k, _| {
         next.targets.iter().any(|t| {
             t.target == *k
@@ -185,7 +194,7 @@ fn select(p: &Policy, list: Vec<Target>) -> Result<Policy, ApiError> {
     Ok(next)
 }
 
-pub(super) fn active(
+pub(in crate::schedules::workflow) fn active(
     c: &Connection,
     p: &Policy,
 ) -> Result<(Policy, Option<Vec<Target>>), ApiError> {
@@ -200,7 +209,7 @@ pub(super) fn active(
     match row {
         Some((data, prev)) => Ok((
             select(p, decode(data)?)?,
-            Some(select(p, decode(prev)?)?.targets),
+            select(p, decode(prev)?).ok().map(|prior| prior.targets),
         )),
         None => Ok((p.clone(), None)),
     }
@@ -258,7 +267,7 @@ pub(super) fn change(
 ) -> Result<Value, ApiError> {
     let tx = c.transaction().map_err(db)?;
     let id = p.id.to_string();
-    let mut cfg = read_schedule(&tx, &id)?;
+    let cfg = read_schedule(&tx, &id)?;
     let (current, previous) = active(&tx, p)?;
     current.definition(&cfg)?;
     let (rev, expected, rollback) = match action {
@@ -280,6 +289,17 @@ pub(super) fn change(
             saved(&current, home)?
         },
     )?;
+    if !rollback
+        && next.targets.iter().any(|t| {
+            !current.targets.iter().chain(&p.targets).any(|a| {
+                a.target == t.target && a.note == t.note && a.until_closed == t.until_closed
+            })
+        })
+    {
+        return Err(bad(
+            "Use the watch API for new bindings or follow preferences.",
+        ));
+    }
     let pins = next.pins();
     let Some(expected) = expected else {
         return Ok(json!({"targets":next.targets,"sha256":pins["targets_sha256"]}));
@@ -301,6 +321,39 @@ pub(super) fn change(
             "Wait for the current run to finish, then review again.",
         ));
     }
+    let revision = save_selection(&tx, p, cfg, &current, &next)?;
+    tx.commit().map_err(db)?;
+    Ok(json!({"revision":revision,"sha256":pins["targets_sha256"]}))
+}
+
+pub(in crate::schedules::workflow) fn retire(
+    tx: &Connection,
+    p: &Policy,
+    ids: &BTreeSet<String>,
+) -> Result<(), ApiError> {
+    let cfg = read_schedule(tx, &p.id.to_string())?;
+    let (current, _) = active(tx, p)?;
+    current.definition(&cfg)?;
+    let next = select(
+        p,
+        current
+            .targets
+            .iter()
+            .filter(|t| !ids.contains(&t.target))
+            .cloned()
+            .collect(),
+    )?;
+    save_selection(tx, p, cfg, &current, &next).map(|_| ())
+}
+
+fn save_selection(
+    tx: &Connection,
+    p: &Policy,
+    mut cfg: Schedule,
+    current: &Policy,
+    next: &Policy,
+) -> Result<i64, ApiError> {
+    let id = &cfg.id;
     let Some(Execution::Workflow {
         sources, targets, ..
     }) = &cfg.fields.execution
@@ -308,7 +361,7 @@ pub(super) fn change(
         return Err(conflict("Not a workflow"));
     };
     let execution = next.schedule().fields.execution;
-    hourly::prune(&tx, &id, sources, targets, &execution)?;
+    hourly::prune(tx, id, sources, targets, &execution)?;
     cfg.fields.execution = execution;
     cfg.revision += 1;
     tx.execute(
@@ -326,8 +379,7 @@ pub(super) fn change(
         params![cfg.revision, checked(&cfg)?, id],
     )
     .map_err(db)?;
-    tx.commit().map_err(db)?;
-    Ok(json!({"revision":cfg.revision,"sha256":pins["targets_sha256"]}))
+    Ok(cfg.revision)
 }
 
 pub(crate) async fn targets(
@@ -374,7 +426,7 @@ mod tests {
         // Re-review source exposure, step summaries and secret flags on profile changes.
         for ((name, _), expected) in SOURCES.into_iter().zip([
             "59bce96c6e65657b727bdb3c8992b370da450dcf4ad4b0c65e9c8cc29f66d1e7",
-            "4902f68c004b6f088e17831b386f8b5e0e3d1e5a6f705a4776f53c511a591832",
+            "2a19c46ddccc311c3fcaef461a74d7b0ec06e5451451c332984540b19c8f5bb5",
             "4ba8394d884576813ed0bebabc641a87ba6fd848be516d43fced3d076c15263d",
         ]) {
             assert_eq!(v["pins"]["sources"][name], expected);

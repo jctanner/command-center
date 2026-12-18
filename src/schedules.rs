@@ -21,7 +21,10 @@ use std::{sync::Arc, time::Duration};
 pub use workflow::replay_pr_watch;
 
 pub(crate) fn init(c: &Connection) -> rusqlite::Result<()> {
+    shadow::jobs::init(c)?;
     c.execute_batch("CREATE TABLE IF NOT EXISTS schedules(id TEXT PRIMARY KEY, revision INTEGER NOT NULL, next_at INTEGER, data TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS watch_receipts(operation TEXT PRIMARY KEY, schedule TEXT NOT NULL, fingerprint TEXT NOT NULL, data TEXT NOT NULL);
+    CREATE INDEX IF NOT EXISTS watch_history ON watch_receipts(schedule);
     CREATE TABLE IF NOT EXISTS workflow_lists(schedule TEXT PRIMARY KEY, policy TEXT NOT NULL, active TEXT NOT NULL, previous TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS workflow_baseline(schedule TEXT PRIMARY KEY, slot INTEGER NOT NULL, data TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS workflow_console(schedule TEXT PRIMARY KEY, run TEXT UNIQUE NOT NULL, output TEXT NOT NULL);
@@ -32,6 +35,7 @@ pub(crate) fn init(c: &Connection) -> rusqlite::Result<()> {
 }
 pub(crate) fn routes() -> Router<Arc<AppState>> {
     Router::new()
+        .merge(shadow::jobs::routes())
         .route("/api/v1/schedules", get(list).post(save))
         .route("/api/v1/schedules/preview", post(preview))
         .route(
@@ -41,6 +45,10 @@ pub(crate) fn routes() -> Router<Arc<AppState>> {
         .route(
             "/api/v1/schedules/{id}/workflow/targets",
             post(shadow::definition::targets),
+        )
+        .route(
+            "/api/v1/schedules/{id}/workflow/watch",
+            get(shadow::definition::watch::list).post(shadow::definition::watch::mutate),
         )
         .route("/api/v1/schedules/{id}/runs", get(history).post(run_now))
         .route("/api/v1/schedules/{id}/runs/{run_id}", get(manual_receipt))
@@ -354,7 +362,7 @@ fn claim(c: &mut Connection, at: i64) -> Result<Option<(Schedule, Run)>, ApiErro
     let tx = c.transaction().map_err(db)?;
     let row: Option<(String, i64)> = tx
         .query_row(
-            "SELECT data,next_at FROM schedules WHERE next_at<=? AND json_extract(data,'$.execution.fallback') IS NULL ORDER BY next_at,id LIMIT 1",
+            "SELECT data,next_at FROM schedules WHERE next_at<=? AND id NOT IN (SELECT id FROM managed_jobs) AND json_extract(data,'$.execution.fallback') IS NULL ORDER BY next_at,id LIMIT 1",
             [at],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
@@ -782,10 +790,11 @@ async fn finish(s: &Arc<AppState>, cfg: Schedule, mut run: Run) -> Result<Run, A
 pub(crate) fn worker(s: Arc<AppState>) -> tokio::task::JoinHandle<()> {
     let mut stop = s.shutdown.subscribe();
     tokio::spawn(async move {
-        if s.board.with(shadow::recover).await.is_ok()
-            && let Some(policy) = s.shadow.clone()
-        {
-            tokio::spawn(shadow::worker(s.clone(), policy));
+        if s.board.with(shadow::recover).await.is_ok() {
+            tokio::spawn(shadow::jobs::worker(s.clone()));
+            if let Some(policy) = s.shadow.clone() {
+                tokio::spawn(shadow::worker(s.clone(), policy));
+            }
         }
         loop {
             if *stop.borrow() {
