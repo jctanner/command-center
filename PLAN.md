@@ -8,7 +8,7 @@ Read [AGENTS.md](AGENTS.md) and the [work ledger](docs/work-ledger.md) before st
 - [Milestone 0001: maintainable project records](docs/milestones/0001-maintainable-project-records.md) — complete.
 
 ## Active work
-- [Task 0323: CC-244 Sealed smoke comparison](docs/tasks/blocked/0323-smoke.md) frozen MCP verified, waiting on GLM pricing and meter gates.
+- [Task 0323: CC-244 Sealed smoke comparison](docs/tasks/blocked/0323-smoke.md) stopped at two-point Claude drop. No shortlist.
 - [Task 0322: CC-244 Web research probes](docs/tasks/done/0322-web-probes.md) public checks complete.
 - [Task 0321: CC-244 Coordinator evaluation design](docs/tasks/done/0321-coordinator-eval.md) [design and budget](docs/notes/2026-12-18-coordinator-eval.md) smoke scope approved.
 - [Task 0320: CC-242 agent model switching](docs/tasks/current/0320-acp-model.md) design awaiting review.

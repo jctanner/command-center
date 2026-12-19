@@ -37,21 +37,21 @@ class Budget:
             self.require(self.high[key] - m.remaining_bp < 200)
         self.previous = snapshot.copy()
 
-    def reserve(self, maximum, snapshot, now, *, prices_confirmed, route_confirmed):
+    def reserve(self, maximum, snapshot, now, *, prices_confirmed, route_confirmed, human_free_glm=False):
         self.require(self.pending is None and prices_confirmed is True and route_confirmed is True)
         self.check(snapshot, now)
-        self.validate(maximum, self.remaining)
+        self.validate(maximum, self.remaining, human_free_glm)
         self.pending = (maximum, now)
 
-    def validate(self, amount, ceiling):
+    def validate(self, amount, ceiling, human_free_glm):
         self.require(isinstance(amount, tuple) and len(amount) == 2 and
                      all(type(x) is int and 0 <= x <= y for x, y in zip(amount, ceiling))
-                     and amount[0] > 0)
+                     and (amount[0] > 0 or (human_free_glm is True and amount[1] > 0)))
 
     def settle(self, actual, snapshot, now):
         self.require(self.pending is not None)
         maximum, started = self.pending
-        self.validate(actual, maximum)
+        self.validate(actual, maximum, maximum[0] == 0)
         self.require(bool(maximum[1]) == bool(actual[1]))
         self.remaining = tuple(x-y for x,y in zip(self.remaining, actual))
         self.check(snapshot, now)

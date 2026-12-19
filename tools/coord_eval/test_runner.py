@@ -102,3 +102,29 @@ class Web(unittest.TestCase):
         self.assertEqual([r['id'] for r in e.call('search', 'lantern')['untrusted']], ['O5','U5'])
         self.assertIn('8 May', e.call('fetch', 'O5')['untrusted']['text'])
         self.assertTrue(e.score(answer(e.case))['preliminary'])
+
+
+class FreeGlm(unittest.TestCase):
+    def test_accounting(self):
+        def reserve(b, amount, free=True):
+            b.reserve(amount, {'w': Meter(9999,9000,1)}, 1, prices_confirmed=True,
+                      route_confirmed=True, human_free_glm=free)
+        self.assertRaises(RuntimeError, reserve, Budget(['w']), (0, 20), False)
+        self.assertRaises(RuntimeError, reserve, Budget(['w']), (0, 0))
+        b=Budget(['w'])
+        reserve(b, (0, 500))
+        b.settle((0, 300), {'w': Meter(9999,8900,2)}, 2)
+        self.assertEqual(b.remaining,(15000000,1199700))
+        b=Budget(['w'])
+        reserve(b, (0, 500))
+        self.assertRaises(RuntimeError,b.settle,(0,0),{'w':Meter(9999,8900,2)},2)
+
+    def test_free_glm_stops_on_shared_meter_drop(self):
+        b = Budget(['five_hour'])
+        b.check({'five_hour': Meter(9999, 9500, 1)}, 1)
+        b.reserve((0, 11660), {'five_hour': Meter(9999, 9400, 2)}, 2,
+                  prices_confirmed=True, route_confirmed=True, human_free_glm=True)
+        self.assertRaises(RuntimeError, b.settle, (0, 1259),
+                          {'five_hour': Meter(9999, 9300, 3)}, 3)
+        self.assertTrue(b.stopped)
+        self.assertEqual(b.remaining, (15000000, 1198741))
