@@ -8,7 +8,7 @@ export function uuid(){
 type Definition={
  name:string;operation:string;machine:string;singleton:true;
  timing:{kind:'cron';expression:string;timezone:string};
- parameters:{poll_seconds:number};
+ parameters:{poll_seconds?:number};
 };
 type Snapshot={id:string;revision:number;enabled:boolean;job:{definition:Definition;sha256:string}};
 type Detail=Snapshot&{workflow:{matches:boolean;markov_revision:string;files:Record<string,string>}};
@@ -38,7 +38,8 @@ export function showJob(parent:HTMLDialogElement,item:{id:string;revision:number
  void request<Detail>(id).then(data=>{
   if(!dialog.open)return;
   const {job,workflow}=data,d=job.definition;
-  if(data.id!==item.id||data.revision!==item.revision||d.machine!==item.host||d.operation!=='observatory-collect.v1'||(edit&&data.enabled))
+  const pi=d.operation==='ensure-pi-node.v1',harness=d.operation==='harness-update.v1';
+  if(data.id!==item.id||data.revision!==item.revision||d.machine!==item.host||(!pi&&!harness&&d.operation!=='observatory-collect.v1')||(edit&&data.enabled))
    throw Error('Job changed. Refresh Schedules.');
   status.textContent='';
   content.append(el('strong',d.operation+' · '+host+' · revision '+data.revision),
@@ -46,7 +47,13 @@ export function showJob(parent:HTMLDialogElement,item:{id:string;revision:number
   if(!workflow.matches)content.append(el('p','Current catalog and bundled steps could not be verified against this saved job. Review the current version before saving.'));
   if(!edit){
    const steps=el('ol');
-   steps.append(el('li','Check health and collector status on '+host+' over SSH. Skip if busy.'),
+   if(harness)steps.append(el('li','Detect Claude Code, Codex and pi on '+host+'. Skip missing tools.'),
+    el('li','Use native Claude, managed pi or a writable npm prefix. Check managed pi Node first.'),
+    el('li','Verify and record versions independently. Report failures without restarting agents or using sudo.'));
+   else if(pi)steps.append(el('li','Check Python and the managed pi wrapper on '+host+'.'),
+    el('li','Keep Node 22.19 or newer. Otherwise verify the Node 22 download against SHA-256 and switch ~/.local/share/pi-node/current.'),
+    el('li','Verify pi 1.11.0 in a clean environment.'));
+   else steps.append(el('li','Check health and collector status on '+host+' over SSH. Skip if busy.'),
     el('li','Trigger one collection if idle. Never retry an uncertain trigger.'),
     el('li','Poll only its run ID for up to '+d.parameters.poll_seconds+' seconds.'),
     el('li','Write the outcome to a private receipt. Notify Gordon on exceptions only.'));
@@ -66,8 +73,8 @@ export function showJob(parent:HTMLDialogElement,item:{id:string;revision:number
    wrap.append(field);form.append(wrap);return field;
   };
   const name=input('Name',d.name),cron=input('Cron expression',d.timing.expression),
-   zone=input('IANA timezone',d.timing.timezone),budget=input('Polling budget in seconds',String(d.parameters.poll_seconds));
-  name.maxLength=80;budget.type='number';budget.min='20';budget.max='1800';
+   zone=input('IANA timezone',d.timing.timezone),budget=pi||harness?null:input('Polling budget in seconds',String(d.parameters.poll_seconds));
+  name.maxLength=80;if(budget){budget.type='number';budget.min='20';budget.max='1800';}
   const preview=el('button','Preview next runs'),save=el('button','Save paused');
   save.type='button';save.disabled=true;
   form.append(el('p','Saving invalidates any pending approval. Enabling requires a new Command decision.'),preview,slots,save);
@@ -80,7 +87,7 @@ export function showJob(parent:HTMLDialogElement,item:{id:string;revision:number
    reviewed=undefined;save.disabled=true;slots.replaceChildren();status.textContent='Checking…';
    try{
     const result=await request<Preview>('preview',{...d,name:name.value.trim(),
-     timing:{...d.timing,expression:cron.value.trim(),timezone:zone.value.trim()},parameters:{poll_seconds:budget.valueAsNumber}});
+     timing:{...d.timing,expression:cron.value.trim(),timezone:zone.value.trim()},parameters:budget?{poll_seconds:budget.valueAsNumber}:{}});
     if(seq!==generation||!dialog.open)return;
     if(!result.registration_allowed)throw Error('Job registration is unavailable.');
     const format=new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeStyle:'short',timeZone:result.job.definition.timing.timezone});

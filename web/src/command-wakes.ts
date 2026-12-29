@@ -33,6 +33,9 @@ export class CommandWakes {
  readonly dialog=el('dialog');
  private body=el('section');
  private notice=el('p');
+ private resume=button('Checking coordinator…',()=>{});
+ private recovery=el('section');
+ private inbox=el('section');
  private busy=false;
  private request=0;
  constructor(private inline?:HTMLElement){
@@ -85,12 +88,24 @@ export class CommandWakes {
    if(id===this.request)this.options(s,targets);
   }catch{if(id===this.request)this.notice.textContent='Unable to load fresh settings or agents. Refresh to check.'}
  }
+ private showError(message:string){
+  this.notice.textContent=message;
+  this.notice.scrollIntoView({block:'center'});
+ }
  private async change(action:string,revision:number,fields:object={}){
   if(this.busy)return;
-  this.busy=true;this.body.inert=true;this.request++;
+  this.busy=true;this.body.inert=true;this.request++;this.notice.textContent='Updating wakes…';
   try{
    const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,revision,...fields}),signal:AbortSignal.timeout(35000)});
-   if(!r.ok){this.notice.textContent=(await r.json()).error||'Refresh settings before making changes.';return}
+   if(!r.ok){
+    const message=(await r.json()).error||'Refresh settings before making changes.';
+    if(action==='resume'&&r.status===409&&(this.dialog.open||this.inline?.hidden===false)){
+     this.busy=false;this.body.inert=false;
+     await this.open();
+    }
+    this.showError(message);
+    return;
+   }
    const s:Snapshot=await r.json();this.badge(s);
    this.busy=false;this.body.inert=false;if(this.dialog.open||this.inline?.hidden===false)await this.open();
   }catch{this.body.replaceChildren();this.notice.textContent='Change unconfirmed. Refresh to inspect the saved state.'}
@@ -100,11 +115,17 @@ export class CommandWakes {
   const {policy:p}=s;
   const controls=el('div');
   if(p.owner){
-   controls.append(button(p.paused?'Resume wakes':'Pause wakes',()=>this.change(p.paused?'resume':'pause',p.revision)));
+   if(p.paused){
+    this.resume=button('Checking coordinator…',()=>this.change('resume',p.revision));
+    this.resume.disabled=true;
+    controls.append(this.resume);
+   }else controls.append(button('Pause wakes',()=>this.change('pause',p.revision)));
    const disable=button('Disable',()=>this.change('disable',p.revision));disable.disabled=!!s.count;
    controls.append(disable);
   }
   this.body.replaceChildren(el('strong',p.owner?(p.paused?'Paused · ':'On · ')+name(p.owner):'Wakes are off'),controls);
+  this.recovery=el('section');
+
   this.body.append(el('small',s.count+' pending · Last wake '+(s.last_wake?stamp(s.last_wake):'never')));
   if(s.decision_warning)this.body.append(el('p',s.decision_warning));
   const hold=capNotice(s)||p.reason;
@@ -132,19 +153,21 @@ export class CommandWakes {
   }
   const settings=el('section');settings.className='wake-settings';
   settings.append(el('small','Checking process-linked agents…'));
-  this.body.append(settings,el('h3','Inbox · '+s.count+' pending'));
+  this.inbox=el('section');
+  this.inbox.append(el('h3','Inbox · '+s.count+' pending'));
+  this.body.append(settings,this.inbox);
   for(const item of s.pending){
    const d=item.details;
    const summary=d.worker?name(d.worker):'Decision '+d.decision+' · revision '+d.revision;
    const row=el('article');row.append(el('strong',item.kind+' · '+summary),el('small',stamp(item.at)+(item.batch?' · Batch '+item.batch:'')));
    if(d.summary)row.append(el('p',d.summary));
-   this.body.append(row);
+   this.inbox.append(row);
   }
   if(s.pending.length){
    const dismiss=button('Dismiss displayed items',()=>{
     if(confirm('Mark these '+s.pending.length+' items reviewed without another wake? Already submitted prompts cannot be recalled.'))void this.change('dismiss',p.revision,{events:s.pending.map(v=>v.seq)});
    });
-   this.body.append(dismiss,el('small','Review pending items before changing targets. Acknowledgements are independent of chat read status.'));
+   this.inbox.append(dismiss,el('small','Review pending items before changing targets. Acknowledgements are independent of chat read status.'));
   }
   const digest=el('details');
   digest.append(el('summary','Routing preview · delivery unchanged'));
@@ -179,6 +202,23 @@ export class CommandWakes {
   for(const v of targets.filter(t=>t.coordinator)){
    const option=new Option(name(v)+' · '+v.transport+(v.supported?'':v.transport==='acp'?' · Upgrade broker first':' · Unsupported'),v.key);
    option.disabled=!v.supported;owner.append(option);
+  }
+  if(p.paused&&p.owner){
+   const eligible=targets.some(t=>t.coordinator&&t.supported&&t.key===p.owner!.key);
+   if(eligible){
+    this.resume.textContent='Resume wakes';
+    this.resume.disabled=false;
+   }else{
+    this.resume.remove();
+    this.body.firstElementChild!.after(this.recovery);
+    const available=targets.some(t=>t.coordinator&&t.supported);
+    const step=s.count
+     ? 'Review the inbox below. Dismiss displayed items only if they no longer need a wake. Then select a live coordinator.'
+     : available?'Select a live coordinator below and choose Update and enable.':'No eligible coordinator is connected. Refresh after the coordinator is available.';
+    this.recovery.append(el('strong','The saved coordinator is unavailable.'),el('p',step));
+    // Put the next required action above the rate controls and worker list.
+    this.recovery.after(s.count?this.inbox:root);
+   }
   }
   owner.value=p.owner?.key||'';
   if(owner.selectedIndex<0)owner.selectedIndex=0;

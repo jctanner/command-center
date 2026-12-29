@@ -3,6 +3,8 @@ import hashlib,json,os,sqlite3,struct,subprocess,sys,uuid,socket,time
 from urllib.parse import urlsplit
 from pathlib import Path
 from urllib.request import Request
+import shutil,unittest
+from unittest.mock import patch
 import test_whiteboard_api as fixtures
 from test_whiteboard_api import uid,ROOT
 from test_openapi import validate
@@ -14,6 +16,22 @@ class Exports(fixtures.WhiteboardApi):
   with self.opener.open(self.url+record['url'])as response:
    self.assertEqual(response.headers['Content-Type'],record['content_type']);self.assertEqual(response.headers['Cache-Control'],'no-store');self.assertIn('attachment;',response.headers['Content-Disposition']);value=response.read()
   self.assertEqual(len(value),record['bytes']);self.assertEqual(hashlib.sha256(value).hexdigest(),record['sha256']);return value
+ @unittest.skipUnless(sys.platform=='linux','Linux running image path')
+ def test_worker_survives_on_disk_release_replacement(self):
+  binary=self.root/'temporary-backend'
+  shutil.copy2(os.environ.get('CC_BINARY',ROOT/'target/release/command-center'),binary)
+  self.stop()
+  with patch.dict(os.environ,CC_BINARY=str(binary)):
+   self.start()
+  try:
+   binary.unlink()
+   board=self.create()
+   self.graph(board)
+   _,manifest=self.rendered(board)
+   self.assertTrue(self.bytes(manifest,'png').startswith(b'\x89PNG'))
+  finally:
+   self.stop()
+   self.start()
  def test_rendered_formats_scale_theme_and_exact_idempotency(self):
   board=self.create();_,scene=self.graph(board);body,dark=self.rendered(board,scale=2);png=self.bytes(dark,'png');self.assertEqual(png[:8],b'\x89PNG\r\n\x1a\n');self.assertEqual(struct.unpack('>II',png[16:24]),(dark['width'],dark['height']));svg=self.bytes(dark,'svg');self.assertIn(b'Liberation Sans',svg);self.assertIn(b'Rust API',svg);self.assertIn(b'data:font/ttf;base64,',svg);self.assertNotIn(b'<script',svg);self.assertNotIn(b'http://',svg.replace(b'http://www.w3.org/2000/svg',b''));self.assertEqual(len(json.loads(self.bytes(dark,'json'))['scene']['elements']),5);self.assertIn(b'Browser',self.bytes(dark,'text'))
   again=self.call('whiteboards/'+board['id']+'/export','POST',body);self.assertEqual(again,dark);self.call('whiteboards/'+board['id']+'/export','POST',{**body,'theme':'light'},409)
@@ -49,6 +67,11 @@ class Exports(fixtures.WhiteboardApi):
  def test_limits_expiry_and_failed_artifacts_remain_unavailable(self):
   board=self.create();_,scene=self.graph(board);path='whiteboards/'+board['id'];self.call(path+'/export','POST',{'id':uid(),'revision':scene['revision'],'scale':0},400);self.call(path+'/export','POST',{'id':uid(),'revision':scene['revision']-1},409);self.call(path+'/export','POST',{'id':uid(),'revision':scene['revision']},403,origin=False)
   frame=self.call(path+'/regions','POST',{'id':uid(),'scene_revision':scene['revision'],'name':'Huge frame','kind':'frame','elements':[scene['elements'][0]['id']],'bounds':{'x':0,'y':0,'w':100000,'h':100000}});failed=self.call(path+'/export','POST',{'id':uid(),'revision':scene['revision'],'scope':{'kind':'frame','id':frame['id'],'revision':frame['revision']}});self.assertEqual(failed['state'],'failed');self.call('whiteboard-exports/'+failed['id']+'/png',status=409)
+  self.assertIn('Side limit exceeded (8192 px)',failed['error'])
+  self.assertIn('Even scale 0.25',failed['error'])
+  cli=subprocess.run([sys.executable,'-B',str(ROOT/'coordinator/tools/cc_whiteboard.py'),'--url',self.url,'export','--board',board['id'],'--output-dir',str(self.root/'exports'),'--scope','frame','--region',frame['id']],capture_output=True,text=True,timeout=15)
+  self.assertEqual(cli.returncode,1)
+  self.assertIn(failed['error'],cli.stderr)
   body,manifest=self.rendered(board)
   with sqlite3.connect(self.root/'config.board.sqlite3')as c:c.execute("UPDATE whiteboard_exports SET metadata=json_set(metadata,'$.expires_at',0) WHERE id=?",(manifest['id'],))
   self.assertEqual(self.call('whiteboard-exports/'+manifest['id'])['state'],'expired');self.call('whiteboard-exports/'+manifest['id']+'/png',status=410);self.rendered(board)

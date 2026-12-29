@@ -163,6 +163,23 @@ class RestartTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, 'local pane %3'):
                 r.check_mode_switches('http://fixture', [receipt])
 
+    def test_reused_pane_requires_prior_boot_and_gone_original_process(self):
+        receipt = {'host': 'local', 'target': {'pane': '%3'}, 'created': 100,
+                   'plan': {'pane_process': {'pid': 222, 'start': '101'}}}
+        inventory = {'sessions': [{'windows': [{'panes': [{'id': '%3'}]}]}]}
+        with patch.object(r, 'get', return_value=json.dumps(inventory).encode()):
+            for created, live, allowed in [(100, '202', True), (100, '101', False),
+                                           (200, '202', False), (201, '202', False),
+                                           (None, '202', False), (0, '202', False)]:
+                stat = '222 (tmux) ' + '0 ' * 19 + live
+                with self.subTest(created=created, live=live), patch.object(
+                        Path, 'read_text', side_effect=['btime 200', stat]):
+                    if allowed:
+                        r.check_mode_switches('http://fixture', [receipt])
+                    else:
+                        with self.assertRaisesRegex(RuntimeError, 'local pane'):
+                            r.check_mode_switches('http://fixture', [dict(receipt, created=created)])
+
     def test_missing_local_pane_allows_restart_but_remote_or_failed_scan_blocks(self):
         receipt = {'host': 'local', 'target': {'pane': '%3'}}
         with patch.object(r, 'get', return_value=b'{"sessions":[]}'):

@@ -21,10 +21,22 @@ class Trust(unittest.TestCase):
   with patch.object(a,'observe',side_effect=[obs,next_obs]):
    self.assertTrue(a.answer_folder_trust(request,obs)['submitted'])
   keys=[c.args[-1] for c in self.tmux.call_args_list if 'send-keys' in c.args];self.assertEqual(keys,['Down','Enter'])
+ def test_codex_trust_ignores_remembered_unrelated_history(self):
+  obs=dict(self.fixture('codex'),base=None,screen='screen',context='',args=[])
+  with patch.object(a,'observe',return_value=obs), patch.object(a,'conversations',return_value=[
+      dict(id='old',session='unrelated',linked=False,path='/unrelated')]):
+   detail=a.execute(dict(action='conversation',conversation='old'))
+  self.assertIsNotNone(detail['folder_trust'])
+  self.assertIsNone(detail['selected'])
+  self.assertEqual(detail['messages'],[])
+  self.assertFalse(detail['send_available'])
  def test_current_codex_back_to_command_center_picker_is_exact(self):
   obs=self.fixture('codex');obs['visible']=f"Folder access\n{self.root}\n\nTrust this folder? Codex can read, edit, and run files here, subject to your permission settings. Your trust decision will be saved.\n\n› 1. Trust and continue\n  2. Back to Agent Command Center\n\nenter continue · esc back"
   prompt=a.folder_trust(obs);self.assertEqual(prompt['profile'],'codex-folder-v3');self.assertEqual(prompt['trust_choice'],1);self.assertEqual(prompt['labels'],['Trust and continue','Back to Agent Command Center'])
-  self.assertIsNone(a.folder_trust(dict(obs,visible=obs['visible'].replace('Back to Agent Command Center','Open something else'))))
+  unknown=dict(obs,visible=obs['visible'].replace('Back to Agent Command Center','Open something else'))
+  self.assertIsNone(a.folder_trust(unknown))
+  self.assertEqual(a.provider_activity(unknown)['state'],'awaiting_trust')
+  self.assertFalse(a.codex_folder_screen(dict(unknown,visible='Chat output\n'+unknown['visible'])))
  def test_recognizes_both_native_profiles_and_binds_full_disclosure(self):
   for kind in ['claude','codex']:
    obs=self.fixture(kind);p=a.folder_trust(obs);self.assertEqual(p['folder'],self.root);self.assertEqual(p['launch_id'],self.launch);self.assertEqual(p['selected'],1)

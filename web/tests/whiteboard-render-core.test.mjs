@@ -36,3 +36,13 @@ for(const kind of ['cylinder','cloud','document','person']){
  const s={...shape,kind,text:kind};const paint=drawingGeometry(rough.generator(),s,[s],palette);
  assert(paint.paths.length);assert.equal(paint.label.lines[0],kind);
 }
+
+const {exportSize}=await import('../src/whiteboard-render-core.js');
+assert.deepEqual(exportSize({w:4000,h:4000},1,16e6),{width:4000,height:4000,scale:1});
+const narrow=exportSize({w:20000,h:120},1,16e6);
+assert(narrow.width<=8192&&narrow.height===Math.ceil(120*narrow.scale));
+const rounded=exportSize({w:4000.01,h:3999.99},1,16e6);
+assert(rounded.scale<1&&rounded.width*rounded.height<=16e6);
+assert.deepEqual(exportSize({w:7713.80655,h:4378},0.5,8e6),{
+ width:3749,height:2128,scale:0.486,requested:{width:3857,height:2189}
+});

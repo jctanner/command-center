@@ -125,6 +125,28 @@ def check_inflight(base, database):
                 check_mode_switches(base, switches)
 
 
+def prior_boot_switch(receipt):
+    """A tmux pane number can be reused after reboot. Require two checks."""
+    try:
+        created = receipt['created']
+        process = receipt['plan']['pane_process']
+        pid, start = process['pid'], process['start']
+        if (type(created) is not int or type(pid) is not int or pid <= 0
+                or not isinstance(start, str) or not start.isdecimal()):
+            return False
+        boot = next(int(line.split()[1]) for line in Path('/proc/stat').read_text().splitlines()
+                    if line.startswith('btime '))
+        if not 0 < created < boot:
+            return False
+        try:
+            current = Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()[19]
+        except FileNotFoundError:
+            return True
+        return current.isdecimal() and int(current) != int(start)
+    except (OSError, ValueError, IndexError, KeyError, TypeError, StopIteration):
+        return False
+
+
 def check_mode_switches(base, switches):
     # A pane may still be alive under a linked session, so check the pane ID
     # across all windows rather than only its original session/window tuple.
@@ -134,9 +156,9 @@ def check_mode_switches(base, switches):
     panes = {p['id'] for s in inventory['sessions'] for w in s['windows'] for p in w['panes']}
     for receipt in switches:
         pane = receipt['target']['pane']
-        if pane in panes:
+        if pane in panes and not prior_boot_switch(receipt):
             fail(f'agent_mode_switches has an unresolved operation on local pane {pane}; inspect it before restarting.')
-    print(f'Leaving {len(switches)} unresolved mode-switch receipt(s) intact. Their local panes no longer exist.', flush=True)
+    print(f'Leaving {len(switches)} unresolved mode-switch receipt(s) intact. Their original local panes are gone.', flush=True)
 
 
 def agent_has_identities(path):

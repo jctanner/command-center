@@ -59,7 +59,7 @@ export class SchedulesWorkspace {
     const identity=el('div');identity.className='schedule-identity';
     const cadence=item.timing.kind==='once'?'Once · '+label(item.timing):(item.cadence||item.timing.expression)+' · '+item.timing.timezone;
     const execution=item.execution,workflow=!!execution||!!item.latest_run?.workflow;
-    const managed=execution?.profile==='observatory-collect';
+    const harness=execution?.profile==='harness-update',pi=execution?.profile==='ensure-pi-node',managed=harness||pi||execution?.profile==='observatory-collect';
     const host=hosts.find(h=>h.id===item.host)?.name||item.host;
     const kind=el('strong');kind.className='schedule-kind';
     row.dataset.kind=workflow?'workflow':'agent';
@@ -67,9 +67,9 @@ export class SchedulesWorkspace {
     if(workflow){
      kind.append(chain(-1),'Markov');
      if(managed){
-      kind.append(el('span','Observatory collection v1'));
-      details.append(el('summary','Job details'),el('p','Singleton · skip if busy · exceptions wake Gordon'),
-       el('p','Check health, start one collection when idle, and track that run over SSH. Enabling requires a Command decision.'),
+      kind.append(el('span',harness?'Harness update v1':pi?'Managed pi Node v1':'Observatory collection v1'));
+      details.append(el('summary','Job details'),el('p',harness||pi?'Singleton · exceptions wake Gordon':'Singleton · skip if busy · exceptions wake Gordon'),
+       el('p',harness?'Update installed Claude Code, Codex and pi. Check versions and report failures without restarting agents. Enabling requires a Command decision.':pi?'Install Node if missing or older than 22.19 and verify pi 1.11.0. Enabling requires a Command decision.':'Check health, start one collection when idle, and track that run over SSH. Enabling requires a Command decision.'),
        el('p','Revision '+item.revision+' · '+item.id));
      }else if(execution){
       const targets=Object.entries(execution.targets);
@@ -152,11 +152,15 @@ export class SchedulesWorkspace {
    const feedback=el('p');feedback.setAttribute('role','status');
    this.historyBody.replaceChildren(el('h3',item.title),feedback,...rows.map(r=>{
     const row=el('article');row.className='schedule-run';row.append(this.runBadge(r),el('p',time(r.due,item.timing.timezone)+(r.manual_id?' · Manual':' · Scheduled')),el('p',r.note),...this.openAction(r,feedback));
-    if(item.execution?.profile==='observatory-collect'&&r.workflow){
+    if(['observatory-collect','ensure-pi-node','harness-update'].includes(item.execution?.profile||'')&&r.workflow){
      const report=r.workflow.job_digest;
      const detail=el('details');
      detail.append(el('summary','Job receipt'),el('p','CC run '+r.workflow.id+' · revision '+r.workflow.schedule_revision));
-     if(report)detail.append(el('p',report.outcome+' · '+report.reason.replaceAll('_',' ')+(report.run_id?' · Observatory run '+report.run_id:'')));
+     if(report)detail.append(el('p',report.outcome+' · '+report.reason.replaceAll('_',' ')+(report.run_id?(item.execution?.profile!=='observatory-collect'?' · Markov run ':' · Observatory run ')+report.run_id:'')));
+     if(report?.harnesses)for(const [name,result] of Object.entries(report.harnesses)){
+      detail.append(el('p',name+' · '+result.method+' · '+result.status.replaceAll('_',' ')+
+       (result.before||result.after?' · '+(result.before||'unknown')+' → '+(result.after||'unknown'):'')));
+     }
      row.append(detail);return row;
     }
     if(r.workflow){

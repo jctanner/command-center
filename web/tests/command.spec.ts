@@ -1270,3 +1270,55 @@ for(const [width,height,scale] of [[3840,2160,1],[2560,1440,1.5],[1920,1080,1],[
   }finally{await page.context().close();}
  });
 }
+
+for(const surface of ['command','settings'])test('stale wake owner requires inbox review and explicit ACP rebind in '+surface,async({page})=>{
+ const old={key:'a'.repeat(64),host:'local',name:'CC-coordinator',pane:'%24',instance:'original',conversation:'old',coordinator:true,supported:true,transport:'acp'};
+ const current={...old,key:'b'.repeat(64),pane:'%2',instance:'replacement',conversation:'new'};
+ const policy={owner:old,paused:true,watch_all:true,revision:7,workers:[],reason:''};
+ const writes:any[]=[];
+ const pending=[{seq:88,kind:'decision.answered',at:1234567890,details:{decision:'Example',revision:1}}];
+ let replaced=surface==='command';
+ await page.route('**/api/v1/command/wakes/targets',r=>r.fulfill({json:[replaced?current:old]}));
+ await page.route('**/api/v1/command/wakes',r=>{
+  if(r.request().method()==='POST'){
+   const body=r.request().postDataJSON();writes.push(body);
+   if(body.action==='resume'){
+    replaced=true;
+    return r.fulfill({status:409,json:{error:'Original coordinator unavailable. Review and rebind explicitly.'}});
+   }
+   if(body.action==='dismiss')pending.length=0;
+   if(body.action==='configure'){policy.owner=current;policy.paused=false;}
+   policy.revision++;
+  }
+  return r.fulfill({json:{policy,pending,count:pending.length,last_wake:null,history:[]}});
+ });
+ await page.goto(base+'/#/'+surface);
+ const panel=page.locator(surface==='command'?'dialog.cmd-wakes':'.coordinator-settings');
+ if(surface==='command'){
+  await page.locator('.cmd-wake-toggle').click();
+  await page.setViewportSize({width:393,height:830});
+ }else{
+  await page.locator('#settings-coordinator-tab').click();
+  await panel.getByRole('button',{name:'Resume wakes'}).click();
+  await expect(panel.getByRole('status')).toContainText('Original coordinator unavailable');
+ }
+ await expect(panel.getByText('The saved coordinator is unavailable.')).toBeVisible();
+ await expect(panel.getByRole('button',{name:'Resume wakes'})).toHaveCount(0);
+ const save=panel.getByRole('button',{name:'Update and enable'});
+ await expect(save).toBeDisabled();
+ const dismiss=panel.getByRole('button',{name:'Dismiss displayed items'});
+ await expect(dismiss).toBeInViewport();
+ const expected=surface==='command'?[]:[{action:'resume',revision:7}];
+ expect(writes).toEqual(expected);
+ page.once('dialog',d=>d.accept());
+ await dismiss.click();
+ await expect(dismiss).toHaveCount(0);
+ const select=panel.getByLabel('Designated coordinator');
+ await expect(select).toHaveValue('');
+ await expect(select).toBeInViewport();
+ await expect(save).toBeDisabled();
+ await select.selectOption(current.key);
+ await save.click();
+ await expect(panel.getByRole('button',{name:'Pause wakes'})).toBeVisible();
+ expect(writes).toEqual([...expected,{action:'dismiss',revision:7,events:[88]},{action:'configure',revision:8,owner:current.key,watch_all:true,workers:[]}]);
+});

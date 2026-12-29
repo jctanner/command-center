@@ -204,6 +204,63 @@ class AgentHistory(unittest.TestCase):
             fcntl.flock(stream,fcntl.LOCK_UN)
             self.assertEqual(agent.process_sessions(observation,home),set())
 
+    def test_manual_codex_requires_exclusive_daemon_peer_and_writer(self):
+        from unittest.mock import patch
+        home=self.root/'managed'
+        parent=home/'101'
+        server=home/'202'
+        for path in [parent/'fd',server/'fd',home/'app-server-daemon']:
+            path.mkdir(parents=True)
+        (home/'app-server-daemon/daemon.pid').write_text('{"pid":202}')
+        (server/'comm').write_text('codex')
+        (server/'stat').write_text('202 (codex) S 101')
+        (server/'cmdline').write_bytes(b'codex\0app-server\0--managed-daemon\0')
+        (parent/'fd/3').symlink_to('socket:[40]')
+        (server/'fd/4').symlink_to('socket:[41]')
+        path=f'/tmp/codex-daemon-{os.geteuid()}/'+('a'*64)
+        row=f'u_str 0 0 {path} 41 * 40\n'
+        with (patch.object(agent,'proc',return_value=(server,'start',0)),
+              patch.object(Path,'resolve',return_value=Path(path)),
+              patch.object(agent.subprocess,'check_output',return_value=row) as peers,
+              patch.object(agent,'codex_writers',return_value={'thread'}) as locks):
+            self.assertEqual(agent.managed_codex_writers(parent,home),{'thread'})
+            for invalid in [row+row,row.replace('40','42'),row.replace('41 *','42 *'),'']:
+                peers.return_value=invalid
+                self.assertFalse(agent.managed_codex_writers(parent,home))
+            peers.return_value=row
+            locks.return_value={'other','thread'}
+            self.assertFalse(agent.managed_codex_writers(parent,home))
+            locks.return_value={'thread'}
+            (server/'stat').write_text('202 (codex) S 999')
+            self.assertFalse(agent.managed_codex_writers(parent,home))
+
+    def test_first_claude_prompt_requires_registry_and_real_placeholder(self):
+        home=self.root/'claude-first'
+        (home/'sessions').mkdir(parents=True)
+        base,start,_=agent.proc(os.getpid())
+        session='bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'
+        registry=home/'sessions'/(base.name+'.json')
+        now=int(time.time()*1000)
+        record=dict(cwd=str(self.root),sessionId=session,pid=os.getpid(),procStart=start,tmux='$0:@1.%2',
+                    status='idle',statusUpdatedAt=now,updatedAt=now,startedAt=now)
+        registry.write_text(json.dumps(record))
+        rule='─'*40
+        hint='Try "explain this project"'
+        visible=f'{rule}\n❯ {hint}\n{rule}\n? for shortcuts'+'\n'*30
+        observed=dict(kind='claude',base=base,identity='verified',env={'CLAUDE_CONFIG_DIR':str(home)},
+                      args=[],target=record['tmux'],cwd=str(self.root),visible=visible,cursor=[2,1],
+                      context=visible,styled=visible.replace(hint,'\x1b[2m'+hint+'\x1b[0m'))
+        self.assertEqual(agent.native_pending_session(observed),session)
+        self.assertTrue(agent.native_first_input_available(observed))
+        for changes in [dict(styled=visible),dict(cursor=[7,1]),dict(in_mode=True),
+                        dict(visible=visible.replace(hint,'work in progress'))]:
+            self.assertFalse(agent.native_first_input_available(dict(observed,**changes)))
+        registry.write_text(json.dumps(dict(record,sessionId='aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa')))
+        with self.assertRaises(agent.Failure):
+            agent.verify_active_message({'pending_native_session':session},observed)
+        registry.write_text(json.dumps(dict(record,procStart='wrong')))
+        self.assertIsNone(agent.native_pending_session(observed))
+
     def test_pending_codex_requires_owned_unique_writer_and_exact_empty_editor(self):
         base,_,_=agent.proc(os.getpid());home=self.root/'pending-codex';(home/'thread-writer-locks').mkdir(parents=True)
         ident='bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';lock=home/'thread-writer-locks'/(ident+'.lock')

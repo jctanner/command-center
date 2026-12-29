@@ -328,3 +328,67 @@ for(const width of [390,1920])test('managed jobs show collector digest without P
  await page.getByText('Job receipt').click();
  await expect(page.getByText('CC run '+run.workflow.id+' · revision 2')).toBeVisible();
 });
+
+test('managed jobs show pi maintenance without collector controls',async({page})=>{
+ const id=randomUUID(),timing={kind:'cron',expression:'0 3 * * 0',timezone:'America/New_York'};
+ const definition={operation:'ensure-pi-node.v1',name:'Managed pi Node',machine:'local',timing,singleton:true,parameters:{}};
+ await page.route('**/api/v1/schedules',r=>r.fulfill({json:[{
+  id,title:definition.name,host:'local',provider:'markov',enabled:false,revision:1,timing,
+  execution:{profile:'ensure-pi-node',revision:1,notify:'exceptions',targets:{}}
+ }]}));
+ await page.route('**/api/v1/jobs/'+id,r=>r.fulfill({json:{
+  id,revision:1,enabled:false,job:{definition,sha256:'a'.repeat(64)},
+  workflow:{matches:true,markov_revision:'63759e9',files:{'ensure_pi_node.py':'MINIMUM = (22, 19, 0)'}}
+ }}));
+ let preview;
+ await page.route('**/api/v1/jobs/preview',r=>{
+  preview=r.request().postDataJSON();
+  return r.fulfill({json:{registration_allowed:true,job:{definition:preview,sha256:'b'.repeat(64)},next_runs:[1700000000]}});
+ });
+ await page.goto(base+'/#/schedules');
+ const card=page.locator('.schedule-row').filter({hasText:'Managed pi Node v1'});
+ await expect(card.getByText('Paused',{exact:true})).toBeVisible();
+ await card.getByText('View workflow').click();
+ const view=page.getByRole('dialog',{name:'Workflow definition'});
+ await expect(view).toContainText('pi 1.11.0');
+ await expect(view).toContainText('ensure_pi_node.py');
+ await view.getByLabel('Close dialog').click();
+ await card.getByText('Edit',{exact:true}).click();
+ const edit=page.getByRole('dialog',{name:'Edit paused job'});
+ await expect(edit.getByLabel('Polling budget in seconds')).toHaveCount(0);
+ await edit.getByText('Preview next runs').click();
+ await expect(edit.getByText('Save paused')).toBeEnabled();
+ expect(preview).toEqual(definition);
+});
+
+test('managed jobs show harness versions and partial failures',async({page})=>{
+ const id=randomUUID(),timing={kind:'cron',expression:'0 3 * * 0',timezone:'America/New_York'};
+ const definition={operation:'harness-update.v1',name:'Harness update',machine:'local',timing,singleton:true,parameters:{}};
+ const run={phase:'failed',due:1700000000,note:'Harness update · failed · codex_needs_admin',
+  workflow:{id:randomUUID(),digest:[],schedule_revision:2,job_digest:{outcome:'failed',reason:'codex_needs_admin',harnesses:{
+   codex:{method:'npm',status:'needs_admin',before:'0.1.0',after:'0.1.0'},
+   claude:{method:'native',status:'updated',before:'2.0.0',after:'2.1.0'},
+   pi:{method:'none',status:'absent',before:null,after:null}
+  }}}};
+ await page.route('**/api/v1/schedules',r=>r.fulfill({json:[{
+  id,title:definition.name,host:'local',provider:'markov',enabled:false,revision:2,timing,latest_run:run,
+  execution:{profile:'harness-update',revision:1,notify:'exceptions',targets:{}}
+ }]}));
+ await page.route('**/api/v1/schedules/*/runs',r=>r.fulfill({json:[run]}));
+ await page.route('**/api/v1/jobs/'+id,r=>r.fulfill({json:{
+  id,revision:2,enabled:false,job:{definition,sha256:'a'.repeat(64)},
+  workflow:{matches:true,markov_revision:'63759e9',files:{'update.py':'PACKAGES = {}'}}
+ }}));
+ await page.goto(base+'/#/schedules');
+ const card=page.locator('.schedule-row').filter({hasText:'Harness update v1'});
+ await card.getByText('View workflow').click();
+ const view=page.getByRole('dialog',{name:'Workflow definition'});
+ await expect(view).toContainText('Claude Code, Codex and pi');
+ await expect(view).toContainText('update.py');
+ await view.getByLabel('Close dialog').click();
+ await card.getByText('Run history').click();
+ await page.getByText('Job receipt').click();
+ await expect(page.getByText(/claude · native · updated · 2.0.0 → 2.1.0/)).toBeVisible();
+ await expect(page.getByText(/codex · npm · needs admin/)).toBeVisible();
+ await expect(page.getByText(/pi · none · absent/)).toBeVisible();
+});

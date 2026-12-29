@@ -32,7 +32,7 @@ type Conversation = { id: string; session: string; timestamp: string; linked: bo
 type Approval = { id: string; title: string; context: string; choices: { id: string; label: string }[]; token?: string; submitted?: boolean };
 type InputRequest = InputQuestion;
 const inputSource=(source?:string)=>['pi_bridge','terminal_question','claude_input'].includes(source||'');
-type Detail = {pending_codex_session?:string|null;pending_codex_input_available?:boolean;token_metrics?:TokenMetrics|null;folder_trust?:InputQuestion|null;input_request?:InputRequest|null; background_tasks?:BackgroundSnapshot|null;outbox_entries?:OutboxEntry[]; card?:AgentCard;approval?: Approval; read_state?: ReadState; activity?: Activity; instance?: string; context: string; project: string; provider: string; selected?: string; association: string; conversations: Conversation[]; messages: Message[]; activities?: AgentActivityEntry[]; activity_limited?: boolean; older_cursor?: number; send_available: boolean; send_reason?: string; message_token?: string; attention: boolean; history_version?: string; history_unchanged?: boolean; history_branch?: string; history_reset?: boolean; history_notice?: string };
+type Detail = {pending_native_session?:string|null;pending_native_input_available?:boolean;token_metrics?:TokenMetrics|null;folder_trust?:InputQuestion|null;input_request?:InputRequest|null; background_tasks?:BackgroundSnapshot|null;outbox_entries?:OutboxEntry[]; card?:AgentCard;approval?: Approval; read_state?: ReadState; activity?: Activity; instance?: string; context: string; project: string; provider: string; selected?: string; association: string; conversations: Conversation[]; messages: Message[]; activities?: AgentActivityEntry[]; activity_limited?: boolean; older_cursor?: number; send_available: boolean; send_reason?: string; message_token?: string; attention: boolean; history_version?: string; history_unchanged?: boolean; history_branch?: string; history_reset?: boolean; history_notice?: string };
 const node = <K extends keyof HTMLElementTagNameMap>(tag: K, text = ''): HTMLElementTagNameMap[K] => { const n = document.createElement(tag); n.textContent = text; return n; };
 const stateOf = (item: Item): AgentState => item.activity?.state || (item.status === 'disconnected' ? 'disconnected' : item.status === 'attention' || (!item.status && item.prompt !== 'Live agent') ? 'approval' : 'unknown');
 const projectName = (path: string) => path.split('/').filter(Boolean).at(-1) || '/';
@@ -678,7 +678,7 @@ export class AttentionQueue {
     }
     this.detail.querySelector<HTMLFormElement>('form')!.hidden = !chosen;
     this.detail.querySelector('.agent-screen > summary')!.textContent = chosen && stateOf(chosen.item) === 'disconnected' ? 'Last observed terminal context' : 'Live terminal context';
-    this.conversationSelect.hidden = !chosen;
+    this.conversationSelect.hidden = !chosen || !!this.detailData?.folder_trust || this.detailData?.activity?.state==='awaiting_trust';
     this.updateSend();
     this.markRead.hidden = !unread(this.detailData?.read_state || chosen?.item.attention);
     }
@@ -834,7 +834,9 @@ export class AttentionQueue {
       if(this.command&&data.instance!==item.attention?.instance)throw Error('Coordinator process changed. Select the current coordinator again.');
       const previous = this.detailData;
       const live=data.conversations.find(c=>c.linked);
-      if(query.has('conversation')&&((data.pending_codex_session&&data.pending_codex_session!==previous?.pending_codex_session)||(previous?.pending_codex_session&&live?.session===previous.pending_codex_session))){
+      const waitingForTrust=!!data.folder_trust || data.activity?.state==='awaiting_trust';
+      if(waitingForTrust)this.conversations.delete(key);
+      else if(query.has('conversation')&&((data.pending_native_session&&data.pending_native_session!==previous?.pending_native_session)||(previous?.pending_native_session&&live?.session===previous.pending_native_session))){
         this.conversations.delete(key);this.detailData=data;window.setTimeout(()=>{if(this.selected===key)void this.loadDetail(true);},0);return;
       }
       if (data.history_unchanged && previous) {
@@ -860,7 +862,7 @@ export class AttentionQueue {
       const draft = this.drafts.get(this.draftKey()) || '';
       if(this.composer.value!==draft){this.composer.value=draft;this.fitComposer();}
       this.context.textContent = data.context;
-      const sendReason = data.provider !== 'pi' && !data.approval && !data.folder_trust && compactClient() && data.send_reason ? (data.attention ? 'Awaiting approval. Respond from a desktop terminal.' : 'Messaging is unavailable here. Use a desktop terminal.') : data.send_reason;
+      const sendReason = waitingForTrust && !data.folder_trust ? 'Review folder trust in the terminal. This menu cannot be answered from chat.' : data.provider !== 'pi' && !data.approval && !data.folder_trust && compactClient() && data.send_reason ? (data.attention ? 'Awaiting approval. Respond from a desktop terminal.' : 'Messaging is unavailable here. Use a desktop terminal.') : data.send_reason;
       this.detailFeedback.textContent = sendReason || (previous?.instance && previous.instance !== data.instance ? 'Agent process changed. Drafts for the previous process have been kept separately.' : data.activity?.reason || 'Provider status unknown.');
       const unlinkedPi = data.provider === 'pi' && !data.folder_trust && ['none','project'].includes(data.association);
       const historyWarning = unlinkedPi
@@ -874,8 +876,9 @@ export class AttentionQueue {
       this.historyBadge.hidden=data.association!=='project';
       this.subtitle.textContent = `${h.name} · ${projectName(item.project)}${data.association === 'project' ? ' · Project history' : ''}`;
       const badge = stateBadge(this.currentActivity()); this.activityBadge.replaceWith(badge); this.activityBadge = badge;
-      this.options(this.conversationSelect, data.pending_codex_session?'Current new session · '+data.pending_codex_session.slice(0,8):'Choose a project conversation', data.conversations.map(c => [c.id, `${c.timestamp || 'Conversation'} · ${(c.session || c.id).slice(0, 8)}${c.linked ? ' · process linked' : ''}`]), data.selected || '');
-      this.association.textContent = data.association==='process_pending'?'Live Codex session identified. Its history will appear after you send the first message.':data.association === 'process' ? 'Conversation linked to this running process.' : data.association === 'project' ? 'Project conversation. This log is not verified as belonging to the running pane.' : 'Choose a conversation from this project. If the CLI exposes a process-linked log, it is selected automatically.';
+      this.conversationSelect.hidden=waitingForTrust;
+      this.options(this.conversationSelect, waitingForTrust?'Waiting for folder trust':data.pending_native_session?'Current new session · '+data.pending_native_session.slice(0,8):'Choose a project conversation', data.conversations.map(c => [c.id, `${c.timestamp || 'Conversation'} · ${(c.session || c.id).slice(0, 8)}${c.linked ? ' · process linked' : ''}`]), data.selected || '');
+      this.association.textContent = waitingForTrust?'Folder trust is required. The live conversation will open automatically when available.':data.association==='process_pending'?'Live session identified. Its history will appear after you send the first message.':data.association === 'process' ? 'Conversation linked to this running process.' : data.association === 'project' ? 'Project conversation. This log is not verified as belonging to the running pane.' : 'Choose a conversation from this project. If the CLI exposes a process-linked log, it is selected automatically.';
       this.older.hidden = data.older_cursor == null;
       const top = this.history.scrollTop, height = this.history.scrollHeight;
       const nearBottom = historyAtBottom(this.history,document.activeElement===this.composer?2:59);
@@ -907,9 +910,9 @@ export class AttentionQueue {
           detail?.querySelector('summary')?.focus({preventScroll:true});
         }
         if (data.activity_limited) this.history.prepend(node('p', 'Some older activity is omitted from this page. Message history is unchanged.'));
-        if (!entries.length) {const empty=node('p', data.folder_trust?'Conversation history will appear after the folder-trust step.':data.pending_codex_session&&!data.selected?'New Codex session. Send its first message here; no terminal message is required.':data.selected ? 'No native conversation messages yet.' : data.conversations.length ? (unlinkedPi ? 'Choose a project conversation to browse its history. It may belong to a different pi session.' : 'Select a conversation to read its history.') : 'No conversation log found for this project. Live terminal context is available below.');empty.className='agent-history-empty';this.history.append(empty);}
+        if (!entries.length) {const empty=node('p', waitingForTrust?'Conversation history will appear after the folder-trust step.':data.pending_native_session&&!data.selected?(data.send_available?'New session. Send its first message here.':'New session. Check the terminal before sending.'):data.selected ? 'No native conversation messages yet.' : data.conversations.length ? (unlinkedPi ? 'Choose a project conversation to browse its history. It may belong to a different pi session.' : 'Select a conversation to read its history.') : 'No conversation log found for this project. Live terminal context is available below.');empty.className='agent-history-empty';this.history.append(empty);}
       }
-      if (!data.history_unchanged && !data.selected && data.conversations.length && !data.pending_codex_session) {
+      if (!data.history_unchanged && !data.selected && data.conversations.length && !data.pending_native_session && !waitingForTrust) {
         const choose = node('button', 'Choose conversation'); choose.onclick = () => { this.detailsPanel.open(); this.conversationSelect.focus(); }; this.history.append(choose);
       }
       if (!data.history_unchanged) { if (data.history_notice) this.history.prepend(node('p', data.history_notice)); this.history.prepend(this.older); }

@@ -13,3 +13,5 @@ export function drawingSoft(palette:Partial<Palette>|null|undefined,name:string)
 export function drawingOrder<T extends Drawing>(items:T[]):T[];
 
 export function drawingRoute(item:Drawing,items:Drawing[]):{x:number;y:number}[];
+
+export function exportSize(bounds:Bounds,scale:number,maxPixels:number):{width:number;height:number;scale:number;requested?:{width:number;height:number}};

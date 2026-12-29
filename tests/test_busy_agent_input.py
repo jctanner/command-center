@@ -22,6 +22,36 @@ class BusyInput(unittest.TestCase):
   with patch.object(a,'observe',side_effect=observations),patch.object(a,'provider_activity',side_effect=self.state),patch.object(a,'conversations',return_value=linked if linked is not None else [dict(id='conversation',linked=True)]),patch.object(a,'tmux',side_effect=tmux):
    result=a.execute(request or self.request(observations[0]))
   return result,calls
+ def test_codex_reply_prose_does_not_block_empty_editor_but_preview_does(self):
+  border='─'*60
+  reply='Use the arrow keys to navigate the presentation.'
+  editor=f'{border}\n›\n{border}\n  GPT-6.3 medium · ~/project'
+  ready=dict(self.observation(),visible=reply+'\n'+editor,_state='ready')
+  self.assertTrue(self.run_send([ready,ready])[0]['sent'])
+  preview=dict(ready,visible=editor+' │ esc close · c copy path · p show path · ↑/↓ read\n │ f3 find · Tab link · ^x [ select')
+  self.assertTrue(a.codex_file_preview(preview))
+  for observations in [[preview],[ready,preview]]:
+   with self.assertRaises(a.Failure):self.run_send(observations)
+  for prompt in ['Enter to select','↑/↓ navigate','Enter to confirm','Arrow keys navigate']:
+   self.assertTrue(a.native_input_dialog(dict(ready,visible=prompt+'\n'+editor)))
+  self.assertTrue(a.native_input_dialog(dict(ready,kind='pi')))
+  self.assertTrue(a.native_input_dialog(dict(ready,visible=reply)))
+ def test_resumed_codex_navigation_in_reply_with_dimmed_placeholder(self):
+  rule='─'*169
+  hint='› Ask Codex to do anything'
+  visible='  Use the arrow keys to navigate or Show all to review the presentation.\n\n'+rule+'\n'+hint+'\n'+rule+'\n  GPT-6.3 medium · ~/project\n  ← for agents · ? for shortcuts'
+  styled=visible.replace(hint,'\x1b[1m\x1b[39m›\x1b[0m \x1b[2mAsk Codex to do anything\x1b[0m')
+  ready=dict(self.observation(),_state='ready',visible=visible,styled=styled,cursor=[2,3])
+  result,calls=self.run_send([ready,ready])
+  self.assertTrue(result['sent'])
+  self.assertEqual(sum(c[0]=='paste-buffer' for c in calls),1)
+  for changes in [dict(cursor=[3,3]),dict(styled=visible),dict(styled=None),
+                  dict(visible=visible.replace(hint,'› draft')),
+                  dict(visible=visible.replace('Show all','Enter to select')),
+                  dict(visible=visible.replace('? for shortcuts','Esc to cancel'))]:
+   changed=dict(ready,**changes)
+   self.assertTrue(a.native_input_dialog(changed))
+   with self.assertRaises(a.Failure):self.run_send([ready,changed])
  def test_wakes_require_ready_and_empty_editor_even_at_last_check(self):
   o=dict(self.observation('pi'),_state='ready')
   req=dict(self.request(o),wake=True,require_ready=True)

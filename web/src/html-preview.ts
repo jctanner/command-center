@@ -1,11 +1,37 @@
 import DOMPurify from 'dompurify';
 
-const limit=1024*1024;
+const editorLimit=1024*1024;
+const previewLimit=8*editorLimit;
+
+// Read only a bounded UTF-8 snapshot from the revision-guarded attachment route.
+export async function largeHtmlSnapshot(url:string,signal:AbortSignal):Promise<string>{
+ const response=await fetch(url,{signal,cache:'no-store',redirect:'error'});
+ const length=Number(response.headers.get('content-length'));
+ if(!response.ok || !response.body || !Number.isSafeInteger(length) || length<=0 || length>previewLimit){
+  await response.body?.cancel();
+  throw Error(length>previewLimit?'HTML preview is limited to 8 MiB. Use Download file instead.':'HTML preview unavailable. Check the file and machine connection.');
+ }
+ const reader=response.body.getReader();
+ const bytes=new Uint8Array(length);
+ let offset=0;
+ try{
+  while(true){
+   const {done,value}=await reader.read();
+   if(done)break;
+   if(offset+value.length>length)throw Error('File changed while loading the preview.');
+   bytes.set(value,offset);offset+=value.length;
+  }
+ }finally{await reader.cancel();}
+ if(offset!==length)throw Error('Incomplete HTML preview. Reload the file.');
+ const text=new TextDecoder('utf-8',{fatal:true}).decode(bytes);
+ if(text.includes('\0'))throw Error('HTML preview requires UTF-8 text.');
+ return text;
+}
 const policy="default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; font-src 'none'; media-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
 
 /** Static, isolated document only: never insert the result into CC's DOM. */
-export function htmlPreview(text:string):HTMLIFrameElement {
- if(new TextEncoder().encode(text).length>limit)throw Error('HTML preview is limited to 1 MiB.');
+export function htmlPreview(text:string,snapshot=false):HTMLIFrameElement {
+ if(new TextEncoder().encode(text).length>(snapshot?previewLimit:editorLimit))throw Error('HTML preview is limited to 1 MiB.');
  const content=DOMPurify.sanitize(text,{
   WHOLE_DOCUMENT:true,RETURN_DOM:true,USE_PROFILES:{html:true},
   FORBID_TAGS:['script','noscript','iframe','frame','frameset','object','embed','form','input','button','select','textarea','base','meta','link','audio','video','source','track'],

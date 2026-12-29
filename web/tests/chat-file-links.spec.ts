@@ -240,3 +240,40 @@ test('inline locations stop at clause boundaries and keep explicit paths',async(
  const titles=await page.locator('.chat-file-link').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('title')));
  expect(titles).toEqual(['out/a.png','out/b.png','out/c.png','~/elsewhere/a.png','nested/x.png','d.png','e.png','check.py','source.py'].map(s=>'Remote machine › '+(s.startsWith('~')?s:'/remote/project/'+s)));
 });
+
+for(const width of [1280,393])test(`large HTML chat link opens an isolated snapshot at ${width}px`,async({page})=>{
+ const path=join(dir,'slides.html');
+ const html='<h1>Presentation</h1><script>document.body.remove()</script><button><img alt="Map" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="></button>'+' '.repeat(3*1024*1024);
+ writeFileSync(path,html);
+ await page.setViewportSize({width,height:852});
+ const {traffic,writes}=await fixture(page,{artifacts:true,chatProject:dir,expectedLinks:1,
+  contextMessages:[{id:'1',role:'assistant',text:'[**Open the updated presentation**](./slides.html)',timestamp:''}]});
+ await page.route('**/hosts/remote/file?*',route=>route.continue());
+ await page.locator('.chat-file-link').click();
+ const frame=page.frameLocator('#html-preview iframe');
+ await expect(frame.getByRole('heading',{name:'Presentation'})).toBeVisible();
+ await expect(frame.locator('script,button')).toHaveCount(0);
+ await expect(frame.getByAltText('Map')).toBeVisible();
+ await expect(page.locator('#markdown-modes')).toBeHidden();
+ await expect(page.locator('#save-file')).toBeDisabled();
+ await expect(page.locator('#editor-status')).toContainText('Read-only');
+ const url=await page.locator('#download-file').getAttribute('href');
+ expect(await (await page.request.get(new URL(url!,base).href)).text()).toBe(html);
+ writeFileSync(path,'<h1>Revised</h1>');
+ await page.locator('#reload-file').click();
+ await expect(frame.getByRole('heading',{name:'Revised'})).toBeVisible();
+ await expect(page.locator('#markdown-modes')).toBeVisible();
+ expect(traffic).toEqual([]);expect(writes).toEqual([]);
+});
+
+test('oversized HTML stops at the snapshot limit without creating an editor',async({page})=>{
+ const path=join(dir,'oversized.html');
+ writeFileSync(path,' '.repeat(8*1024*1024+1));
+ await fixture(page,{artifacts:true,chatProject:dir,expectedLinks:1,
+  contextMessages:[{id:'1',role:'assistant',text:'[Slides](./oversized.html)',timestamp:''}]});
+ await page.route('**/hosts/remote/file?*',route=>route.continue());
+ await page.locator('.chat-file-link').click();
+ await expect(page.locator('#browser-feedback')).toContainText('8 MiB');
+ await expect(page.locator('#html-preview iframe')).toHaveCount(0);
+ await expect(page.locator('#code-editor')).toBeHidden();
+});

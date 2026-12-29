@@ -155,6 +155,23 @@ function routingSource(item,items,context){
  }
  return[item,items];
 }
+// Keep the full viewBox. Fit the rounded raster dimensions, including fractional
+// text and route extents, rather than rounding a continuous area estimate.
+export function exportSize(bounds,scale,maxPixels){
+ const size=s=>({width:Math.ceil(bounds.w*s),height:Math.ceil(bounds.h*s)});
+ const fits=({width,height})=>width<=8192&&height<=8192&&width*height<=maxPixels;
+ const requested=size(scale);
+ if(!(requested.width>0&&requested.height>0&&Number.isFinite(requested.width+requested.height)))throw Error('Invalid drawing dimensions');
+ if(fits(requested))return{...requested,scale};
+ // Thousandths give a reproducible CLI suggestion and cover the full scene range.
+ let low=0,high=Math.ceil(scale*1000);
+ while(high-low>1){
+  const mid=Math.floor((low+high)/2);
+  if(fits(size(mid/1000)))low=mid;else high=mid;
+ }
+ if(!low)throw Error('Drawing cannot fit the export limits');
+ return{...size(low/1000),scale:low/1000,requested};
+}
 export function sceneSVG(generator,items,palette,bounds,scale,font,images={},boldFont,context=[]){
  const esc=value=>String(value).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;'}[c]));
  const b=bounds||drawingBounds(items,context);let content='';for(const s of drawingOrder(items)){const render=drawingGeometry(generator,...routingSource(s,items,context),palette);content+=`<g data-element-id="${esc(s.id)}">`;if(s.kind==='image'&&s.image&&/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(images[s.image.id]||''))content+=`<image x="${s.x}" y="${s.y}" width="${s.w}" height="${s.h}" preserveAspectRatio="none" href="${images[s.image.id]}"/>`;for(const p of render.paths)content+=`<path d="${esc(p.d)}" fill="${esc(p.fill)}" stroke="${esc(p.stroke)}" stroke-width="${p.strokeWidth}"${p.dash?` stroke-dasharray="${p.dash}"`:''}${p.round?' stroke-linecap="round" stroke-linejoin="round"':''}/>`;if(render.label){const l=render.label;content+=`<text font-family="Liberation Sans" font-size="${l.fontSize}" fill="${esc(l.fill)}" text-anchor="${l.anchor}"${l.bold?' font-weight="bold"':''}>`+l.lines.map((line,i)=>`<tspan x="${l.x}" y="${l.y+i*l.gap}">${esc(line)}</tspan>`).join('')+'</text>';}content+='</g>';}

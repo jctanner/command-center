@@ -8,6 +8,18 @@ Read [AGENTS.md](AGENTS.md) and the [work ledger](docs/work-ledger.md) before st
 - [Milestone 0001: maintainable project records](docs/milestones/0001-maintainable-project-records.md) — complete.
 
 ## Active work
+- [Task 0335: CC-256 whiteboard export](docs/tasks/done/0335-whiteboard-export.md) browser live, PNG verified, diagnostics staged for approved restart.
+- [Task 0334: Scheduled harness updates](docs/tasks/done/0334-harness-update.md) deployed, all seven paused jobs verified.
+- [Task 0333: Scheduled pi Node](docs/tasks/done/0333-scheduled-pi.md) deployed, seven paused schedules verified.
+- [Task 0332: Fleet pi Node](docs/tasks/done/0332-fleet-pi-node.md) seven workflows validated offline. Live run gated.
+- [Task 0331: CC-253 managed pi Node](docs/tasks/done/0331-pi-node.md) built and tested offline. Live run requires jtanner approval.
+- [Task 0330: Wake recovery](docs/tasks/done/0330-wake-recovery.md) deployed [bug 0081](docs/bugs/fixed/0081-wake-resume.md) fix.
+- [Task 0329: Presentation graphics](docs/tasks/done/0329-svg-diagnosis.md) diagnosed [bug 0080](docs/bugs/open/0080-svg-preview.md).
+- [Task 0328: Large HTML links](docs/tasks/done/0328-large-html.md) deployed [bug 0079](docs/bugs/fixed/0079-large-html.md) fix.
+- [Task 0327: Resumed Codex placeholder](docs/tasks/done/0327-placeholder.md) deployed, Seen verified.
+- [Task 0326: Preview input](docs/tasks/done/0326-preview-input.md) deployed [bug 0078](docs/bugs/fixed/0078-preview-input.md) fix. Requested restart verified. Old receipt blocked without replay.
+- [Task 0325: Trust before chat](docs/tasks/done/0325-trust-startup.md) deployed. [Bug 0076](docs/bugs/fixed/0076-trust-startup.md) and [bug 0077](docs/bugs/fixed/0077-reused-pane.md) fixed.
+- [Task 0324: Native first messages](docs/tasks/done/0324-first-messages.md) deployed and verified. [Bug 0075](docs/bugs/fixed/0075-first-messages.md).
 - [Task 0323: CC-244 Sealed smoke comparison](docs/tasks/blocked/0323-smoke.md) stopped at two-point Claude drop. No shortlist.
 - [Task 0322: CC-244 Web research probes](docs/tasks/done/0322-web-probes.md) public checks complete.
 - [Task 0321: CC-244 Coordinator evaluation design](docs/tasks/done/0321-coordinator-eval.md) [design and budget](docs/notes/2026-12-18-coordinator-eval.md) smoke scope approved.

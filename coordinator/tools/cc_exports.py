@@ -103,7 +103,9 @@ def run_export(client,args):
             write_file(directory,'intent.json',json.dumps({'board':args.board,'request':body},indent=2).encode());os.fsync(directory)
             print('Export UUID for recovery: '+export_id,file=sys.stderr)
             result=client.write('POST','whiteboards/'+args.board+'/export',body)
-            if result.get('id')!=export_id or result.get('state')!='ready':raise ReadError('Export did not complete: '+str(result.get('state'))+'. Check the retained UUID; no automatic retry')
+            if result.get('id')!=export_id or result.get('state')!='ready':
+                reason=result.get('error') if result.get('id')==export_id else None
+                raise ReadError('Export did not complete: '+str(reason or result.get('state'))+'. Check the retained UUID; no automatic retry')
         manifest,files=download(client,export_id,directory,list(FORMATS)if args.format=='all'else[args.format])
         return {'export':manifest,'directory':str(root/export_id),'files':{key:str(root/export_id/name)for key,name in files.items()}}
     finally:os.close(directory)
