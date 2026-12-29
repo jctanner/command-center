@@ -2,7 +2,9 @@
 
 A lightweight operator workspace for understanding existing agents and finding work overlap without interrupting them. It is separate from CC development in purpose; Claude still inherits applicable parent/global instructions and skills.
 
-From the repository root, start your installed Claude CLI normally:
+To resume Gordon in the current terminal, run `./coordinator/START.sh` from the repository root or `./START.sh` here. Use `--dry-run` to preview the session ID. The script selects the latest main conversation by message timestamp in this workspace under `CLAUDE_CONFIG_DIR` (default `~/.claude`). It stops if history is missing or tied. Check that Gordon is not already running before starting another process. This starts native Claude and leaves CC wake ownership unchanged.
+
+For a new session, start your installed Claude CLI from the repository root as follows.
 
 ```sh
 cd coordinator
