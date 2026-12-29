@@ -21,7 +21,16 @@ Card usage summaries show reported context use and capacity/percentage when know
 ACP brokers share the agent cards, filters, card metadata, notifications/read state and ticket context capture. Their badge identifies the protocol; selecting one opens broker-backed chat in the normal detail pane. Native launching/polling remains default. ACP launch preparation is internal to Start Claude (ACP). Prompts, permissions, cancellation and receipts use only the guarded broker path, never native terminal input. Explicit close is supported; busy-time queueing is capability-gated; Restart & update broker resumes the same verified Claude/Codex ACP conversation using current deployed broker code; unsupported resume paths fail closed. See [ACP broker](acp-broker.md).
 
 
-## Fresh Codex sessions before their first message
+## Fresh Claude and Codex sessions before their first message
+
+Folder trust may precede thread creation. During the decision CC clears any remembered history selection and hides the project picker. Once the prompt clears, CC follows verified session evidence. An unsupported Codex folder menu requires terminal review. Recognizing the heading alone never grants permission to answer.
+
+When the live process proves a session UUID before a transcript exists, conversation detail reports `association=process_pending`, `pending_native_session` and `pending_native_input_available`. The selector defaults to that new session even with a single historical candidate. Browsing an older log disables first-message sending. The original session UUID and reviewed screen are bound to the grant and outbox. A matching user record in the process-linked transcript confirms delivery. Codex detail still exposes the older Codex-specific fields.
+
+Claude uses the native registry with process start, pane and directory validation. The first send requires verified Ready activity and an empty editor. For the dimmed Try suggestion, CC checks both terminal styling and cursor position. Drafts and unrecognized layouts require terminal review.
+
+On Linux, manually started Codex can use a managed app server. CC checks the direct child PID and start time, the managed server command, the sole connected Unix socket peer via `ss`, both processes’ socket descriptors and a unique kernel writer lock. Shared connections, multiple writers or missing evidence leave this fallback unavailable. Explicit runtime registration retains priority.
+
 
 Native Codex may own a thread before its rollout is persisted. CC identifies that thread only through verified process/start evidence and a uniquely owned kernel writer lock or validated native runtime registration. It shows **New session**, with API activity still Unknown (`codex_pending`), rather than claiming Ready. Older project history is not that session. The current-session selector stays empty until native history exists; once the same thread materializes, CC follows it automatically, including after an accidentally selected old history. Explicit older-history browsing remains labelled and cannot send the fresh session's first message.
 

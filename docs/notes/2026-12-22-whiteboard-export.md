@@ -1,0 +1,3 @@
+# CC-256 handoff
+
+[Task 0335](../tasks/done/0335-whiteboard-export.md) browser fit is live. Backend release built and tested. AGENTS.md Shared Whiteboard requires separate approval for disruptive deployment, so no restart yet. After authorization use ./RESTART.sh, verify active renderer and health, then retire only the temporary copy at `target/release/command-center (deleted)` once the old service is gone. That copy currently preserves the running backend's ability to spawn workers after the release rebuild. Browser backup is in ignored .local/cc335-web-backup. Managed exports expire in 24 hours. Local files remain private in .local/coordinator-whiteboards/exports and .local/cc335-browser.png.

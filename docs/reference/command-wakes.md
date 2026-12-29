@@ -4,6 +4,8 @@ Open **Settings → Coordinator** or **Command → Wakes**. Both views manage th
 
 The Wakes button shows the pending count. Hover or open the panel for the status, watch coverage and last submitted wake. Selecting a chat in Command does not enable wake-ups or replay past answers. The panel also includes recent history, pause, resume and disable. Pause stops new dispatch and background observation. Decision answers and explicit reports can still accumulate. On resume the latest observed watched replies can also appear. A pause cannot recall submitted input. Review and acknowledge or explicitly dismiss displayed items before changing targets or disabling. Dismiss changes inbox state only. If the original process disappears, inspect any attempted delivery before dismissal.
 
+**Resume wakes** requires the original eligible coordinator. If it is unavailable, the panel shows pending items first. Review them before using **Dismiss displayed items**, which marks them reviewed without another wake. When the inbox is empty, select the current **Designated coordinator**, check worker coverage and choose **Update and enable**. A replacement is never selected automatically.
+
 ## Worker coverage
 
 **Watch all agents** includes every process-linked worker CC discovers across configured hosts, including launches, restarts and resumes. It excludes coordinator cards and the designated process even if renamed. The watch policy has no global worker count limit in this mode. Queue discovery remains bounded by host and time (up to 256 native panes and 64 ACP observations per machine). An unavailable machine, incomplete scan or missing process proof can delay or interrupt coverage. The inbox still batches at most 32 events per notice.
