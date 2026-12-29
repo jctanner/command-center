@@ -1,3 +1,4 @@
+import { preferredServer } from './machines';
 import {ContainerConfigEditor,defaultContainerConfig,describeContainerReview,type ContainerProfile} from './container-config';
 export type LaunchedAgent = { acp?:{broker:string;instance:string;endpoint:string}; host: string; connection_revision: string; launch_id: string; session: string; window: string; pane: string; project: string; provider: string; session_name: string; running: boolean; exited: boolean; context: string; found: boolean };
 type Host = { id: string; name: string; connection_revision: string };
@@ -109,6 +110,7 @@ export class AgentLauncher {
     try {
       this.hosts = await request<Host[]>('/api/v1/hosts');
       this.machine.replaceChildren(...this.hosts.map(h => { const o = element('option', h.name); o.value = h.id; return o; }));
+      if (!preferredHost && this.hosts.length) preferredHost = preferredServer(this.hosts[0].id);
       if (preferredHost && this.hosts.some(h => h.id === preferredHost)) this.machine.value = preferredHost;
       if (!this.hosts.length) throw new Error('Add a machine in Settings first.');
       if(returning&&this.projects&&this.host()?.id===returning.id&&this.host()?.connection_revision===returning.connection_revision){this.feedback.textContent='Choose a profile, then review its container settings.';this.update();await this.loadContainerProfiles();return;}

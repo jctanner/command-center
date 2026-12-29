@@ -279,8 +279,8 @@
         "tags": [
           "Discovery"
         ],
-        "summary": "Discover configured machines",
-        "description": "No SSH keys/config paths. Connection revisions are opaque.",
+        "summary": "Discover configured machines and their live tmux endpoints",
+        "description": "Includes asynchronously discovered tmux endpoints. Use each endpoint id and connection_revision together. Cold discovery may require a refresh. No SSH keys or configuration paths.",
         "responses": {
           "200": {
             "description": "Success",
@@ -9042,6 +9042,14 @@
           },
           "name": {
             "type": "string"
+          },
+          "tmux_parent": {
+            "type": "string",
+            "description": "Configured host ID for a discovered endpoint. Use the endpoint's own ID for all agent and terminal operations."
+          },
+          "tmux_server": {
+            "type": "string",
+            "description": "Named server label for display only."
           },
           "remote": {
             "type": "boolean"

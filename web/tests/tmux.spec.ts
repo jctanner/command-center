@@ -155,7 +155,7 @@ test('manage machines live across browsers without reconnecting unaffected termi
   const dialog = page.locator('#machine-dialog');
   await dialog.getByLabel('Display name', { exact: true }).fill('Renamed machine');
   await dialog.getByRole('button', { name: 'Save machine', exact: true }).click();
-  await expect(dialog.getByRole('status')).toHaveText('Saved. Changes are live.');
+  await expect(dialog.locator('#machine-feedback')).toHaveText('Saved. Changes are live.');
   await expect(dialog.locator('#machine-list').getByRole('button', { name: 'Renamed machine', exact: true })).toBeVisible();
   await expect(peer.locator('#machines').getByRole('button', { name: 'Renamed machine', exact: true })).toBeVisible();
   expect(readFileSync(configFile, 'utf8')).toContain('name = "Renamed machine"');
@@ -166,9 +166,9 @@ test('manage machines live across browsers without reconnecting unaffected termi
   await dialog.getByText('Advanced settings', { exact: true }).click();
   await dialog.getByLabel('tmux socket path', { exact: true }).fill(socket);
   await dialog.getByRole('button', { name: 'Test connection', exact: true }).click();
-  await expect(dialog.getByRole('status')).toContainText('Connected · tmux');
+  await expect(dialog.locator('#machine-feedback')).toContainText('Connected · tmux');
   await dialog.getByRole('button', { name: 'Save machine', exact: true }).click();
-  await expect(dialog.getByRole('status')).toHaveText('Saved. Changes are live.');
+  await expect(dialog.locator('#machine-feedback')).toHaveText('Saved. Changes are live.');
   await expect(peer.locator('#machines').getByRole('button', { name: 'Extra local', exact: true })).toBeVisible();
   expect(connections).toBe(0); expect(peerConnections).toBe(0);
   // Only clients of an edited endpoint reconnect; a different machine stays live.
@@ -182,7 +182,7 @@ test('manage machines live across browsers without reconnecting unaffected termi
   const alternateSocket = join(dir, 'tmux-alias.sock'); symlinkSync(socket, alternateSocket);
   await dialog.getByLabel('tmux socket path', { exact: true }).fill(alternateSocket);
   await dialog.getByRole('button', { name: 'Save machine', exact: true }).click();
-  await expect(dialog.getByRole('status')).toHaveText('Saved. Changes are live.');
+  await expect(dialog.locator('#machine-feedback')).toHaveText('Saved. Changes are live.');
   await expect(page.locator('#connection')).toHaveText('Connected');
   await expect(peer.locator('#connection')).toHaveText('Attached');
   expect(connections).toBe(0); expect(peerConnections).toBe(1); expect(unrelatedConnections).toBe(0);
@@ -207,9 +207,9 @@ test('manage machines live across browsers without reconnecting unaffected termi
   await peerDialog.getByLabel('Display name', { exact: true }).fill('Stale draft');
   await dialog.getByLabel('Display name', { exact: true }).fill('Newest alias');
   await dialog.getByRole('button', { name: 'Save machine', exact: true }).click();
-  await expect(dialog.getByRole('status')).toHaveText('Saved. Changes are live.');
+  await expect(dialog.locator('#machine-feedback')).toHaveText('Saved. Changes are live.');
   await peerDialog.getByRole('button', { name: 'Save machine', exact: true }).click();
-  await expect(peerDialog.getByRole('status')).toContainText('changed in another browser');
+  await expect(peerDialog.locator('#machine-feedback')).toContainText('changed in another browser');
   await expect(peerDialog.getByLabel('Display name', { exact: true })).toHaveValue('Stale draft');
   expect(readFileSync(configFile, 'utf8')).toContain('Newest alias');
   peer.once('dialog', d => d.accept());
@@ -230,7 +230,7 @@ test('manage machines live across browsers without reconnecting unaffected termi
   await dialog.locator('#confirm-remove').click();
   await expect(dialog.locator('#save-machine')).toBeEnabled();
   await expect(peer.locator('#empty')).toContainText('Add a machine');
-  await expect(dialog.getByRole('status')).toHaveText('Machine removed. Its tmux sessions are still running.');
+  await expect(dialog.locator('#machine-feedback')).toHaveText('Machine removed. Its tmux sessions are still running.');
   expect(readFileSync(configFile, 'utf8')).toContain('hosts = []');
   await dialog.getByRole('button', { name: 'Done editing machines', exact: true }).click();
   await page.getByRole('button', { name: 'Settings', exact: true }).click();

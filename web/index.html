@@ -15,7 +15,9 @@
         <label id="ssh-destination-label">SSH destination<input id="machine-ssh" name="ssh" maxlength="255" autocomplete="off" placeholder="user@hostname or SSH alias"></label>
         <label id="ssh-jump-label">Jump host (optional)<input id="machine-ssh-jump" maxlength="255" autocomplete="off" list="ssh-jump-options" placeholder="e.g. user@100.64.0.20"><datalist id="ssh-jump-options"></datalist></label>
         <details><summary>Advanced settings</summary>
-          <label>tmux socket path<input id="machine-socket" name="socket" maxlength="4096" autocomplete="off" placeholder="Default socket"></label>
+          <label>tmux socket path<input id="machine-socket" name="socket" maxlength="4096" autocomplete="off" placeholder="Automatic discovery (leave blank)"></label>
+          <small>Leave blank to discover tmux servers. A path limits this machine to one socket.</small>
+          <label id="machine-server-label" hidden>Default server for new sessions (this browser)<select id="machine-server"></select></label>
           <label id="ssh-config-label">SSH config file<input id="machine-ssh-config" name="ssh_config" maxlength="4096" autocomplete="off" placeholder="Default OpenSSH configuration"></label>
         </details>
       </fieldset>

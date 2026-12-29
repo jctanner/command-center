@@ -454,7 +454,8 @@ pub(crate) async fn pin(
     HostPath(id): HostPath<String>,
     Json(pin): Json<Pin>,
 ) -> Result<Json<machines::Settings>, ApiError> {
-    let mut host = state.registry.get(&id).await?.config.clone();
+    let parent = state.registry.parent_id(&id).await;
+    let mut host = state.registry.get(&parent).await?.config.clone();
     let python_venv = pin
         .python_venv
         .map(|v| if v.is_empty() { None } else { Some(v) })

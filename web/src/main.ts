@@ -16,7 +16,7 @@ import './style.css';
 import { compactClient, compactViewport } from './layout';
 import { AttentionQueue, type QueueTarget } from './queue';
 import { createTerminal, type TerminalView } from './terminal';
-import { initMachines, type Host } from './machines';
+import { initMachines, preferredServer, type Host } from './machines';
 import type { FileWorkspace, FileContext } from './files';
 
 initializeThemes();
@@ -76,10 +76,11 @@ const attention = new AttentionQueue(openTicketTerminal,async target=>{
   navigateWorkspace('files');await ensureFiles('workspace');
   if(currentWorkspace()!=='files')return;
   if(!current()||!files){notice('Machine changed or Files is unavailable. Refresh before opening this file.');return;}
-  try{await files.openDocument(target.host,target.path,target.connection);}catch(error){notice(String(error));}
+  const machine=hosts.find(h=>h.id===parentId(target.host))!;
+  try{await files.openDocument(machine.id,target.path,machine.connection_revision);}catch(error){notice(String(error));}
 },host=>{if(!settingsWorkspace.newContainerProfile(host))return false;navigateWorkspace('settings');return currentWorkspace()==='settings';});
 initKeyboardShortcuts(attention);
-const board = new TicketBoard(openTicketTerminal,async(host,path)=>{el('toggle-files').click();await ensureFiles('workspace');files?.openLocation(host,path);},async target=>{el('show-queue').click();await attention.openTarget(target);});
+const board = new TicketBoard(openTicketTerminal,async(host,path)=>{el('toggle-files').click();await ensureFiles('workspace');files?.openLocation(parentId(host),path);},async target=>{el('show-queue').click();await attention.openTarget(target);});
 const needsYou=new NeedsYou(async target=>{navigateWorkspace('queue');if(currentWorkspace()==='queue')await attention.openTarget(target);},async id=>{navigateWorkspace('board');if(currentWorkspace()==='board')await board.open(id);});
 for(const id of ['agents-needs-you','tickets-needs-you']){const button=el<HTMLButtonElement>(id);button.onclick=()=>needsYou.open(button);}
 el('ticket-from-terminal').onclick=()=>{const w=currentWindow(),pane=w?.panes.find(p=>p.active),session=sessions.find(s=>s.id===selection().session);void board.create({host:hostId,session:session?.id||'',session_name:session?.name||'',window:w?.id||'',window_number:w?.index,window_name:w?.name||'',pane:pane?.id||'',path:pane?.cwd||''});};
@@ -117,10 +118,19 @@ const nameLabel = document.createElement('label'); nameLabel.textContent = 'Name
 const directoryLabel = document.createElement('label'); directoryLabel.textContent = 'Directory (optional)'; managementDirectory.placeholder = 'Home directory'; managementDirectory.setAttribute('aria-label', 'Session directory'); directoryLabel.append(managementDirectory);
 managementFeedback.setAttribute('role', 'status'); managementSubmit.type = 'submit'; managementSubmit.className = 'primary'; managementCancel.type = 'button'; managementCheck.type = 'button';
 const managementActions = document.createElement('div'); managementActions.className = 'tmux-management-actions'; managementActions.append(managementSubmit, managementCheck, managementCancel);
-managementForm.append(nameLabel, directoryLabel, managementFeedback, managementActions); managementDialog.append(managementTitle, managementContext, managementForm); document.body.append(managementDialog);
+const serverLabel = document.createElement('label'), destination = document.createElement('select');
+serverLabel.textContent = 'Server'; serverLabel.append(destination);
+destination.onchange = () => {
+  const target = hosts.find(h => h.id === destination.value);
+  if (!target || managementBusy) return;
+  managementTarget = {host:target.id, connection:target.connection_revision};
+  managementContext.textContent = target.name;
+};
+managementForm.append(serverLabel, nameLabel, directoryLabel, managementFeedback, managementActions); managementDialog.append(managementTitle, managementContext, managementForm); document.body.append(managementDialog);
 managementDialog.addEventListener('cancel', event => { if (managementBusy) event.preventDefault(); });
 function openManagement(target: ManagementTarget) {
   if (compactClient() || managementBusy) return;
+  serverLabel.hidden = true; destination.disabled = false;
   managementTarget = target; menu.hidden = true;
   const creation = target.creation, renumber = target.index !== undefined, rename = !!target.window && !creation;
   managementTitle.textContent = creation ? creation === 'window' ? 'New tmux window' : creation === 'right' ? 'Split pane right' : 'Split pane below' : renumber ? 'Renumber tmux window' : rename ? 'Rename tmux window' : 'New tmux session';
@@ -139,12 +149,18 @@ function openManagement(target: ManagementTarget) {
   managementCheck.hidden = true; managementFeedback.textContent = ''; managementDialog.showModal(); if (nameLabel.hidden) managementDirectory.focus(); else { managementName.focus(); if (!renumber) managementName.select(); }
 }
 function newSession() {
-  const host = hosts.find(h => h.id === hostId); if (host) openManagement({ host: host.id, connection: host.connection_revision });
+  const servers = family(hostId);
+  const host = servers.find(h => h.id === preferredServer(parentId(hostId))) ?? servers[0];
+  if (!host) return;
+  openManagement({ host: host.id, connection: host.connection_revision });
+  destination.replaceChildren(...servers.map(h => new Option(h.tmux_server ?? 'default', h.id)));
+  destination.value = host.id;
+  serverLabel.hidden = servers.length < 2;
 }
 managementForm.onsubmit = async event => {
   event.preventDefault(); const target = managementTarget; if (!target || managementBusy || managementSubmit.disabled) return;
   const name = managementName.value, creation = target.creation, renumber = target.index !== undefined, rename = !!target.window && !creation;
-  managementBusy = true; managementSubmit.disabled = true; managementCancel.disabled = true; managementName.disabled = true; managementDirectory.disabled = true;
+  destination.disabled = true; managementBusy = true; managementSubmit.disabled = true; managementCancel.disabled = true; managementName.disabled = true; managementDirectory.disabled = true;
   managementFeedback.textContent = creation ? 'Creating…' : renumber ? 'Renumbering…' : rename ? 'Renaming…' : 'Creating session…';
   let uncertain = true;
   try {
@@ -152,6 +168,11 @@ managementForm.onsubmit = async event => {
     const data = await response.json(); uncertain = response.status >= 500;
     if (!response.ok) throw new Error(data.error || 'Tmux operation failed');
     uncertain = false; managementDialog.close();
+    if (!creation && !rename && hostId !== target.host && family(hostId).some(h => h.id === target.host && h.connection_revision === target.connection)) {
+      (selections[target.host] ??= {windows:{}}).session = data.session;
+      selections[target.host].windows[data.session] = data.window;
+      chooseHost(target.host); return;
+    }
     if (hostId === target.host && hosts.find(h => h.id === hostId)?.connection_revision === target.connection) {
       if (!creation && !rename) { selection().session = data.session; selection().windows[data.session] = data.window; remember(); closeTerminal(); }
       await refresh();
@@ -164,7 +185,7 @@ managementForm.onsubmit = async event => {
     managementFeedback.textContent = `${String(error)}${uncertain ? ' Check sessions before trying again; the operation may have completed.' : ''}`;
     managementCheck.hidden = false;
   } finally {
-    managementBusy = false; managementSubmit.disabled = uncertain; managementCancel.disabled = false; managementName.disabled = false; managementDirectory.disabled = false;
+    managementBusy = false; destination.disabled = false; managementSubmit.disabled = uncertain; managementCancel.disabled = false; managementName.disabled = false; managementDirectory.disabled = false;
   }
 };
 el('new-session').onclick = newSession;
@@ -211,20 +232,42 @@ function currentWindow(): Window | undefined {
   const selected=selection(), id=selected.windows[selected.session ?? ''];
   return viewer?.windows.find(w => w.id === id) ?? sessions.find(s => s.id === selected.session)?.windows.find(w => w.id === id);
 }
+// Session IDs are server-local. Never resolve a window or pane against a
+// sibling's inventory, even when every native ID is identical.
+const otherSessions = new Map<string, Session[]>();
+const lastServer = new Map<string, string>();
+function parentId(id: string) { return hosts.find(h => h.id === id)?.tmux_parent ?? id; }
+function family(id: string) {
+  const parent = parentId(id);
+  return hosts.filter(h => h.id === parent || h.tmux_parent === parent);
+}
+function sessionChoices() {
+  return family(hostId).flatMap(host => (host.id === hostId ? sessions : otherSessions.get(host.id) ?? [])
+    .map(session => ({host, session})));
+}
 function renderMachines() {
-  machineNav.replaceChildren(...hosts.map(h => {
-    const b = button(h.name, () => chooseHost(h.id), h.id === hostId ? 'tab active' : 'tab');
+  machineNav.replaceChildren(...hosts.filter(h => !h.tmux_parent).map(h => {
+    const active = h.id === parentId(hostId);
+    const b = button(h.name, () => { if (!active) chooseHost(family(h.id).find(s => s.id === lastServer.get(h.id))?.id ?? h.id); }, active ? 'tab active' : 'tab');
     const dot = document.createElement('span'); dot.className = 'dot'; b.prepend(dot);
-    b.setAttribute('aria-current', String(h.id === hostId)); b.title = h.remote ? 'SSH host' : 'Local host'; return b;
+    b.setAttribute('aria-current', String(active)); b.title = h.remote ? 'SSH host' : 'Local host'; return b;
   }));
 }
 function render() {
-  const signature = JSON.stringify([hostId, sessions, viewer, selection()]);
+  const choices = sessionChoices();
+  const signature = JSON.stringify([hostId, sessions, viewer, selection(), choices.map(({host,session})=>[host.id,session.id,session.name])]);
   if (signature === lastRender) return;
   lastRender = signature;
-  sessionSelect.replaceChildren(...sessions.map(s => { const option = document.createElement('option'); option.value = s.id; option.textContent = s.name; return option; }));
+  const qualify = new Set(choices.map(({host}) => host.id)).size > 1;
+  sessionSelect.replaceChildren(...choices.map(({host, session}) => {
+    const label = qualify ? (host.tmux_server ?? 'default') + ' / ' + session.name : session.name;
+    const option = new Option(label, host.id === hostId ? session.id : host.id + '/' + session.id);
+    option.dataset.endpoint = host.id;
+    option.dataset.session = session.id;
+    return option;
+  }));
   sessionSelect.value = selection().session ?? '';
-  sessionSelect.disabled = sessions.length === 0;
+  sessionSelect.disabled = !choices.length;
   el<HTMLButtonElement>('new-session').disabled = !hosts.some(h => h.id === hostId);
   const selected = sessions.find(s => s.id === selection().session);
   const windows = viewer?.windows ?? selected?.windows ?? [];
@@ -274,7 +317,7 @@ function connect() {
     const window = viewer.windows.find(w => w.active), pane = window?.panes.find(p => p.active);
     return window && pane ? `${generation}/${inputTargetEpoch}/${hostId}/${session}/${window.id}/${pane.id}` : undefined;
   }, notice);
-  const query = new URLSearchParams({ session, window: windowId, cols: String(terminal.cols), rows: String(terminal.rows) });
+  const query = new URLSearchParams({ connection_revision: hosts.find(h => h.id === hostId)!.connection_revision, session, window: windowId, cols: String(terminal.cols), rows: String(terminal.rows) });
   if (!terminalAvailable()) { closeTerminal(); return; }
   const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/v1/hosts/${encodeURIComponent(hostId)}/terminal?${query}`);
   socket = ws; ws.binaryType = 'arraybuffer';
@@ -333,20 +376,39 @@ function chooseWindow(id: string) {
   if (socket?.readyState === WebSocket.OPEN) { status('Switching window', 'pending'); send({ type: 'select_window', window: id }); } else connect();
   render(); terminal?.focus();
 }
+const loadingServers = new Set<string>();
+function offerSibling() {
+  if (sessions.length || terminal || !terminalAvailable()) return;
+  const choice = sessionChoices()[0];
+  if (choice && choice.host.id !== hostId) chooseHost(choice.host.id);
+}
+async function refreshSibling(peer: Host) {
+  if (loadingServers.has(peer.id)) return;
+  loadingServers.add(peer.id);
+  try {
+    const inventory = await api<{sessions:Session[]}>(`/hosts/${encodeURIComponent(peer.id)}/inventory`);
+    if (peer.id === hostId || !family(hostId).some(h => h.id === peer.id && h.connection_revision === peer.connection_revision)) return;
+    otherSessions.set(peer.id, inventory.sessions);
+    render();
+    if (otherSessions.has(hostId)) offerSibling();
+  } catch { if (peer.id !== hostId) { otherSessions.delete(peer.id); render(); } }
+  finally { loadingServers.delete(peer.id); }
+}
 async function refresh() {
   const host = hostId, connection = hosts.find(h => h.id === host)?.connection_revision, refreshGeneration = generation;
   if (!host) return;
   if (compactClient() && (queueVisible || slackVisible || emailVisible || jiraVisible || boardVisible || whiteboardVisible || commandVisible || memoryVisible || schedulesVisible || fileWorkspaceVisible || !drawerVisible)) { status('Connected', 'online'); return; }
   try {
+    for (const peer of family(host)) if (peer.id !== host) void refreshSibling(peer);
     const inventory = await api<{ sessions: Session[] }>(`/hosts/${encodeURIComponent(host)}/inventory`);
     if (host !== hostId || refreshGeneration !== generation || connection !== hosts.find(h => h.id === hostId)?.connection_revision || stopped) return;
     clearConnectionNotice();
-    sessions = inventory.sessions;
+    sessions = inventory.sessions; otherSessions.set(host, sessions);
     const selected = selection();
     let session = sessions.find(s => s.id === selected.session);
     if (!session) { session = sessions[0]; selected.session = session?.id; }
     if (!session || session.windows.length === 0) {
-      closeTerminal(); status(compactClient() ? 'Connected' : 'No sessions', compactClient() ? 'online' : ''); message('No tmux sessions on this machine.'); empty.append(button('New session', newSession, 'primary')); render(); return;
+      closeTerminal(); status(compactClient() ? 'Connected' : 'No sessions', compactClient() ? 'online' : ''); message('No tmux sessions on this machine.'); empty.append(button('New session', newSession, 'primary')); render(); offerSibling(); return;
     }
     if (!session.windows.some(w => w.id === selected.windows[session.id])) selected.windows[session.id] = session.windows.find(w => w.active)?.id ?? session.windows[0].id;
     remember(); render();
@@ -354,16 +416,26 @@ async function refresh() {
     if (terminalAvailable() && (activeConnection !== `${host}/${session.id}` || !socket || socket.readyState >= WebSocket.CLOSING)) connect();
   } catch (error) {
     if (host !== hostId || refreshGeneration !== generation || connection !== hosts.find(h => h.id === hostId)?.connection_revision || stopped) return;
+    if (!terminal && !sessions.length) {
+      otherSessions.set(host, []); offerSibling();
+      if (hostId !== host) return;
+    }
     if (!terminal || socket?.readyState !== WebSocket.OPEN) { status('Machine unavailable · retrying', 'pending'); if(!terminal)message('This machine is unavailable. Retrying automatically…'); }
   }
 }
 function chooseHost(id: string) {
   if (id === hostId) return;
-  closeTerminal(); hostId = id; sessions = []; retry = 0; remember(); renderMachines(); render();
+  if (id) lastServer.set(parentId(id), id);
+  closeTerminal(); otherSessions.delete(id); hostId = id; sessions = []; retry = 0; remember(); renderMachines(); render();
   if (!id) { status('No machines'); message('Add a machine in Settings > Machines.'); notice(''); return; }
   status('Discovering', 'pending'); message('Discovering tmux sessions…'); notice(''); void refresh();
 }
 sessionSelect.onchange = () => {
+  const option = sessionSelect.selectedOptions[0]?.dataset;
+  if (option?.endpoint && option.session && option.endpoint !== hostId) {
+    (selections[option.endpoint] ??= { windows: {} }).session = option.session;
+    chooseHost(option.endpoint); return;
+  }
   selection().session = sessionSelect.value; remember(); closeTerminal(); retry = 0; render(); void refresh();
 };
 el('reconnect').onclick = () => { retry = 0; connect(); void refresh(); };
@@ -402,17 +474,21 @@ function paneMenu(event: MouseEvent | KeyboardEvent, w: Window, pane: Pane) {
 document.addEventListener('pointerdown', event => { if (!menu.contains(event.target as Node)) menu.hidden = true; });
 document.addEventListener('keydown', event => { if (event.key === 'Escape') menu.hidden = true; });
 function applyHosts(next: Host[]) {
+  machineSettings.setRoutes(next);
+  for (const h of hosts) if (!next.some(n=>n.id===h.id && n.connection_revision===h.connection_revision)) otherSessions.delete(h.id);
   const before = hosts.find(h => h.id === hostId);
-  if (JSON.stringify(hosts) === JSON.stringify(next)) { files?.setHosts(next); slack.setHosts(next); email.setHosts(next);jira.setHosts(next);board.setHosts(next); return; }
-  hosts = next; slack.setHosts(next); email.setHosts(next);jira.setHosts(next);board.setHosts(next);
-  files?.setHosts(hosts);
+  const machines = next.filter(h => !h.tmux_parent);
+  slack.setHosts(machines); email.setHosts(machines); jira.setHosts(machines);
+  board.setHosts(next); files?.setHosts(machines);
+  if (JSON.stringify(hosts) === JSON.stringify(next)) return;
+  hosts = next;
   const after = hosts.find(h => h.id === hostId);
   if (!after) {
-    if (hostId || hosts.length) chooseHost(hosts[0]?.id ?? '');
+    if (hostId || hosts.length) chooseHost(hosts.find(h => h.id === before?.tmux_parent)?.id ?? hosts[0]?.id ?? '');
     else { renderMachines(); status('No machines'); message('Add a machine in Settings > Machines.'); }
   } else if (before && before.connection_revision !== after.connection_revision) {
     closeTerminal(); sessions = []; retry = 0; renderMachines(); render(); void refresh();
-  } else { renderMachines(); }
+  } else { renderMachines(); render(); void refresh(); }
 }
 function subscribeHosts() {
   hostEvents?.close();
@@ -421,7 +497,7 @@ function subscribeHosts() {
 }
 function fileContext(): FileContext {
   const window = currentWindow();
-  return { host: hostId, cwd: window?.panes.find(p => p.active)?.cwd, folders: window?.panes.filter(p => p.cwd).map(p => ({ pane: p.id, path: p.cwd })) || [] };
+  return { host: parentId(hostId), cwd: window?.panes.find(p => p.active)?.cwd, folders: window?.panes.filter(p => p.cwd).map(p => ({ pane: p.id, path: p.cwd })) || [] };
 }
 function showQueue(visible: boolean) {
   if(visible){settingsVisible=false;settingsWorkspace.setVisible(false);slackVisible=false;slack.setVisible(false);emailVisible=false;email.setVisible(false);jiraVisible=false;jira.setVisible(false);boardVisible=false;board.setVisible(false);whiteboardVisible=false;commandVisible=false;memoryVisible=false;schedulesVisible=false;fileWorkspaceVisible=false;}
@@ -443,7 +519,7 @@ function showQueue(visible: boolean) {
 async function ensureFiles(mode:'workspace'|'context'){
   if(!hostsReady)return;
   const navigation=++fileNavigation;if(files)return;
-  if(!files){filesLoading??=import('./files').then(module=>{files=new module.FileWorkspace(hosts,fileContext());}).catch(error=>{el('files-pane').textContent=String(error);}).finally(()=>{filesLoading=undefined;});await filesLoading;}
+  if(!files){filesLoading??=import('./files').then(module=>{files=new module.FileWorkspace(hosts.filter(h => !h.tmux_parent),fileContext());}).catch(error=>{el('files-pane').textContent=String(error);}).finally(()=>{filesLoading=undefined;});await filesLoading;}
   const workspace=files as FileWorkspace|undefined;
   if(navigation!==fileNavigation||!workspace||settingsVisible||queueVisible||slackVisible||emailVisible||jiraVisible||boardVisible||whiteboardVisible||commandVisible||memoryVisible||schedulesVisible||mode!==(fileWorkspaceVisible?'workspace':'context')||!fileWorkspaceVisible&&!drawerVisible)return;
   workspace.setMode(mode,fileContext(),mode==='context');workspace.setVisible(true);

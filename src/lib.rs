@@ -431,6 +431,7 @@ async fn same_host(
     response
 }
 async fn hosts(State(state): State<Arc<AppState>>) -> Json<Vec<machines::Summary>> {
+    machines::discover(&state);
     Json(state.registry.list().await.hosts)
 }
 async fn host_settings(State(state): State<Arc<AppState>>) -> Json<machines::Settings> {
@@ -537,6 +538,7 @@ async fn inventory(
     Path(id): Path<String>,
 ) -> Result<Json<tmux::Inventory>, ApiError> {
     let host = state.registry.get(&id).await?;
+    machines::discover(&state);
     let mut cache = host.inventory.lock().await;
     if let Some((at, inventory)) = &*cache
         && at.elapsed().as_secs_f32() < 1.5
@@ -551,6 +553,7 @@ async fn inventory(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct TerminalQuery {
+    connection_revision: Option<String>,
     session: String,
     window: String,
     cols: Option<u16>,
@@ -577,7 +580,17 @@ async fn terminal(
             "invalid tmux target".into(),
         ));
     }
-    let host = state.registry.get(&id).await?.transport.clone();
+    let machine = state.registry.get(&id).await?;
+    if query
+        .connection_revision
+        .is_some_and(|r| r != machine.connection_revision)
+    {
+        return Err(ApiError(
+            StatusCode::CONFLICT,
+            "Tmux endpoint changed".into(),
+        ));
+    }
+    let host = machine.transport.clone();
     let slot = state
         .terminal_slots
         .clone()

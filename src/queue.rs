@@ -315,6 +315,7 @@ pub(crate) async fn snapshot(State(state): State<Arc<AppState>>) -> Json<Snapsho
         .map(|(_, _, snapshot)| snapshot.hosts.clone())
         .unwrap_or_default();
     let epoch = state.queue.epoch.load(Ordering::Relaxed);
+    crate::machines::discover(&state);
     let hosts = state.registry.list().await.hosts;
     let tickets = {
         let mut cached = state.queue.tickets.lock().await;
@@ -346,12 +347,14 @@ pub(crate) async fn snapshot(State(state): State<Arc<AppState>>) -> Json<Snapsho
                 let machine = state.registry.get(&host.id).await.map_err(|e| anyhow::anyhow!(e.1))?;
                 let inventory = tmux::inventory(&machine.transport).await?;
                 present=Some(inventory.sessions.iter().flat_map(|s|s.windows.iter().flat_map(move|w|w.panes.iter().map(move|p|(s.id.clone(),w.id.clone(),p.id.clone())))).collect::<HashSet<PaneTarget>>());
+                if inventory.sessions.is_empty() {return Ok::<(),anyhow::Error>(())}
                 // One bounded process-discovery RPC per host, not per shell pane.
                 // Keep the cheap tmux-name fallback for hosts without /proc support.
                 let mut acp_panes=HashSet::new();
                 if let Ok(value)=machine.transport.acp_request(json!({"action":"inventory"})).await {
                     result.limited|=value["ok"]["limited"]==true;
                     if let Some(agents)=value["ok"]["agents"].as_array(){for agent in agents.iter().take(64){
+                        if agent["state"]=="unavailable" {continue}
                         let target=&agent["target"];
                         let Some((session,window,pane))=inventory.sessions.iter().find_map(|s|s.windows.iter().find_map(|w|w.panes.iter().find(|p|target["session"]==s.id&&target["window"]==w.id&&target["pane"]==p.id).map(|p|(s,w,p)))) else {continue};
                         let Ok(observed)=crate::acp::enrich(&state,&machine.config,agent).await else{result.limited=true;continue};

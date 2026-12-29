@@ -1,4 +1,7 @@
-export type Host = { id: string; name: string; remote: boolean; connection_revision: string };
+export type Host = { tmux_parent?: string; tmux_server?: string; id: string; name: string; remote: boolean; connection_revision: string };
+export function preferredServer(host: string) {
+  try { return localStorage.getItem('cc.tmux.default.' + host) || host; } catch { return host; }
+}
 type Draft = { name: string; ssh: string | null; socket: string | null; ssh_config: string | null; ssh_jump: string | null };
 type ConfiguredHost = Draft & { id: string };
 type Settings = { revision: string; hosts: ConfiguredHost[] };
@@ -21,6 +24,22 @@ export function initMachines(onChange: (hosts: Host[]) => void, onClose:()=>void
   const name = el<HTMLInputElement>('machine-name'), kind = el<HTMLSelectElement>('machine-kind'), ssh = el<HTMLInputElement>('machine-ssh');
   const jump = el<HTMLInputElement>('machine-ssh-jump');
   const socket = el<HTMLInputElement>('machine-socket'), sshConfig = el<HTMLInputElement>('machine-ssh-config');
+  const server = el<HTMLSelectElement>('machine-server');
+  let routes: Host[] = [];
+  function showServers() {
+    const choices = routes.filter(h => h.tmux_parent === selected);
+    el('machine-server-label').hidden = !selected || !!socket.value.trim() || !choices.length;
+    if (!selected) return;
+    server.replaceChildren(new Option('default', selected), ...choices.map(h => new Option(h.tmux_server, h.id)));
+    server.value = preferredServer(selected);
+    if (!server.value) server.value = selected;
+  }
+  server.onchange = () => {
+    if (!selected) return;
+    try { localStorage.setItem('cc.tmux.default.' + selected, server.value); say('Browser preference saved.'); }
+    catch { say('Browser storage unavailable.', 'error'); }
+  };
+  socket.addEventListener('input', showServers);
   const feedback = el('machine-feedback'), reload = el('reload-machines');
   let settings: Settings = { revision: '', hosts: [] }, selected: string | undefined, dirty = false, busy = false, operation = 0, savedDraft = '';
   const bridgePanel=el('machine-pi-bridge'), bridgeFeedback=el('pi-bridge-feedback'), inspectBridge=el<HTMLButtonElement>('inspect-pi-bridge'), installBridge=el<HTMLButtonElement>('install-pi-bridge');
@@ -82,7 +101,7 @@ export function initMachines(onChange: (hosts: Host[]) => void, onClose:()=>void
   function fill(host?: ConfiguredHost) {
     operation++; selected = host?.id; dirty = false;
     name.value = host?.name ?? ''; kind.value = host?.ssh ? 'ssh' : 'local'; ssh.value = host?.ssh ?? ''; jump.value = host?.ssh_jump ?? '';
-    socket.value = host?.socket ?? ''; sshConfig.value = host?.ssh_config ?? ''; showConnection(); savedDraft = JSON.stringify(draft());
+    socket.value = host?.socket ?? ''; showServers(); sshConfig.value = host?.ssh_config ?? ''; showConnection(); savedDraft = JSON.stringify(draft());
     el('remove-machine').hidden = !host; el('remove-confirm').hidden = true; reload.hidden = true; resetBridge(); say(); list(); name.focus();
   }
   function draft(): Draft {
@@ -144,5 +163,5 @@ export function initMachines(onChange: (hosts: Host[]) => void, onClose:()=>void
       fill(settings.hosts[0]); say('Machine removed. Its tmux sessions are still running.', 'success'); await updateTabs();
     });
   };
-  return {activate,canLeave};
+  return {activate,canLeave,setRoutes(next: Host[]) { routes = next; showServers(); }};
 }

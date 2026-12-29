@@ -11,14 +11,20 @@ This document covers the original terminal, machine and file interfaces. Additio
 For host-to-host copies see [transfer policy, one-use grants and receipts](reference/transfers.md).
 
 - `GET /health`: service status and package version.
-- `GET /hosts`: configured host summaries (`id`, `name`, `remote`, `connection_revision`). No SSH keys or configuration paths are returned.
+- `GET /hosts`: configured host and discovered tmux endpoint summaries (`id`, `name`, `remote`, `connection_revision`). No SSH keys or configuration paths are returned.
 - `GET /hosts/{id}/inventory`: `{ "sessions": [...] }`. Session objects include stable `id`, display `name`, `attached`, and `windows`. Windows include stable `id`, `index`, `name`, dimensions, `active`, `zoomed`, and `panes`. Panes include stable `id`, `index`, geometry, `active`, and current `command`. Reserved viewer sessions are omitted. An absent tmux server returns an empty inventory; connection/command errors are failures, not empty success.
 
-API failures use `{ "error": "message" }` with an appropriate HTTP status (unknown host: 404, unavailable host: 502). A configured host also defines the socket scope; IDs from different host entries must never be mixed.
+API failures use `{ "error": "message" }` with an appropriate HTTP status (unknown host: 404, unavailable host: 502). A host ID defines one socket scope. Never mix session, window, pane or connection IDs from different host entries.
+
+### Automatic tmux discovery
+
+With a blank socket setting, the configured ID continues to address tmux's default server, even when absent. On host list, inventory and queue refreshes, CC also probes named servers asynchronously at most once per ten seconds per machine. It uses the same local or SSH route and Python 3 to inspect the private user-owned tmux directory under the host process’s `TMUX_TMPDIR` or `/tmp`. It probes up to 32 user-owned named sockets, skipping symlinks, stale sockets and failed probes. This requires tmux with `-N` support. Pin an explicit path in Settings → Machines → Advanced settings to use just that socket, including paths outside the standard directory.
+
+Each live named server adds a summary with `tmux_parent` and `tmux_server`. Use the returned opaque `id` for inventory, launches, agent actions and terminal WebSockets. Its connection revision changes on observed server replacement. Discovery never writes machine config. Initial results can precede SSH discovery. Follow host events or refresh and match the full endpoint before acting. Named endpoints share the configured machine's project pins. The Tmux workspace groups endpoints in one machine tab and qualifies session names when needed. The browser remembers the preferred destination for new sessions in Advanced settings. The new-session dialog lets you confirm the actual server. REST clients always select a destination explicitly by endpoint ID.
 
 ## Terminal WebSocket
 
-Connect to `/hosts/{id}/terminal?session=$0&window=@0&cols=120&rows=35`. URL-encode query values. Invalid targets are rejected; closed/moved targets produce an error event. There is a 16-connection limit (HTTP 429). Frame/message size is limited to 64 KiB.
+Connect to `/hosts/{id}/terminal?session=$0&window=@0&cols=120&rows=35`. Include the current `connection_revision` to reject stale connections. URL-encode query values. Invalid targets are rejected; closed/moved targets produce an error event. There is a 16-connection limit (HTTP 429). Frame/message size is limited to 64 KiB.
 
 Binary frames in either direction contain raw terminal bytes. Preserve byte sequences across chunk boundaries; they are not necessarily individually valid UTF-8. Send input only after a state event reports `session.attached: true`, and pause input while waiting for a requested window change. Never replay uncertain input after reconnect.
 
@@ -58,7 +64,7 @@ Mutation and connection-test requests require the same Origin header as terminal
 
 Successful mutations return the full updated settings and a new revision. Use that revision for the next change. Stale revisions or external configuration edits return HTTP 409; a save failure leaves the published settings unchanged. Settings are written atomically before publication. Local hosts must omit `ssh_config`; blank optional paths should be sent as null.
 
-`GET /events/hosts` is an SSE stream. It sends a named `hosts` event containing `{ "revision": "...", "hosts": [...] }` immediately on connection and whenever settings change. The hosts are the same summaries as `GET /hosts`. Reconnecting delivers a complete current snapshot, so missed events do not need replay. `connection_revision` remains unchanged for alias edits and changes for SSH destination/socket/config edits; clients should reconnect only an affected selected machine. A removed selected machine should be deselected and its viewer disconnected, leaving the real tmux session alive.
+`GET /events/hosts` is an SSE stream. It sends a named `hosts` event containing `{ "revision": "...", "hosts": [...] }` immediately on connection and whenever settings or discovered routes change. Socket discovery alone leaves the settings revision unchanged. The hosts are the same summaries as `GET /hosts`. Reconnecting delivers a complete current snapshot, so missed events do not need replay. `connection_revision` remains unchanged for alias edits and changes for SSH destination/socket/config edits; clients should reconnect only an affected selected machine. A removed selected machine should be deselected and its viewer disconnected, leaving the real tmux session alive.
 
 
 ## Projects and files

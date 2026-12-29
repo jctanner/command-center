@@ -6,6 +6,8 @@ This task grants instructions/capability, not a request to start any live agent 
 
 ## Discover and resolve scope
 
+A named tmux **server** (`tmux -L work`) differs from a **session** named work. Discover servers with GET /hosts. A summary with `tmux_parent` and `tmux_server` has its own endpoint ID and connection revision. Use that exact endpoint for inventory, preparation, Start and recovery. A named server can have a session called 0. Never assume matching session IDs or names on two servers mean the same destination. Refresh once for cold discovery and ask for clarification if still ambiguous.
+
 From `coordinator/`, existing helper commands are:
 
 ```sh

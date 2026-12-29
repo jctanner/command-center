@@ -361,6 +361,12 @@ impl Transport {
         self.helper_request(include_str!("capacity_remote.py"), serde_json::json!({}))
             .await
     }
+    pub(crate) async fn tmux_sockets(&self) -> Result<Vec<crate::machines::Socket>> {
+        let result = self
+            .helper_request(include_str!("tmux_sockets.py"), serde_json::json!({}))
+            .await?;
+        Ok(serde_json::from_value(result)?)
+    }
     async fn helper_request(
         &self,
         script: &str,
