@@ -223,3 +223,7 @@ GET/PUT `/settings/agents` reads/saves shared manual/activity preference and opa
 ### Command telemetry
 
 See [Pulse and the activity timeline](reference/command-telemetry.md) for read-only combined history at `GET /api/v1/command/telemetry` and the per-ticket sequence at `GET /api/v1/board/tickets/{id}/history`.
+
+## Claude session survey
+
+Native conversation detail can include `survey` independently of tool approvals and attention. Only an explicit human Dismiss click may submit its one-use token to `POST /hosts/{id}/agents/approval` with `choice` set to `dismiss`. This sends only Claude's advertised 0 shortcut after a fresh check of the process, screen, survey and empty input (including a verified dim suggestion). Never rate, append Enter or retry an uncertain submission. Unsupported layouts and real terminal drafts require terminal handling.

@@ -18,7 +18,7 @@ class StartTest(unittest.TestCase):
         self.project = self.base / 'history' / 'projects' / re.sub('[^a-zA-Z0-9]', '-', str(ROOT))
         self.project.mkdir(parents=True)
         fake = self.base / 'claude'
-        fake.write_text('#!/bin/sh\npwd\nprintf "%s\\n" "$@"\n')
+        fake.write_text('#!/bin/sh\n[ "$CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY" = 1 ] || exit 1\npwd\nprintf "%s\\n" "$@"\n')
         fake.chmod(0o700)
 
     def start(self, *args):

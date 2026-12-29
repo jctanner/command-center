@@ -68,4 +68,5 @@ if [[ ${1:-} == --dry-run ]]; then
     printf 'claude --resume %s\n' "$session"
     exit 0
 fi
+export CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY=1
 exec claude --resume "$session"

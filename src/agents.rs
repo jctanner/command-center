@@ -227,12 +227,19 @@ pub(crate) async fn conversation(
     }
     crate::questions::enrich(&state, &host, &target, &attention_key, &mut value).await?;
     crate::folder_trust::enrich(&state, &host, &target, &attention_key, &mut value).await?;
-    if !value["approval"].is_null() && target.before.is_none() {
+    // The optional survey shares the one-use grant and receipt ledger only.
+    // It never signals tool approval, blocks chat, or generates attention.
+    let prompt = if !value["approval"].is_null() {
+        "approval"
+    } else {
+        "survey"
+    };
+    if !value[prompt].is_null() && target.before.is_none() {
         let mut grants = state.agents.approvals.lock().await;
         grants.retain(|_, g| g.grant.at.elapsed() < Duration::from_secs(120));
         if grants.len() < 512 {
             let token = uuid::Uuid::new_v4().to_string();
-            let approval_id = value["approval"]["id"].as_str().unwrap_or("").to_owned();
+            let approval_id = value[prompt]["id"].as_str().unwrap_or("").to_owned();
             let claim = format!(
                 "{:x}",
                 Sha256::digest(
@@ -244,7 +251,7 @@ pub(crate) async fn conversation(
                 )
             );
             let submitted = state.agents.submitted.lock().await.contains(&claim);
-            value["approval"]["submitted"] = json!(submitted);
+            value[prompt]["submitted"] = json!(submitted);
             if !submitted {
                 grants.insert(
                     token.clone(),
@@ -262,7 +269,7 @@ pub(crate) async fn conversation(
                         },
                         approval_id,
                         claim,
-                        choices: value["approval"]["choices"]
+                        choices: value[prompt]["choices"]
                             .as_array()
                             .unwrap()
                             .iter()
@@ -270,13 +277,15 @@ pub(crate) async fn conversation(
                             .collect(),
                     },
                 );
-                value["approval"]["token"] = json!(token);
+                value[prompt]["token"] = json!(token);
             }
         }
-        value["send_reason"] = json!("Review the tool request below and choose a response.");
+        if prompt == "approval" {
+            value["send_reason"] = json!("Review the tool request below and choose a response.");
+        }
     }
     if let Some(choices) = value
-        .get_mut("approval")
+        .get_mut(prompt)
         .and_then(|a| a.get_mut("choices"))
         .and_then(Value::as_array_mut)
     {

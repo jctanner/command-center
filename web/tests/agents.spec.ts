@@ -713,3 +713,43 @@ test('agent code highlighting follows themes and preserves literal code, fallbac
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
  expect(sockets).toBe(0);expect(external).toBe(0);
 });
+
+test('Claude survey dismisses once without rating, Enter or tool approval', async ({page}) => {
+  const fixture = join(dir, 'survey.py'), keys = join(dir, 'survey-keys'), bin = join(dir, 'survey-bin');
+  mkdirSync(bin); copyFileSync('/usr/bin/python3', join(bin, 'claude'));
+  writeFileSync(keys, '');
+  writeFileSync(fixture, String.raw`import os, sys, tty
+tty.setraw(0)
+menu = "● How is Claude doing this session? (optional)\r\n  1: Bad    2: Fine   3: Good   0: Dismiss\r\n" + "─"*60 + "\r\n❯ " + "\r\n" + "─"*60 + "\r\n? for shortcuts"
+os.write(1, ('\x1b[2J\x1b[H'+menu+'\x1b[4;3H').encode())
+while True:
+    key = os.read(0, 1)
+    with open(sys.argv[1], 'ab') as f: f.write(key)
+    os.write(1, b'\x1b[2J\x1b[HReady')
+`);
+  const target = tmux('new-window','-d','-P','-F','#{pane_id}','-t','agents','-n','survey-fixture','-c',dir,
+    `exec ${join(bin,'claude')} ${fixture} ${keys}`);
+  try {
+    await page.setViewportSize({width:393,height:852});
+    await page.goto(base);
+    await page.locator('.queue-card').filter({hasText:'survey-fixture'}).first().click();
+    const row = page.getByRole('region',{name:'Claude survey'});
+    await expect(row).toBeVisible({timeout:15000});
+    await expect(row.getByRole('button')).toHaveCount(1);
+    await expect(page.getByRole('region',{name:'Tool approval'})).toBeHidden();
+    const query = new URLSearchParams({session,window:tmux('display-message','-p','-t',target,'#{window_id}'),pane:target,
+      connection_revision:(await (await fetch(base+'/api/v1/hosts')).json()).find((h:{id:string})=>h.id==='local').connection_revision});
+    const detail = await (await fetch(base+'/api/v1/hosts/local/agents/conversation?'+query)).json();
+    expect(detail.survey.choices).toEqual([{id:'dismiss',label:'Dismiss'}]);
+    expect(detail.attention).toBe(false);
+    const send = (choice:string) => fetch(base+'/api/v1/hosts/local/agents/approval',{method:'POST',headers:{Origin:base,'Content-Type':'application/json'},body:JSON.stringify({token:detail.survey.token,choice})});
+    expect((await send('1')).status).toBe(400);
+    expect(readFileSync(keys,'utf8')).toBe('');
+    await row.getByRole('button',{name:'Dismiss'}).click();
+    await expect(row).toBeHidden({timeout:15000});
+    expect((await send('dismiss')).status).toBe(410);
+    expect(readFileSync(keys,'utf8')).toBe('0');
+  } finally {
+    tmux('kill-window','-t',target);
+  }
+});

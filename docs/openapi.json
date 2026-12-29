@@ -9851,6 +9851,26 @@
             "type": "string",
             "description": "Unused expiring action capability may be prepared by this GET. Inventory clients must discard it; never log, share or consume it."
           },
+          "survey": {
+            "type": ["object", "null"],
+            "description": "Optional native Claude survey. Only a human Dismiss click may use its token with the guarded approval endpoint. No rating or automatic submission.",
+            "properties": {
+              "id": {"type": "string"},
+              "title": {"type": "string"},
+              "submitted": {"type": "boolean"},
+              "token": {"type": "string"},
+              "choices": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {"enum": ["dismiss"]},
+                    "label": {"enum": ["Dismiss"]}
+                  }
+                }
+              }
+            }
+          },
           "approval": {
             "anyOf": [
               {

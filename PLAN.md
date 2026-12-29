@@ -8,6 +8,7 @@ Read [AGENTS.md](AGENTS.md) and the [work ledger](docs/work-ledger.md) before st
 - [Milestone 0001: maintainable project records](docs/milestones/0001-maintainable-project-records.md) — complete.
 
 ## Active work
+- [Task 0338: Claude survey](docs/tasks/done/0338-claude-survey.md) implemented and tested locally.
 - [Task 0337: Coordinator startup](docs/tasks/done/0337-coordinator-start.md) verified with dry run and fixture CLI.
 - [Task 0336: Tmux discovery](docs/tasks/done/0336-tmux-discovery.md) redeployed by operator, live messaging confirmed.
 - [Task 0335: CC-256 whiteboard export](docs/tasks/done/0335-whiteboard-export.md) browser live, PNG verified, diagnostics staged for approved restart.

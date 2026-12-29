@@ -1422,3 +1422,9 @@ button:disabled { opacity: .5; cursor: default; }
 .workflow-target {margin-bottom:10px;overflow-wrap:anywhere}
 .workflow-event {display:block;color:var(--cc-muted);margin-block:4px}
 .workflow-target summary {cursor:pointer}
+
+.agent-survey:not([hidden]) {
+  display:flex; align-items:center; justify-content:space-between; gap:8px;
+  padding:2px 10px; font-size:.85rem; overflow-wrap:anywhere; flex:none;
+}
+.agent-survey button { min-height:44px; }

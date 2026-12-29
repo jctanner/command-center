@@ -32,7 +32,7 @@ type Conversation = { id: string; session: string; timestamp: string; linked: bo
 type Approval = { id: string; title: string; context: string; choices: { id: string; label: string }[]; token?: string; submitted?: boolean };
 type InputRequest = InputQuestion;
 const inputSource=(source?:string)=>['pi_bridge','terminal_question','claude_input'].includes(source||'');
-type Detail = {pending_native_session?:string|null;pending_native_input_available?:boolean;token_metrics?:TokenMetrics|null;folder_trust?:InputQuestion|null;input_request?:InputRequest|null; background_tasks?:BackgroundSnapshot|null;outbox_entries?:OutboxEntry[]; card?:AgentCard;approval?: Approval; read_state?: ReadState; activity?: Activity; instance?: string; context: string; project: string; provider: string; selected?: string; association: string; conversations: Conversation[]; messages: Message[]; activities?: AgentActivityEntry[]; activity_limited?: boolean; older_cursor?: number; send_available: boolean; send_reason?: string; message_token?: string; attention: boolean; history_version?: string; history_unchanged?: boolean; history_branch?: string; history_reset?: boolean; history_notice?: string };
+type Detail = {pending_native_session?:string|null;pending_native_input_available?:boolean;token_metrics?:TokenMetrics|null;folder_trust?:InputQuestion|null;input_request?:InputRequest|null; background_tasks?:BackgroundSnapshot|null;outbox_entries?:OutboxEntry[]; card?:AgentCard;survey?:Omit<Approval,'context'>|null;approval?: Approval; read_state?: ReadState; activity?: Activity; instance?: string; context: string; project: string; provider: string; selected?: string; association: string; conversations: Conversation[]; messages: Message[]; activities?: AgentActivityEntry[]; activity_limited?: boolean; older_cursor?: number; send_available: boolean; send_reason?: string; message_token?: string; attention: boolean; history_version?: string; history_unchanged?: boolean; history_branch?: string; history_reset?: boolean; history_notice?: string };
 const node = <K extends keyof HTMLElementTagNameMap>(tag: K, text = ''): HTMLElementTagNameMap[K] => { const n = document.createElement(tag); n.textContent = text; return n; };
 const stateOf = (item: Item): AgentState => item.activity?.state || (item.status === 'disconnected' ? 'disconnected' : item.status === 'attention' || (!item.status && item.prompt !== 'Live agent') ? 'approval' : 'unknown');
 const projectName = (path: string) => path.split('/').filter(Boolean).at(-1) || '/';
@@ -124,6 +124,7 @@ export class AttentionQueue {
   private cardTokens=new Map<string,AgentTokenMetrics>();
   private tokenMetrics=new AgentTokenMetrics(true);
   private trustControls=new QuestionControls(value=>{this.submitting=value;this.updateSend();},()=>{void this.loadDetail(true);},'folder-trust');
+  private surveyRow = node('section');
   private approvalCard = node('section');
   private questionControls=new QuestionControls(value=>{this.submitting=value;this.updateSend();},()=>{void this.loadDetail();void this.refresh();});
   private approvalFeedback = new Map<string, string>();
@@ -255,9 +256,12 @@ export class AttentionQueue {
     const chatHeader = node('div'); chatHeader.className = 'queue-chat-header'; chatHeader.append(actions, this.title, this.subtitle);
     this.cardNotes.className='agent-card-notes';this.metadata.append(this.activityBadge,this.tokenMetrics.element,agentOutbox(),this.editCard,this.restartAgent,this.switchMode,this.closeAgent,this.cardNotes,createTicket, this.location, this.detailFeedback, this.conversationSelect, this.association, this.markRead, this.mute, screen);
     this.history.append(this.older);
+    this.surveyRow.className = 'agent-survey';
+    this.surveyRow.setAttribute('aria-label', 'Claude survey');
+    this.surveyRow.hidden = true;
     this.approvalCard.className = 'agent-approval'; this.approvalCard.setAttribute('aria-label', 'Tool approval'); this.approvalCard.hidden = true;
     this.liveActivity.className = 'agent-live-activity'; this.liveActivity.setAttribute('role', 'status'); this.liveActivity.setAttribute('aria-live', 'polite');
-    this.nativeNodes=[chatHeader,this.chatNotice,this.metadata,this.backgroundTasks.element,this.history,this.liveActivity,this.approvalCard,form];
+    this.nativeNodes=[chatHeader,this.chatNotice,this.metadata,this.backgroundTasks.element,this.history,this.liveActivity,this.surveyRow,this.approvalCard,form];
     this.acpChat=new AcpChat({restart:()=>{const c=this.chosen();if(c)this.openAgentRestart(c.h,c.item);},mode:()=>{const c=this.chosen();if(c)this.openModeSwitch(c.h,c.item);},back:()=>{delete this.body.dataset.detail;this.syncPresentation();},edit:()=>{const c=this.chosen();if(c)this.openCardEditor(c.h,c.item);},mute:()=>this.mute.click(),ticket:()=>createTicket.click(),open:()=>openButton.click(),file:async path=>{const c=this.chosen();if(c)await this.openFile({host:c.h.id,connection:c.h.connection_revision,path});},observe:snapshot=>this.observeAcp(snapshot),unavailable:()=>{const c=this.chosen();if(c?.item.acp){c.item.activity={state:'disconnected',source:'acp_stream',reason:'ACP connection unavailable',observed_at:Date.now()/1000};this.render();}},closed:()=>{void this.refresh();}});
     this.detail.append(...this.nativeNodes);
     this.detail.addEventListener('click',event=>{
@@ -758,8 +762,20 @@ export class AttentionQueue {
     this.liveActivity.title = activity?.reason || 'No verified live provider status is available';
     if (this.liveActivity.textContent !== text) this.liveActivity.textContent = text;
   }
-  private approvalKey() { return `${this.draftKey()}/${this.detailData?.approval?.id || ''}`; }
+  private approvalKey() { return `${this.draftKey()}/${this.detailData?.approval?.id || this.detailData?.survey?.id || ''}`; }
   private renderApproval() {
+    const survey = this.detailData?.survey;
+    this.surveyRow.hidden = !survey || !!(this.detailData?.approval || this.detailData?.folder_trust || this.detailData?.input_request);
+    if (survey && !this.surveyRow.hidden) {
+      const key = this.approvalKey();
+      const button = node('button', 'Dismiss');
+      button.type = 'button';
+      button.disabled = this.detailUnavailable || this.submitting || !survey.token || !!survey.submitted ||
+        this.approvalPending.has(key) || !this.chosen() || stateOf(this.chosen()!.item) === 'disconnected';
+      button.onclick = () => { if (key === this.approvalKey()) void this.decide('dismiss'); };
+      const status = this.approvalFeedback.get(key) || (survey.submitted ? 'Dismissal requested' : 'Optional Claude feedback survey');
+      this.surveyRow.replaceChildren(node('span', status), button);
+    }
     const trust=this.detailData?.folder_trust;
     if(trust){if(this.approvalCard.nextElementSibling!==this.history)this.history.before(this.approvalCard);const chosen=this.chosen();this.approvalCard.hidden=false;this.approvalCard.setAttribute('aria-label','Folder trust');if(chosen)this.trustControls.render(this.approvalCard,{host:chosen.h.id,session:chosen.item.session,window:chosen.item.window,pane:chosen.item.pane,instance:this.detailData?.instance||'',conversation:''},trust,this.submitting||this.detailUnavailable||stateOf(chosen.item)==='disconnected');return;}
     const form=this.detail.querySelector('form');if(form&&this.approvalCard.nextElementSibling!==form)this.detail.insertBefore(this.approvalCard,form);
@@ -789,11 +805,11 @@ export class AttentionQueue {
     this.approvalCard.replaceChildren(node('strong', 'Approval required'), node('p', approval.title), review, choices, feedback);
   }
   private async decide(choice: string) {
-    const approval = this.detailData?.approval, chosen = this.chosen();
+    const approval = this.detailData?.approval ?? this.detailData?.survey, chosen = this.chosen();
     if (!approval?.token || !chosen || this.submitting || approval.submitted || this.approvalPending.has(this.approvalKey())) return;
     const key = this.approvalKey(), selected = this.selected;
     this.submitting = true; this.detailRequest++; this.loadingDetail = false;
-    this.approvalPending.add(key); this.approvalFeedback.set(key, 'Submitting decision…'); this.updateSend();
+    this.approvalPending.add(key); this.approvalFeedback.set(key, choice === 'dismiss' ? 'Dismissing survey…' : 'Submitting decision…'); this.updateSend();
     try {
       const response = await fetch(`/api/v1/hosts/${encodeURIComponent(chosen.h.id)}/agents/approval`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: approval.token, choice }), signal: AbortSignal.timeout(25000) });
       const body = await response.json();
@@ -801,7 +817,7 @@ export class AttentionQueue {
         if ([400, 409, 429].includes(response.status)) this.approvalPending.delete(key);
         throw new Error(body.error || 'Could not submit decision');
       }
-      this.approvalFeedback.set(key, 'Decision submitted. Waiting for the agent to continue.');
+      this.approvalFeedback.set(key, choice === 'dismiss' ? 'Dismissal requested' : 'Decision submitted. Waiting for the agent to continue.');
     } catch (error) {
       this.approvalFeedback.set(key, `${String(error)}${this.approvalPending.has(key) ? ' Check the agent before responding again; delivery may be uncertain.' : ' Refresh and review the latest request.'}`);
     } finally {

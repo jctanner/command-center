@@ -168,7 +168,7 @@ def observe(request):
         try:cursor=[int(v)for v in tmux(request,'display-message','-p','-t',target,'#{cursor_x}\t#{cursor_y}').strip().split('\t')]
         except (ValueError,Failure):pass
     styled=None
-    if check_hint or (kind=='claude' and '❯' in text and 'Try "' in text):
+    if check_hint or (kind=='claude' and '❯' in text and ('Try "' in text or 'How is Claude doing this session?' in text)):
         styled=tmux(request,'capture-pane','-ep','-t',target,'-S','0')
     return dict(runtime_seconds=runtime_seconds,cursor=cursor,styled=styled,target=target, socket=request.get("socket"), kind=kind, identity=identity, base=agent_base, args=args,
                 env=env, cwd=cwd, context=text, visible=tmux(request, 'capture-pane', '-p', '-t', target, '-S', '0'), in_mode=info[3] != '0',
@@ -302,6 +302,41 @@ def answer_folder_trust(request, observation):
     tmux(request,'send-keys','-t',fresh['target'],'Enter')
     return dict(submitted=True)
 
+
+def claude_survey(observation):
+    """Optional survey directly above Claude's live, empty input. Never rate."""
+    if observation.get('kind') != 'claude' or not observation.get('identity') or observation.get('in_mode'):
+        return None
+    visible = observation.get('visible', '').rstrip()
+    if len(visible) > 48000 or 'How is Claude doing this session?' not in visible:
+        return None
+    lines = visible.splitlines()
+    rules = [i for i, line in enumerate(lines) if re.fullmatch(r'─{10,}', line.strip())]
+    if len(rules) < 2:
+        return None
+    top, bottom = rules[-2:]
+    if bottom != top + 2 or observation.get('cursor') != [2, top + 1]:
+        return None
+    footer = [line.strip() for line in lines[bottom+1:] if line.strip()]
+    if len(footer) != 1 or not footer[0].startswith(('⏵⏵ ', '? for shortcuts', 'shift+tab to cycle')):
+        return None
+    before = [line.strip() for line in lines[:top] if line.strip()]
+    if before and re.fullmatch(r'✔ Update installed · /restart to apply', before[-1]):
+        before.pop()
+    if (len(before) < 2 or before[-2] != '● How is Claude doing this session? (optional)'
+            or ' '.join(before[-1].split()) != '1: Bad 2: Fine 3: Good 0: Dismiss'):
+        return None
+    editor = lines[top+1].strip()
+    if editor != '❯':
+        # A predicted next prompt looks identical to a draft in plain captures.
+        styled = (observation.get('styled') or '').splitlines()
+        if len(styled) <= top+1 or not re.fullmatch(r'❯[ \xa0].+', editor):
+            return None
+        if not re.fullmatch(r'(?:\x1b\[[0-9;]*m)*❯[ \xa0]\x1b\[2m' + re.escape(editor[2:]) +
+                            r'\x1b\[0m\s*', styled[top+1]):
+            return None
+    return dict(id='survey:'+hashlib.sha256(visible.encode()).hexdigest(),
+                title='Claude session feedback', choices=[dict(id='dismiss', label='Dismiss', key='0')])
 
 def approval_menu(observation):
     """Recognize live provider approval menus, never scrollback or arbitrary questions.
@@ -2397,7 +2432,8 @@ def execute(request):
         exec(request['_question_code'],namespace)
         return namespace['answer_question'](request,observation)
     if request.get('action') == 'approval':
-        menu = approval_menu(observation)
+        detect = claude_survey if request.get('approval_id','').startswith('survey:') else approval_menu
+        menu = detect(observation)
         if (not menu or observation['identity'] != request.get('identity')
                 or observation['screen'] != request.get('screen') or menu['id'] != request.get('approval_id')):
             fail(409, 'Approval or agent changed; no decision was sent. Refresh and review.')
@@ -2406,7 +2442,7 @@ def execute(request):
             fail(400, 'Unsupported approval choice')
         fresh = observe(request)
         if (fresh['identity'] != observation['identity'] or fresh['screen'] != observation['screen']
-                or approval_menu(fresh) != menu):
+                or detect(fresh) != menu):
             fail(409, 'Approval or agent changed; no decision was sent. Refresh and review.')
         try:
             if choice['key'] == 'esc':
@@ -2526,7 +2562,7 @@ def execute(request):
         fail(409, 'Conversation is no longer available for this project')
     result = dict(_card_launch=card_launch(observation),instance=observation['identity'], screen=observation['screen'], context=observation['context'],
                   project=observation['cwd'], provider=observation['kind'], selected=selected,
-                  approval=approval_menu(observation), input_request=input_question(observation),
+                  approval=approval_menu(observation), survey=claude_survey(observation), input_request=input_question(observation),
                   association='process' if chosen and chosen['linked'] else 'project' if chosen else 'process_pending' if pending_native else 'none',
                   pending_native_session=pending_native,pending_native_input_available=bool(pending_native and not chosen and native_first_input_available(observation,candidates)),
                   conversations=[{k:v for k,v in c.items() if k != 'path'} for c in candidates],
