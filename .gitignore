@@ -29,3 +29,6 @@ __pycache__/
 
 # Private deployment notes and operational identifiers.
 /.local/
+
+# Instance-specific Markov workflows.
+/workflows/
