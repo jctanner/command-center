@@ -3,6 +3,8 @@ use super::*;
 use axum::extract::State;
 const YAML: &str = include_str!("../../workflows/observatory-collect/watch.yaml");
 const PROGRAM: &str = include_str!("../../workflows/observatory-collect/collector.py");
+#[path = "jobs_pi.rs"]
+mod pi;
 const OP: &str = "observatory-collect.v1";
 #[path = "jobs_runner.rs"]
 mod runner;
@@ -29,6 +31,10 @@ struct Catalog {
     binary: PathBuf,
     sha256: String,
     lifecycle_verified: bool,
+    #[serde(skip)]
+    pi_local: Option<bool>,
+    #[serde(skip)]
+    harness: bool,
 }
 fn hash(s: impl AsRef<[u8]>) -> String {
     format!("{:x}", Sha256::digest(s))
@@ -66,7 +72,8 @@ async fn catalog(s: &AppState) -> Option<Catalog> {
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
 struct Parameters {
-    poll_seconds: u16,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    poll_seconds: Option<u16>,
 }
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
@@ -88,7 +95,15 @@ impl Definition {
         let Timing::Cron { expression, .. } = &self.timing else {
             return Err(bad("Use a five-field cron"));
         };
-        if self.operation != OP
+        let pi = p.pi_local.is_some();
+        if self.operation
+            != if p.harness {
+                pi::HARNESS
+            } else if pi {
+                pi::OP
+            } else {
+                OP
+            }
             || self.machine != p.host
             || !self.singleton
             || self.name.trim().is_empty()
@@ -97,36 +112,71 @@ impl Definition {
                 .name
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b" ._-".contains(&b))
-            || !(20..=1800).contains(&self.parameters.poll_seconds)
+            || match self.parameters.poll_seconds {
+                Some(n) => pi || !(20..=1800).contains(&n),
+                None => !pi,
+            }
             || !expression
                 .split_whitespace()
                 .next()
                 .is_some_and(|m| m.parse::<u8>().is_ok_and(|v| v < 60))
         {
             return Err(bad(
-                "Use a short label, approved machine and operation, singleton, one minute per hour, and poll_seconds 20–1800",
+                "Check label, machine, operation, singleton, numeric minute and operation parameters",
             ));
         }
+        let (yaml, program) = sources(p);
         let sha256 =
-            hash(json!([self, p, REV.trim(), hash(YAML), hash(PROGRAM), hash(LOOKUP)]).to_string());
+            hash(json!([self, p, REV.trim(), hash(yaml), hash(program), hash(LOOKUP)]).to_string());
         Ok(Job {
             definition: self.clone(),
             sha256,
         })
     }
 }
+fn sources(p: &Catalog) -> (&'static str, &'static str) {
+    if p.harness {
+        return (pi::harness_yaml(p.pi_local == Some(true)), &pi::UPDATE);
+    }
+    match p.pi_local {
+        Some(local) => (pi::yaml(local), pi::PROGRAM),
+        None => (YAML, PROGRAM),
+    }
+}
+async fn for_definition(s: &AppState, d: &Definition) -> Option<Catalog> {
+    if matches!(d.operation.as_str(), pi::OP | pi::HARNESS) {
+        pi::catalog(s, &d.machine).await
+    } else {
+        catalog(s).await
+    }
+}
+async fn saved_policy(s: &AppState, id: Uuid) -> Option<Catalog> {
+    let j = s
+        .board
+        .with(move |c| get_job(c, &id.to_string()))
+        .await
+        .ok()?;
+    for_definition(s, &j.definition).await
+}
 async fn preview_job(
     State(s): State<Arc<AppState>>,
     Json(d): Json<Definition>,
 ) -> Result<Json<Value>, ApiError> {
-    let p = catalog(&s).await.ok_or_else(unavailable)?;
+    let p = for_definition(&s, &d).await.ok_or_else(unavailable)?;
+    let effects = if p.harness {
+        pi::UPDATE_EFFECTS
+    } else if p.pi_local.is_some() {
+        pi::EFFECTS
+    } else {
+        "Check health and collector status over SSH, trigger once if idle and poll the exact run. Exceptions wake the coordinator."
+    };
     let job = d.bind(&p)?;
     Ok(Json(
-        json!({"job":job,"next_runs":dates(&d.timing,now())?,"registration_allowed":p.lifecycle_verified,"effects":"Check health and collector status over SSH, trigger once if idle and poll the exact run. Exceptions wake the coordinator.","markov_revision":REV.trim(),"secret_references":[]}),
+        json!({"job":job,"next_runs":dates(&d.timing,now())?,"registration_allowed":p.lifecycle_verified,"effects":effects,"markov_revision":REV.trim(),"secret_references":[]}),
     ))
 }
 fn unavailable() -> ApiError {
-    conflict("Reviewed job policy or verified Observatory lifecycle unavailable")
+    conflict("Reviewed job policy or operation unavailable")
 }
 fn get_job(c: &Connection, id: &str) -> Result<Job, ApiError> {
     let data = c
@@ -170,7 +220,11 @@ async fn one(
     headers: axum::http::HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
     let inspect = headers.get("x-cc-workflow-view").is_some_and(|h| h == "1");
-    let policy = if inspect { catalog(&s).await } else { None };
+    let policy = if inspect {
+        saved_policy(&s, id).await
+    } else {
+        None
+    };
     s.board
         .with(move |c| {
             let mut v = detail(c, &id.to_string())?;
@@ -186,8 +240,13 @@ async fn one(
                     .as_ref()
                     .and_then(|p| job.definition.bind(p).ok())
                     .is_some_and(|j| j.sha256 == job.sha256);
+                let files=if job.definition.operation==pi::HARNESS {
+                    json!({"watch.yaml":pi::harness_yaml(policy.as_ref().is_some_and(|p|p.pi_local==Some(true))),"update.py":pi::UPDATE.as_str()})
+                }else if job.definition.operation==pi::OP {
+                    json!({"watch.yaml":pi::yaml(policy.as_ref().is_some_and(|p|p.pi_local==Some(true))),"ensure_pi_node.py":pi::PROGRAM})
+                }else{json!({"watch.yaml":YAML,"collector.py":PROGRAM})};
                 v["workflow"] = json!({"matches":matches,"markov_revision":REV.trim(),
-                    "files":{"watch.yaml":YAML,"collector.py":PROGRAM}});
+                    "files":files});
             }
             Ok(Json(v))
         })
@@ -265,7 +324,7 @@ async fn edit_paused(
     Json(edit): Json<PausedEdit>,
 ) -> Result<Json<Value>, ApiError> {
     guard_fallback(&s, &id.to_string())?;
-    let policy = catalog(&s).await;
+    let policy = for_definition(&s, &edit.definition).await;
     let m = Mutation {
         operation_id: edit.operation_id,
         action: Change::Update,
@@ -315,7 +374,10 @@ async fn write(
         return Err(conflict("Reserved operator schedule"));
     }
     let keys = crate::wakes::linked_coordinators(s.clone()).await;
-    let p = catalog(&s).await;
+    let p = match &m.definition {
+        Some(d) => for_definition(&s, d).await,
+        None => saved_policy(&s, m.id).await,
+    };
     s.board
         .with(move |c| {
             let tx = c.transaction().map_err(db)?;
@@ -379,6 +441,16 @@ fn apply(
         if old["revision"] != m.revision {
             return Err(conflict("Stale job revision"));
         }
+        if let Some(d) = &m.definition
+            && (old["job"]["definition"]["machine"] != d.machine
+                || (old["job"]["definition"]["operation"] != d.operation
+                    && !(actor["source"] == "harness-policy"
+                        && old["enabled"] == false
+                        && old["job"]["definition"]["operation"] == pi::OP
+                        && d.operation == pi::HARNESS)))
+        {
+            return Err(conflict("Job operation and machine are fixed"));
+        }
         Some(old)
     };
     if m.action != Change::Enable
@@ -420,6 +492,9 @@ fn apply(
             return Err(conflict("Preview changed"));
         }
         let d = &j.definition;
+        if p.pi_local.is_some() && tx.query_row("SELECT EXISTS(SELECT 1 FROM managed_jobs WHERE id<>? AND json_extract(data,'$.definition.operation') IN (?,?) AND json_extract(data,'$.definition.machine')=?)",params![id,pi::OP,pi::HARNESS,d.machine],|r|r.get::<_,bool>(0)).map_err(db)? {
+            return Err(conflict("Maintenance already scheduled for this machine"));
+        }
         let slots = dates(&d.timing, at)?;
         if tx
             .query_row(
@@ -441,7 +516,13 @@ fn apply(
                     title: d.name.clone(),
                     timing: d.timing.clone(),
                     execution: Some(Execution::Workflow {
-                        profile: Profile::Observatory,
+                        profile: if p.harness {
+                            Profile::HarnessUpdate
+                        } else if d.operation == pi::OP {
+                            Profile::PiNode
+                        } else {
+                            Profile::Observatory
+                        },
                         revision: 1,
                         notify: Notify::Exceptions,
                         targets: Default::default(),
@@ -478,7 +559,7 @@ fn apply(
                 };
                 let tz: Tz = timezone.parse().map_err(db)?;
                 let context = format!(
-                    "{} on {}. Cron {} in {}. Upcoming local times {}. Check health, skip if busy, otherwise trigger once and poll up to {} seconds. Exceptions wake Gordon. Revision {}. Plan {}.",
+                    "{} on {}. Cron {} in {}. Upcoming local times {}. {} Exceptions wake Gordon. Revision {}. Plan {}.",
                     d.name,
                     d.machine,
                     expression,
@@ -489,11 +570,11 @@ fn apply(
                         .map(|v| v.with_timezone(&tz).format("%F %R %Z").to_string())
                         .collect::<Vec<_>>()
                         .join(", "),
-                    d.parameters.poll_seconds,
+                    d.parameters.poll_seconds.map_or_else(|| if p.harness {pi::UPDATE_EFFECTS}else{pi::EFFECTS}.to_owned(), |n|format!("Check health, skip if busy, otherwise trigger once and poll up to {n} seconds.")),
                     m.revision,
                     j.sha256
                 );
-                crate::decisions::job_card(tx, card, context, at as u64)?;
+                crate::decisions::job_card(&d.operation, tx, card, context, at as u64)?;
                 tx.execute(
                     "INSERT OR REPLACE INTO job_approval VALUES(?,?,?,?,?)",
                     params![id, card.to_string(), m.revision, j.sha256, at + 86400],

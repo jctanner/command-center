@@ -49,6 +49,52 @@ pub(crate) struct Rendered {
     pub width: u32,
     pub height: u32,
 }
+// Only these diagnostics may cross the worker boundary. Never forward raw
+// exception text, parser errors, stderr or data from the scene.
+#[derive(Debug, Serialize, Deserialize)]
+pub(crate) enum Failure {
+    Pixels { width: u32, height: u32, fit: f64 },
+    Deadline,
+    JsMemory,
+    Drawing,
+    SvgSize,
+    SvgParse,
+    PngMemory,
+    PngEncode,
+    PngSize,
+    Input,
+}
+impl std::error::Error for Failure {}
+impl std::fmt::Display for Failure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let message = match self {
+            Self::Pixels { width, height, fit } => {
+                let pixels = u64::from(*width) * u64::from(*height);
+                write!(f, "Requested {width} × {height} px ({pixels} pixels). ")?;
+                if *width > 8192 || *height > 8192 {
+                    write!(f, "Side limit exceeded (8192 px). ")?;
+                }
+                if pixels > 8_000_000 {
+                    write!(f, "Pixel limit exceeded (8000000 pixels). ")?;
+                }
+                if *fit >= 0.25 {
+                    return write!(f, "Use scale {fit} or smaller");
+                }
+                "Use a smaller scope. Even scale 0.25 exceeds the limits"
+            }
+            Self::Deadline => "Renderer exceeded the 6 second render deadline",
+            Self::JsMemory => "Drawing exceeded the 64 MiB JavaScript memory limit",
+            Self::Drawing => "JavaScript drawing generation failed",
+            Self::SvgSize => "SVG exceeds the 8 MiB artifact limit",
+            Self::SvgParse => "Renderer could not parse the generated SVG",
+            Self::PngMemory => "Renderer could not allocate the PNG pixel buffer",
+            Self::PngEncode => "Renderer could not encode the PNG",
+            Self::PngSize => "PNG exceeds the 8 MiB artifact limit",
+            Self::Input => "Renderer could not validate the scene or stored image data",
+        };
+        f.write_str(message)
+    }
+}
 pub(crate) fn palette(theme: &str) -> Result<Value> {
     let all: Value = serde_json::from_str(include_str!("../web/src/theme-palettes.json"))?;
     let palette = all["themes"]
@@ -130,25 +176,54 @@ pub(crate) fn render(job: &Job) -> Result<Rendered> {
     rt.set_max_stack_size(1024 * 1024);
     rt.set_interrupt_handler(Some(Box::new(move || Instant::now() > deadline)));
     let context = rquickjs::Context::full(&rt)?;
-    let output:String=context.with(|ctx|->rquickjs::Result<String>{
-  ctx.eval::<(),_>(format!("var rough=(function(){{var module={{exports:{{}}}};{ROUGH};return module.exports;}})();"))?;
-  ctx.eval::<(),_>(CORE.replace("export function ","function "))?;
-  let input=json!({"images":job.images,"items":job.scene.elements,"context":job.routing_context,"palette":palette(&job.theme).unwrap(),"bounds":job.bounds,"scale":job.scale,"boldFont":if job.scene.elements.iter().any(|e|e.drawing.bold==Some(true)&&!e.drawing.text.is_empty()){STANDARD.encode(BOLD_FONT)}else{String::new()},"font":if job.scene.elements.iter().any(|e|!e.drawing.text.is_empty()&&!matches!(e.drawing.kind.as_str(),"freehand")){STANDARD.encode(FONT)}else{String::new()}});
-  ctx.globals().set("__input",serde_json::to_string(&input).unwrap())?;
-  ctx.eval("(()=>{const j=JSON.parse(__input),b=j.bounds||drawingBounds(j.items,j.context),width=Math.ceil(b.w*j.scale),height=Math.ceil(b.h*j.scale);if(!Number.isFinite(width)||!Number.isFinite(height)||width<1||height<1||width>8192||height>8192||width*height>8000000)throw Error('Export exceeds pixel budget');return JSON.stringify({svg:sceneSVG(rough.generator(),j.items,j.palette,b,j.scale,j.font,j.images,j.boldFont,j.context),width,height});})()")
- }).map_err(|_|anyhow::anyhow!("Drawing generation failed or exceeded its budget"))?;
+    let input = json!({
+        "images":job.images,"items":job.scene.elements,"context":job.routing_context,
+        "palette":palette(&job.theme)?,"bounds":job.bounds,"scale":job.scale,
+        "boldFont":if job.scene.elements.iter().any(|e|e.drawing.bold==Some(true)&&!e.drawing.text.is_empty()){STANDARD.encode(BOLD_FONT)}else{String::new()},
+        "font":if job.scene.elements.iter().any(|e|!e.drawing.text.is_empty()&&e.drawing.kind!="freehand"){STANDARD.encode(FONT)}else{String::new()}
+    });
+    let output:String=context.with(|ctx|{
+        let generate=||->rquickjs::Result<String>{
+            ctx.eval::<(),_>(format!("var rough=(function(){{var module={{exports:{{}}}};{ROUGH};return module.exports;}})();"))?;
+            ctx.eval::<(),_>(CORE.replace("export function ","function "))?;
+            ctx.globals().set("__input",input.to_string())?;
+            ctx.eval(r#"(()=>{
+                const j=JSON.parse(__input),b=j.bounds||drawingBounds(j.items,j.context);
+                const {width,height,scale,requested}=exportSize(b,j.scale,8000000);
+                if(requested)return JSON.stringify({...requested,fit:scale});
+                const svg=sceneSVG(rough.generator(),j.items,j.palette,b,scale,j.font,j.images,j.boldFont,j.context);
+                return JSON.stringify({svg,width,height});
+            })()"#)
+        };
+        rquickjs::CaughtError::catch(&ctx,generate()).map_err(|error|{
+            if Instant::now()>=deadline{return Failure::Deadline;}
+            match error{
+                rquickjs::CaughtError::Error(rquickjs::Error::Allocation)=>Failure::JsMemory,
+                rquickjs::CaughtError::Exception(e) if e.message().as_deref()==Some("out of memory")=>Failure::JsMemory,
+                _=>Failure::Drawing,
+            }
+        })
+    })?;
     #[derive(Deserialize)]
     struct Svg {
         svg: String,
         width: u32,
         height: u32,
     }
-    let result: Svg = serde_json::from_str(&output)?;
-    ensure!(
-        result.svg.len() <= ARTIFACT_LIMIT,
-        "SVG exceeds output budget"
-    );
-    ensure!(Instant::now() < deadline, "Render deadline exceeded");
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Drawing {
+        Ready(Svg),
+        TooLarge { width: u32, height: u32, fit: f64 },
+    }
+    let result = match serde_json::from_str(&output).map_err(|_| Failure::Drawing)? {
+        Drawing::Ready(svg) => svg,
+        Drawing::TooLarge { width, height, fit } => {
+            return Err(Failure::Pixels { width, height, fit }.into());
+        }
+    };
+    ensure!(result.svg.len() <= ARTIFACT_LIMIT, Failure::SvgSize);
+    ensure!(Instant::now() < deadline, Failure::Deadline);
     let mut options = resvg::usvg::Options {
         font_family: "Liberation Sans".into(),
         image_href_resolver: resvg::usvg::ImageHrefResolver {
@@ -171,17 +246,17 @@ pub(crate) fn render(job: &Job) -> Result<Rendered> {
     options
         .fontdb_mut()
         .set_sans_serif_family("Liberation Sans");
-    let tree = resvg::usvg::Tree::from_str(&result.svg, &options)?;
-    let mut pixmap = resvg::tiny_skia::Pixmap::new(result.width, result.height)
-        .context("PNG pixel budget unavailable")?;
+    let tree = resvg::usvg::Tree::from_str(&result.svg, &options).map_err(|_| Failure::SvgParse)?;
+    let mut pixmap =
+        resvg::tiny_skia::Pixmap::new(result.width, result.height).ok_or(Failure::PngMemory)?;
     resvg::render(
         &tree,
         resvg::tiny_skia::Transform::identity(),
         &mut pixmap.as_mut(),
     );
-    let png = pixmap.encode_png()?;
-    ensure!(png.len() <= ARTIFACT_LIMIT, "PNG exceeds output budget");
-    ensure!(Instant::now() < deadline, "Render deadline exceeded");
+    let png = pixmap.encode_png().map_err(|_| Failure::PngEncode)?;
+    ensure!(png.len() <= ARTIFACT_LIMIT, Failure::PngSize);
+    ensure!(Instant::now() < deadline, Failure::Deadline);
     Ok(Rendered {
         svg: result.svg,
         png: STANDARD.encode(png),
@@ -200,7 +275,10 @@ pub fn worker_main() -> Result<()> {
         "Render input exceeded budget"
     );
     let job: Job = serde_json::from_slice(&input)?;
-    let result = render(&job)?;
+    let result = render(&job).inspect_err(|error| {
+        let failure = error.downcast_ref::<Failure>().unwrap_or(&Failure::Input);
+        let _ = serde_json::to_writer(std::io::stdout(), failure);
+    })?;
     std::io::stdout().write_all(&serde_json::to_vec(&result)?)?;
     Ok(())
 }

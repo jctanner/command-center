@@ -2,7 +2,7 @@
 use crate::{
     ApiError, AppState,
     whiteboard::{self, Scene},
-    whiteboard_render::{ARTIFACT_LIMIT, Bounds, Job, Rendered},
+    whiteboard_render::{ARTIFACT_LIMIT, Bounds, Failure, Job, Rendered},
 };
 use axum::{
     Json, Router,
@@ -444,6 +444,12 @@ fn expire(c: &Connection) -> Result<(), ApiError> {
     Ok(())
 }
 async fn worker(job: Job) -> Result<Rendered, ApiError> {
+    // The service can outlive an on-disk release replacement. On Linux the
+    // resolved current_exe path then ends in " (deleted)". Exec the running
+    // image directly to keep the worker and parent on the same protocol.
+    #[cfg(target_os = "linux")]
+    let exe = "/proc/self/exe";
+    #[cfg(not(target_os = "linux"))]
     let exe = std::env::current_exe().map_err(db)?;
     let body = serde_json::to_vec(&job).map_err(db)?;
     if body.len() > 12 * 1024 * 1024 {
@@ -488,17 +494,28 @@ async fn worker(job: Job) -> Result<Rendered, ApiError> {
             let mut bytes = vec![];
             output.read_to_end(&mut bytes).await.map_err(db)?;
             if bytes.len() > 24 * 1024 * 1024 {
-                return Err(bad("Renderer response exceeded budget"));
+                return Err(bad("Renderer response exceeded 24 MiB"));
             }
             Ok(bytes)
         };
         let wait = async { child.wait().await.map_err(db) };
         let (_, bytes, status) = tokio::try_join!(write, read, wait)?;
         if !status.success() {
-            return Err(err(
-                StatusCode::UNPROCESSABLE_ENTITY,
-                "Rendering failed or exceeded size/time/memory limits",
-            ));
+            use std::os::unix::process::ExitStatusExt;
+            let reason = match status.signal() {
+                Some(libc::SIGXCPU) => "Renderer exceeded the 8 second CPU limit".to_owned(),
+                Some(libc::SIGKILL) => {
+                    "Renderer was killed (8 second CPU limit or external kill)".to_owned()
+                }
+                Some(libc::SIGABRT) => {
+                    "Renderer aborted (possible 512 MiB address-space exhaustion)".to_owned()
+                }
+                Some(signal) => format!("Renderer stopped by signal {signal}"),
+                None => serde_json::from_slice::<Failure>(&bytes)
+                    .map(|v| v.to_string())
+                    .unwrap_or_else(|_| "Renderer exited without a diagnostic".into()),
+            };
+            return Err(err(StatusCode::UNPROCESSABLE_ENTITY, &reason));
         }
         serde_json::from_slice::<Rendered>(&bytes).map_err(db)
     };
@@ -507,7 +524,7 @@ async fn worker(job: Job) -> Result<Rendered, ApiError> {
         .map_err(|_| {
             err(
                 StatusCode::GATEWAY_TIMEOUT,
-                "Render deadline exceeded; worker stopped",
+                "Renderer exceeded the 12 second worker timeout",
             )
         })?
 }

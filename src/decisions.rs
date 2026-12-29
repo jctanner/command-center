@@ -390,12 +390,13 @@ async fn history(
     ))
 }
 pub(crate) fn job_card(
+    operation: &str,
     tx: &Connection,
     id: Uuid,
     context: String,
     at: u64,
 ) -> Result<(), ApiError> {
-    let brief=serde_json::from_value(serde_json::json!({
+    let mut data = serde_json::json!({
         "kind":"decision","question":"Enable recurring Observatory collection?",
         "about":"Observatory collects pipeline activity on the work laptop. This schedule asks that service to refresh automatically, without starting an AI agent.",
         "context":context,"source":"Command Center Schedules · reviewed operation",
@@ -403,7 +404,25 @@ pub(crate) fn job_card(
         "consequences":["The coordinator can activate this exact revision once. It will trigger collection when idle. Pause stops future starts.","The job stays paused and makes no calls."],
         "if_deferred":"No scheduled requests will run. The request expires after 24 hours.",
         "recommendation":"Check the destination and local times before enabling."
-    })).map_err(error)?;
+    });
+    if operation == "harness-update.v1" {
+        data["question"] = serde_json::json!("Enable recurring Claude Code, Codex and pi updates?");
+        data["about"] = serde_json::json!(
+            "This machine may download and install new harness packages and a managed pi Node runtime on every scheduled run."
+        );
+        data["consequences"][0] = serde_json::json!(
+            "The coordinator can enable this exact revision once. No agent restarts or sudo. Pausing stops future starts."
+        );
+    } else if operation == "ensure-pi-node.v1" {
+        data["question"] = serde_json::json!("Enable recurring Node installation for managed pi?");
+        data["about"] = serde_json::json!(
+            "On this machine, Command Center can download and install Node for managed pi without another prompt on each scheduled run."
+        );
+        data["consequences"][0] = serde_json::json!(
+            "The coordinator can enable this exact revision once. Future runs may write to ~/.local/share/pi-node. Pause prevents future starts."
+        );
+    }
+    let brief = serde_json::from_value(data).map_err(error)?;
     persist_tx(
         tx,
         Write {

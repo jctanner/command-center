@@ -162,10 +162,15 @@ def observe(request):
         if not kind: fail(409,'No process-backed agent association is available')
         cwd = tmux(request, 'display-message', '-p', '-t', target, '#{pane_current_path}').rstrip('\n')
     cursor=None
-    if kind=='goose' and identity:
+    # Extra tmux reads only when a Codex placeholder could disambiguate a menu.
+    check_hint=kind=='codex' and '› Ask Codex to do anything' in text and pi_dialog(dict(visible=text))
+    if identity and (kind in ('goose','claude') or check_hint):
         try:cursor=[int(v)for v in tmux(request,'display-message','-p','-t',target,'#{cursor_x}\t#{cursor_y}').strip().split('\t')]
         except (ValueError,Failure):pass
-    return dict(runtime_seconds=runtime_seconds,cursor=cursor,target=target, socket=request.get("socket"), kind=kind, identity=identity, base=agent_base, args=args,
+    styled=None
+    if check_hint or (kind=='claude' and '❯' in text and 'Try "' in text):
+        styled=tmux(request,'capture-pane','-ep','-t',target,'-S','0')
+    return dict(runtime_seconds=runtime_seconds,cursor=cursor,styled=styled,target=target, socket=request.get("socket"), kind=kind, identity=identity, base=agent_base, args=args,
                 env=env, cwd=cwd, context=text, visible=tmux(request, 'capture-pane', '-p', '-t', target, '-S', '0'), in_mode=info[3] != '0',
                 screen=hashlib.sha256(captured.encode()).hexdigest())
 
@@ -177,6 +182,15 @@ def process_runtime_seconds(start):
         elapsed=uptime-int(start)/ticks
         return int(elapsed) if ticks>0 and 0<=elapsed<=uptime else None
     except (OSError,ValueError,IndexError,OverflowError,ZeroDivisionError): return None
+
+def codex_folder_screen(observation):
+    """A startup hint can block chat, never grant permission to answer."""
+    if (observation.get('kind')!='codex' or not observation.get('identity')
+            or not observation.get('env',{}).get('CC_LAUNCH_ID')):return False
+    visible=observation.get('visible','').strip()
+    return (visible.startswith('Folder access\n') and 'Trust this folder?' in visible
+            and 'Trust and continue' in visible)
+
 
 def folder_trust(observation):
     """Only recognized live native folder disclosures, tied to a CC launch."""
@@ -493,9 +507,11 @@ def verify_active_message(request, observation):
         linked=[c for c in conversations(observation)if c.get('linked')]
         if len(linked)!=1 or request.get('conversation')!=linked[0]['id']:fail(409,'Goose conversation changed; no input was sent')
         return dict(state='input',source='goose_input')
-    pending=request.get('pending_codex_session')
-    if pending and codex_pending_session(observation)==pending and codex_first_input_available(observation):
-        return dict(state='starting',source='codex_pending')
+    pending=request.get('pending_native_session') or request.get('pending_codex_session')
+    if pending and not request.get('conversation'):
+        if native_pending_session(observation)!=pending or not native_first_input_available(observation):
+            fail(409,'Original empty session changed before paste')
+        return dict(state='starting',source=observation['kind']+'_pending')
     if not state: fail(409,'Agent is no longer verified Ready or Working; no message was pasted')
     linked=[c for c in conversations(observation) if c.get('linked')]
     expected=request.get('conversation')
@@ -675,6 +691,61 @@ def claude_tmux_matches(recorded, target, socket=None):
         return len(members)<=262144 and target in members.splitlines()[:2048]
     except (Failure,OSError,subprocess.SubprocessError): return False
 
+def codex_writers(base,home):
+    pid=int(base.name)
+    sessions=set()
+    try:
+        for fd in list((base / 'fd').iterdir())[:256]:
+            try:
+                path = Path(os.readlink(fd))
+                if path.parent.resolve() != (home / 'thread-writer-locks').resolve():
+                    continue
+                session = path.stem
+                if not re.fullmatch(r'[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}', session):
+                    continue
+                # Opening a lock file isn't enough: require a write lock
+                # owned by this process in the kernel's fdinfo record.
+                locks = (base / 'fdinfo' / fd.name).read_text().splitlines()
+                if any(re.search(r'\bWRITE\s+' + str(pid) + r'\s', line) for line in locks if line.startswith('lock:')):
+                    sessions.add(session)
+            except OSError:
+                pass
+    except OSError:
+        pass
+    return sessions
+
+def managed_codex_writers(base, home):
+    """A managed daemon can serve other TUIs. Require the sole connected peer."""
+    try:
+        with (home/'app-server-daemon/daemon.pid').open('rb') as source:
+            pid=json.loads(source.read(4097))['pid']
+        if type(pid)!=int or pid<=0:return set()
+        server,start,_=proc(pid)
+        if (server.stat().st_uid!=os.geteuid() or
+                (server/'stat').read_text().rsplit(')',1)[1].split()[1]!=base.name or
+                (server/'comm').read_text().strip()!='codex'):return set()
+        args=(server/'cmdline').read_bytes().split(b'\0')
+        if args[1:2]!=[b'app-server'] or b'--managed-daemon' not in args:return set()
+        path=str((home/'app-server-control/app-server-control.sock').resolve(strict=True))
+        if not re.fullmatch(r'/tmp/codex-daemon-'+str(os.geteuid())+r'/[a-f0-9]{64}',path):return set()
+        rows=subprocess.check_output(['ss','-xHn','state','established','src','unix:'+path],
+                                     stderr=subprocess.DEVNULL,timeout=.5,text=True).splitlines()
+        if len(rows)!=1:return set()
+        fields=rows[0].split()
+        if len(fields)!=7 or fields[0]!='u_str' or fields[3]!=path:return set()
+        def owns(process,inode):
+            for fd in list((process/'fd').iterdir())[:256]:
+                try:
+                    if os.readlink(fd)==f'socket:[{inode}]':return True
+                except OSError:pass
+            return False
+        if not owns(base,fields[6]) or not owns(server,fields[4]):return set()
+        writers=codex_writers(server,home)
+        if len(writers)==1 and proc(pid)[1]==start:return writers
+    except (OSError,ValueError,KeyError,IndexError,TypeError,subprocess.SubprocessError):
+        pass
+    return set()
+
 def process_sessions(observation, home, follow_continuations=True):
     """Provider state must match live PID/start identity, never cwd alone."""
     base = observation.get('base')
@@ -716,24 +787,9 @@ def process_sessions(observation, home, follow_continuations=True):
         except (OSError, ValueError, TypeError):
             pass
     else:
-        try:
-            for fd in list((base / 'fd').iterdir())[:256]:
-                try:
-                    path = Path(os.readlink(fd))
-                    if path.parent.resolve() != (home / 'thread-writer-locks').resolve():
-                        continue
-                    session = path.stem
-                    if not re.fullmatch(r'[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}', session):
-                        continue
-                    # Opening a lock file isn't enough: require a write lock
-                    # owned by this process in the kernel's fdinfo record.
-                    locks = (base / 'fdinfo' / fd.name).read_text().splitlines()
-                    if any(re.search(r'\bWRITE\s+' + str(pid) + r'\s', line) for line in locks if line.startswith('lock:')):
-                        sessions.add(session)
-                except OSError:
-                    pass
-        except OSError:
-            pass
+        sessions.update(codex_writers(base,home))
+        if not sessions and observation.get('kind')=='codex' and not observation.get('env',{}).get('CC_LAUNCH_ID'):
+            sessions.update(managed_codex_writers(base,home))
         if observation.get('env', {}).get('CC_LAUNCH_ID'):
             pending=[(base,start,0)]; visited=0
             while pending and visited<32:
@@ -842,6 +898,41 @@ def codex_first_input_available(observation,candidates=None):
             and tail and tail[-1]=='? for shortcuts' and not approval_menu(observation) and not folder_trust(observation))
 
 
+def native_pending_session(observation,candidates=None):
+    if observation['kind']!='claude':return codex_pending_session(observation,candidates)
+    if not observation.get('identity'):return None
+    home=provider_home(observation)
+    sessions=process_sessions(observation,home,follow_continuations=False)
+    if len(sessions)!=1:return None
+    session=next(iter(sessions))
+    if any(c.get('linked') or c.get('session')==session for c in (candidates if candidates is not None else conversations(observation))):
+        return None
+    # A malformed, unreadable or continued transcript isn't a new session.
+    try:os.lstat(claude_project(home,observation['cwd'])/(session+'.jsonl'))
+    except FileNotFoundError:
+        if claude_session_path(home,observation['cwd'],session) is None:return session
+    except OSError:pass
+    return None
+
+
+def native_first_input_available(observation,candidates=None):
+    if observation['kind']!='claude':return codex_first_input_available(observation,candidates)
+    if (observation.get('in_mode') or not native_pending_session(observation,candidates)
+            or provider_activity(observation,candidates)['state']!='ready'
+            or native_input_dialog(observation) or approval_menu(observation) or folder_trust(observation)):return False
+    lines=observation.get('visible','').rstrip().splitlines()
+    rules=[i for i,line in enumerate(lines) if re.fullmatch(r'[─━]{10,}',line.strip())]
+    if len(rules)<2 or rules[-1]!=rules[-2]+2 or len(lines)-rules[-1]>8:return False
+    row=rules[-2]+1
+    prompt=lines[row].strip()
+    if prompt=='❯':return True
+    # A suggestion is dimmed by Claude. Literal typed text is never a hint.
+    styled=(observation.get('styled') or '').splitlines()
+    return bool(observation.get('cursor')==[2,row] and row<len(styled)
+                and re.fullmatch(r'❯\s+Try "[^"]+"',prompt)
+                and re.search(r'❯\s+\x1b\[2m'+re.escape(prompt[2:])+r'\x1b\[0m\s*$',styled[row]))
+
+
 def pi_pending_session(observation):
     if observation.get('kind') != 'pi': return None
     bridge = pi_bridge(observation)
@@ -907,9 +998,37 @@ def pi_conversations(observation):
 def pi_dialog(observation):
     return bool(re.search(r'(?i)enter\s+to\s+(?:confirm|select|accept)|(?:↑|↓|arrow keys).*?(?:select|navigate)',observation.get('visible','')[-12000:]))
 
+def codex_file_preview(observation):
+    if observation.get('kind')!='codex':return False
+    footer=' '.join(observation.get('visible','').rstrip().splitlines()[-3:]).lower()
+    return 'esc close' in footer and 'c copy path' in footer and 'p show path' in footer
+
+
+def codex_empty_prompt(observation,lines,index):
+    if lines[index].strip()=='›':return True
+    if (lines[index]!='› Ask Codex to do anything' or observation.get('cursor')!=[2,index]
+            or not lines[-1].rstrip().endswith('? for shortcuts')):return False
+    # A literal draft can have identical text, but lacks the native dim styling.
+    styled=(observation.get('styled') or '').splitlines()
+    return index<len(styled) and bool(re.search(
+        r'›(?:\x1b\[0m)? \x1b\[2mAsk Codex to do anything\x1b\[0m$',styled[index]))
+
+
 def native_input_dialog(observation):
-    # Selection/extension dialogs are not a native backlog capability.
-    return pi_dialog(observation)
+    # A focused file viewer consumes keys even with an empty composer beside it.
+    if codex_file_preview(observation):return True
+    dialog=pi_dialog(observation)
+    if not dialog or observation.get('kind')!='codex':return dialog
+    lines=observation.get('visible','').rstrip().splitlines()
+    # Only disregard navigation prose above a complete empty native editor.
+    # Keep explicit selection prompts, picker shortcuts and unfamiliar layouts.
+    for index in range(max(1,len(lines)-5),len(lines)-2):
+        if (codex_empty_prompt(observation,lines,index) and
+                all(re.fullmatch(r'─{10,}',lines[i].strip()) for i in (index-1,index+1))):
+            output='\n'.join(lines[:index-1])
+            output=re.sub(r'(?i)\buse the arrow keys to navigate\b', '', output)
+            return pi_dialog(dict(visible='\n'.join([output,*lines[index-1:]])))
+    return True
 
 def input_hash(text):
     return hashlib.sha256(text.replace('\r\n','\n').strip().encode()).hexdigest()
@@ -1507,6 +1626,8 @@ def claude_log_activity(path, session, now):
 def provider_activity(observation, candidates=None):
     trust=folder_trust(observation)
     if trust:return state_result('awaiting_trust','folder_trust',trust['title'],int(time.time()),trust['id'])
+    if codex_folder_screen(observation):
+        return state_result('awaiting_trust','terminal_prompt','Review folder trust in the terminal',int(time.time()))
     menu = approval_menu(observation)
     if menu:
         return state_result('approval', 'terminal_prompt', 'Recognized live approval menu; explicit human decision required', int(time.time()), menu['id'])
@@ -2314,14 +2435,15 @@ def execute(request):
         linked=[candidate for candidate in candidates if candidate.get('linked')]
         chosen=linked[0] if len(linked)==1 else None
         result=dict(provider=observation['kind'],instance=observation['identity'], screen=observation['screen'], context=observation['context'],
-                    activity=provider_activity(observation,candidates), log=None, users=[], pending_pi_session=None,pending_codex_session=codex_pending_session(observation,candidates),
-                    pending_codex_input_available=codex_first_input_available(observation,candidates),
+                    activity=provider_activity(observation,candidates), log=None, users=[], pending_pi_session=None,pending_native_session=native_pending_session(observation,candidates),
+                    pending_native_input_available=native_first_input_available(observation,candidates),
                     send_available=bool(observation['identity']) and not observation['in_mode'] and not folder_trust(observation) and not approval_menu(observation)
                         and not native_input_dialog(observation))
         state=active_message_state(observation)
+        result['file_preview']=codex_file_preview(observation)
         if request.get("wake"):result["wake_editor_empty"]=wake_editor_empty(observation)
         result['goose_input_available']=observation['kind']=='goose' and goose_input_available(observation,candidates)
-        result['input_guard']=observation['screen'] if result['pending_codex_input_available'] or result['goose_input_available'] else message_input_guard(observation,state) if state else None
+        result['input_guard']=observation['screen'] if result['pending_native_input_available'] or result['goose_input_available'] else message_input_guard(observation,state) if state else None
         if chosen:
             info=os.stat(chosen['path'])
             result['log']=goose_log(chosen) if observation['kind']=='goose' else dict(conversation=chosen['id'],device=info.st_dev,inode=info.st_ino,size=info.st_size)
@@ -2330,13 +2452,14 @@ def execute(request):
             result['_answered']=answered_inputs(chosen,info,page)
             result['commands']=page.get('commands',[])
             if observation['kind']=='pi': result['pi_session']=chosen['session']
-            if observation['kind']=='codex': result['codex_session']=chosen['session']
+            if observation['kind'] in ('codex','claude'): result['native_session']=chosen['session']
         else:
             result['pending_pi_session']=pi_pending_session(observation)
         return result
     if request.get('action') == 'send':
-        if request.get('pending_codex_session') and not request.get('require_active') and (codex_pending_session(observation)!=request['pending_codex_session'] or not codex_first_input_available(observation)):
-            fail(409,'Original empty Codex session changed; no message was pasted')
+        if request.get('pending_native_session') and not request.get('require_active') and (native_pending_session(observation)!=request['pending_native_session'] or not native_first_input_available(observation)):
+            fail(409,'Original empty session changed; no message was pasted')
+        if codex_file_preview(observation):fail(409,'Close the Codex file preview before sending a message.')
         if native_input_dialog(observation): fail(409,'The native CLI is waiting for input in a dialog. Answer it in the terminal before sending a message.')
         if not observation['identity'] or observation['identity'] != request.get('identity'):
             fail(409, 'Agent process changed; refresh before sending')
@@ -2367,6 +2490,9 @@ def execute(request):
             fresh = observe(request)
             if fresh['identity'] != observation['identity'] or fresh['in_mode'] or provider_activity(fresh)['state'] in ('approval','awaiting_trust') or native_input_dialog(fresh):
                 fail(409, 'Agent or terminal changed; message was not pasted')
+            if not active and request.get('pending_native_session') and (
+                    native_pending_session(fresh)!=request['pending_native_session'] or not native_first_input_available(fresh)):
+                fail(409,'Original empty session changed before paste')
             fresh_state=verify_active_message(request,fresh) if active else None
             fresh_guard=message_input_guard(fresh,fresh_state) if active else fresh['screen']
             if not fresh_guard or fresh_guard!=guard:
@@ -2385,28 +2511,35 @@ def execute(request):
             try: tmux(request, 'delete-buffer', '-b', buffer)
             except Failure: pass
     candidates = conversations(observation)
-    selected = request.get('conversation')
-    if not selected:
+    pending_native=native_pending_session(observation,candidates)
+    trust=folder_trust(observation)
+    # Trust can precede the native thread itself. Never display a remembered
+    # project transcript as the conversation awaiting this launch decision.
+    waiting_for_trust=bool(trust or codex_folder_screen(observation))
+    selected = None if waiting_for_trust else request.get('conversation')
+    if not selected and not waiting_for_trust:
         linked = [c for c in candidates if c['linked']]
         if len(linked) == 1: selected = linked[0]['id']
-        elif len(candidates) == 1 and not observation['env'].get('CC_LAUNCH_ID'): selected = candidates[0]['id']
+        elif not pending_native and len(candidates) == 1 and not observation['env'].get('CC_LAUNCH_ID'): selected = candidates[0]['id']
     chosen = next((c for c in candidates if c['id'] == selected), None)
-    pending_codex=codex_pending_session(observation,candidates)
     if selected and not chosen:
         fail(409, 'Conversation is no longer available for this project')
     result = dict(_card_launch=card_launch(observation),instance=observation['identity'], screen=observation['screen'], context=observation['context'],
                   project=observation['cwd'], provider=observation['kind'], selected=selected,
                   approval=approval_menu(observation), input_request=input_question(observation),
-                  association='process' if chosen and chosen['linked'] else 'project' if chosen else 'process_pending' if pending_codex else 'none',
-                  pending_codex_session=pending_codex,pending_codex_input_available=bool(pending_codex and not chosen and codex_first_input_available(observation,candidates)),
+                  association='process' if chosen and chosen['linked'] else 'project' if chosen else 'process_pending' if pending_native else 'none',
+                  pending_native_session=pending_native,pending_native_input_available=bool(pending_native and not chosen and native_first_input_available(observation,candidates)),
                   conversations=[{k:v for k,v in c.items() if k != 'path'} for c in candidates],
                   activity=provider_activity(observation, candidates),
                   messages=[], older_cursor=None,
                   send_available=bool(observation['identity']) and not observation['in_mode'])
-    if pending_codex:
-        result['send_available']=bool(result['pending_codex_input_available'])
+    if observation['kind']=='codex':
+        result['pending_codex_session']=pending_native
+        result['pending_codex_input_available']=result['pending_native_input_available']
+    if pending_native:
+        result['send_available']=bool(result['pending_native_input_available'])
         if chosen:result['send_reason']='You are viewing older project history. Return to the current new session to send its first message.'
-        elif not result['send_available']:result['send_reason']='New Codex session identified; check its terminal startup prompt or unfinished input before sending.'
+        elif not result['send_available']:result['send_reason']='New session identified; check its terminal startup prompt or unfinished input before sending.'
     if result['input_request'] and result['input_request']['supported']:
         question=result['input_request'];anchor=question_request_id(observation,question,candidates)
         if anchor:
@@ -2425,8 +2558,8 @@ def execute(request):
         result['send_available']=False
         result['send_reason']='Pi is waiting for input in a dialog. Answer it in the terminal before sending a message.'
     result['_token_metrics']=observed_token_metrics(request,observation,chosen,result['association'])
-    result['folder_trust']=folder_trust(observation)
-    if result['folder_trust']:
+    result['folder_trust']=trust
+    if waiting_for_trust:
         result['send_available']=False;result['send_reason']='Folder trust requires an explicit human choice.'
     result['background_tasks']=observed_background_tasks(observation,chosen)
     if chosen:
@@ -2447,7 +2580,7 @@ def execute(request):
             result['_outbox_observation']=dict(log=goose_log(chosen) if observation['kind']=='goose' else dict(conversation=chosen['id'],device=info.st_dev,inode=info.st_ino,size=info.st_size),users=[dict(position=int(message['id']),digest=message.get('input_hash')) for message in result.get('messages',[]) if message['role']=='user' and message.get('input_hash')])
             result['_outbox_observation']['_answered']=answered_inputs(chosen,info,result)
             if observation['kind']=='pi': result['_outbox_observation']['pi_session']=chosen['session']
-            if observation['kind']=='codex': result['_outbox_observation']['codex_session']=chosen['session']
+            if observation['kind'] in ('codex','claude'): result['_outbox_observation']['native_session']=chosen['session']
         if request.get('before') is None:
             result['reply'] = reply_observation(chosen, observation['kind'], request.get('known_reply_version'), None if result.get('history_unchanged') else result)
     result.pop('_interrupted',None)

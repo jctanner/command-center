@@ -540,6 +540,10 @@ fn prepare_cli<'a>(
         Some((user, h)) => (format!("user: {}", json!(user)), h),
         None => (String::new(), dest),
     };
+    pin_cli(binary, sha256, dir)?;
+    Ok((user, host))
+}
+fn pin_cli(binary: &FsPath, sha256: &str, dir: &FsPath) -> Checked<()> {
     let bytes = fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
@@ -568,7 +572,7 @@ fn prepare_cli<'a>(
                 .lines()
                 .any(|l| l.trim() == "build\tvcs.modified=false")
     );
-    Ok((user, host))
+    Ok(())
 }
 
 fn prepare(p: &Policy, h: &Host, dir: &FsPath) -> Checked<String> {

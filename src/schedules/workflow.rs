@@ -30,6 +30,10 @@ pub(super) enum Profile {
     PrWatch,
     #[serde(rename = "observatory-collect")]
     Observatory,
+    #[serde(rename = "ensure-pi-node")]
+    PiNode,
+    #[serde(rename = "harness-update")]
+    HarnessUpdate,
 }
 #[derive(Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "snake_case")]

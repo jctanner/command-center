@@ -66,6 +66,7 @@ use transport::Transport;
 
 pub struct AppState {
     registry: machines::Registry,
+    pi_node_policy: Option<PathBuf>,
     pub port: u16,
     pub public_origin: Option<String>,
     pub tailnet_address: Option<std::net::SocketAddr>,
@@ -117,10 +118,12 @@ impl AppState {
         let features = features::Features::new(path.as_deref())?;
         let transfers = transfers::Service::load(path.is_some())?;
         let board = board::Board::new(path.as_ref().map(|p| p.with_extension("board.sqlite3")))?;
+        let pi_node_policy = path.as_ref().map(|p| p.with_extension("pi-node.json"));
         let registry = machines::Registry::new(config, path, runtime.path())?;
         let (shutdown, _) = tokio::sync::watch::channel(false);
         Ok(Arc::new(Self {
             registry,
+            pi_node_policy,
             features,
             slack,
             email,

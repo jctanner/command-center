@@ -10,6 +10,8 @@ fn fixture() -> (Connection, Catalog, Mutation) {
         binary: "/tmp/test".into(),
         sha256: "b".repeat(64),
         lifecycle_verified: true,
+        pi_local: None,
+        harness: false,
     };
     let d = Definition {
         name: "Collection".into(),
@@ -20,7 +22,9 @@ fn fixture() -> (Connection, Catalog, Mutation) {
             timezone: "America/New_York".into(),
         },
         singleton: true,
-        parameters: Parameters { poll_seconds: 60 },
+        parameters: Parameters {
+            poll_seconds: Some(60),
+        },
     };
     let m = Mutation {
         action: Change::Create,
@@ -197,7 +201,7 @@ fn browser_edits_require_paused_revision_and_invalidate_old_approval() {
     let mut d = m.definition.clone().unwrap();
     request(&mut c, &p, &mut m);
     crate::decisions::test_job_answer(&mut c, m.decision.unwrap(), "Enable this schedule");
-    d.parameters.poll_seconds = 1800;
+    d.parameters.poll_seconds = Some(1800);
     let mut change = Mutation {
         action: Change::Update,
         operation_id: Uuid::new_v4(),
@@ -232,4 +236,157 @@ fn browser_edits_require_paused_revision_and_invalidate_old_approval() {
     change.id = m.id;
     change.revision = 2;
     assert!(apply_paused(&c, &change, Some(&p)).is_err());
+}
+
+#[test]
+fn pi_schedules_stay_paused_and_require_their_own_approval() {
+    let (mut c, mut p, mut m) = fixture();
+    let d = m.definition.as_mut().unwrap();
+    d.operation = pi::OP.into();
+    d.parameters.poll_seconds = None;
+    d.timing = Timing::Cron {
+        expression: "0 3 * * 0".into(),
+        timezone: "America/New_York".into(),
+    };
+    assert!(d.bind(&p).is_err());
+    p.pi_local = Some(true);
+    m.sha256 = Some(d.bind(&p).unwrap().sha256);
+    let mut other = p.clone();
+    other.pi_local = Some(false);
+    assert_ne!(d.bind(&other).unwrap().sha256, *m.sha256.as_ref().unwrap());
+    let original = d.clone();
+    request(&mut c, &p, &mut m);
+    assert!(submit(&mut c, &p, &m, now()).is_err());
+    crate::decisions::test_job_answer(&mut c, m.decision.unwrap(), "Enable this schedule");
+    assert!(submit(&mut c, &other, &m, now()).is_err());
+    let v = submit(&mut c, &p, &m, now()).unwrap();
+    let due = v["after"]["next_at"].as_i64().unwrap();
+    pi::seed(&mut c, &p, original).unwrap();
+    let (_, _, r) = take(&mut c, due).unwrap().unwrap();
+    assert_eq!(
+        r.workflow.as_ref().unwrap().pins.as_ref().unwrap()["operation"],
+        pi::OP
+    );
+    finish_job(
+        &mut c,
+        &m.id.to_string(),
+        r,
+        Outcome::verified(Uuid::new_v4()),
+    )
+    .unwrap();
+    let note: String = c
+        .query_row(
+            "SELECT json_extract(data,'$.note') FROM schedule_runs",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(note.contains("Managed pi Node"));
+}
+
+#[test]
+fn operator_provision_is_paused_once() {
+    let (mut c, mut p, m) = fixture();
+    p.pi_local = Some(false);
+    let mut d = m.definition.unwrap();
+    d.operation = pi::OP.into();
+    assert!(d.bind(&p).is_err());
+    d.parameters.poll_seconds = None;
+    pi::seed(&mut c, &p, d.clone()).unwrap();
+    pi::seed(&mut c, &p, d).unwrap();
+    let (count,profile,enabled,next):(i64,String,bool,Option<i64>)=c.query_row("SELECT count(*),json_extract(data,'$.execution.profile'),json_extract(data,'$.enabled'),next_at FROM schedules",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).unwrap();
+    assert_eq!(
+        (count, profile, enabled, next),
+        (1, "ensure-pi-node".into(), false, None)
+    );
+    assert!(take(&mut c, now() + 86400).unwrap().is_none());
+}
+
+#[test]
+fn harness_migration_preserves_slots_and_invalidates_pi_approval() {
+    let (mut c, mut p, mut m) = fixture();
+    p.pi_local = Some(true);
+    let mut d = m.definition.clone().unwrap();
+    d.operation = pi::OP.into();
+    d.parameters.poll_seconds = None;
+    m.definition = Some(d.clone());
+    m.sha256 = Some(d.bind(&p).unwrap().sha256);
+    request(&mut c, &p, &mut m);
+    let id = m.id.to_string();
+    let original = detail(&c, &id).unwrap();
+    let mut next = p.clone();
+    next.harness = true;
+    d.operation = pi::HARNESS.into();
+    d.timing = Timing::Cron {
+        expression: "20 4 * * 0".into(),
+        timezone: "UTC".into(),
+    };
+    assert!(d.bind(&p).is_err());
+    pi::seed(&mut c, &next, d.clone()).unwrap();
+    pi::seed(&mut c, &next, d).unwrap();
+    let after = detail(&c, &id).unwrap();
+    assert_eq!(after["revision"], 2);
+    assert_eq!(after["enabled"], false);
+    assert_eq!(after["job"]["definition"]["operation"], pi::HARNESS);
+    assert_eq!(
+        after["job"]["definition"]["timing"],
+        original["job"]["definition"]["timing"]
+    );
+    assert_ne!(after["job"]["sha256"], original["job"]["sha256"]);
+    assert!(submit(&mut c, &next, &m, now()).is_err());
+    assert!(take(&mut c, now() + 86400).unwrap().is_none());
+    m.revision = 2;
+    m.operation_id = Uuid::new_v4();
+    m.action = Change::RequestEnable;
+    m.sha256 = Some(after["job"]["sha256"].as_str().unwrap().to_owned());
+    m.decision = None;
+    let req = submit(&mut c, &next, &m, now()).unwrap();
+    m.decision = Some(serde_json::from_value(req["decision"].clone()).unwrap());
+    m.action = Change::Enable;
+    m.operation_id = Uuid::new_v4();
+    assert!(submit(&mut c, &next, &m, now()).is_err());
+    crate::decisions::test_job_answer(&mut c, m.decision.unwrap(), "Enable this schedule");
+    let enabled = submit(&mut c, &next, &m, now()).unwrap();
+    let due = enabled["after"]["next_at"].as_i64().unwrap();
+    assert_eq!(
+        take(&mut c, due).unwrap().unwrap().0.definition.operation,
+        pi::HARNESS
+    );
+}
+
+#[test]
+fn harness_reports_are_strict_and_partial_failures_wake() {
+    let mut report = json!({
+        "claude":{"method":"native","before":"1.2.3","after":"2.0.0","status":"updated"},
+        "pi":{"method":"none","status":"absent"},
+        "codex":{"method":"npm","status":"needs_admin","before":"0.1.0","after":"0.1.0"}
+    });
+    let parse = |v: &Value| Outcome::harness(Uuid::new_v4(), v.to_string().as_bytes());
+    let outcome = parse(&report).unwrap();
+    assert!(outcome.exception);
+    assert_eq!(outcome.reason, "codex_needs_admin");
+    report["pi"]["status"] = json!("current");
+    assert!(parse(&report).is_err());
+    report["pi"]["status"] = json!("absent");
+    report["codex"]["before"] = json!("bad output");
+    assert!(parse(&report).is_err());
+    assert!(parse(&json!({})).is_err());
+}
+
+#[test]
+fn harness_policy_never_broadens_enabled_pi_schedule() {
+    let (mut c, mut p, mut m) = fixture();
+    p.pi_local = Some(false);
+    let mut d = m.definition.clone().unwrap();
+    d.operation = pi::OP.into();
+    d.parameters.poll_seconds = None;
+    m.definition = Some(d.clone());
+    m.sha256 = Some(d.bind(&p).unwrap().sha256);
+    request(&mut c, &p, &mut m);
+    crate::decisions::test_job_answer(&mut c, m.decision.unwrap(), "Enable this schedule");
+    let before = submit(&mut c, &p, &m, now()).unwrap()["after"].clone();
+    p.harness = true;
+    d.operation = pi::HARNESS.into();
+    pi::seed(&mut c, &p, d).unwrap();
+    assert_eq!(detail(&c, &m.id.to_string()).unwrap(), before);
 }

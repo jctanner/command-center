@@ -22,28 +22,100 @@ fn take(c: &mut Connection, at: i64) -> Result<Option<(Job, Schedule, Run)>, Api
         return Ok(None);
     };
     let job: Job = decode(j)?;
-    let pins = json!({"operation":OP,"markov_revision":REV.trim(),"definition_sha256":job.sha256,"parameters":job.definition.parameters});
+    let pins = json!({"operation":job.definition.operation,"markov_revision":REV.trim(),"definition_sha256":job.sha256,"parameters":job.definition.parameters});
     Ok(claim_occurrence(tx, decode(cfg)?, due, at, Some(pins))?.map(|(cfg, r)| (job, cfg, r)))
 }
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Outcome {
+pub(super) struct Outcome {
     outcome: String,
     reason: String,
     started: bool,
     exception: bool,
     run_id: Option<Uuid>,
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    harnesses: Option<Value>,
 }
 impl Outcome {
-    fn unavailable(reason: &str) -> Self {
+    pub(super) fn unavailable(reason: &str) -> Self {
         Self {
             outcome: "unknown".into(),
             reason: reason.into(),
             started: false,
             exception: true,
             run_id: None,
+            harnesses: None,
         }
+    }
+    pub(super) fn verified(id: Uuid) -> Self {
+        Self {
+            outcome: "finished".into(),
+            reason: "verified".into(),
+            started: true,
+            exception: false,
+            run_id: Some(id),
+            harnesses: None,
+        }
+    }
+    pub(super) fn harness(id: Uuid, bytes: &[u8]) -> Checked<Self> {
+        #[derive(Deserialize, Serialize)]
+        #[serde(deny_unknown_fields)]
+        struct Row {
+            method: String,
+            status: String,
+            before: Option<String>,
+            after: Option<String>,
+        }
+        let rows: BTreeMap<String, Row> = serde_json::from_slice(bytes)?;
+        ensure!(rows.len() == 3);
+        let mut failed = vec![];
+        for name in ["claude", "codex", "pi"] {
+            let r = rows
+                .get(name)
+                .ok_or_else(|| anyhow::anyhow!("missing harness"))?;
+            ensure!(matches!(
+                r.method.as_str(),
+                "managed" | "npm" | "native" | "unknown" | "unsupported" | "none"
+            ));
+            for v in [&r.before, &r.after].into_iter().flatten() {
+                ensure!(
+                    v.split('.').count() == 3
+                        && v.split('.').all(|n| !n.is_empty()
+                            && n.len() <= 6
+                            && n.bytes().all(|b| b.is_ascii_digit()))
+                );
+            }
+            match r.status.as_str() {
+                "absent" => ensure!(r.method == "none" && r.before.is_none() && r.after.is_none()),
+                "updated" | "current" => ensure!(
+                    r.before.is_some()
+                        && r.after.is_some()
+                        && (r.before == r.after) == (r.status == "current")
+                        && matches!(r.method.as_str(), "managed" | "npm" | "native")
+                ),
+                "timeout"
+                | "unsupported"
+                | "failed"
+                | "needs_admin"
+                | "missing_npm"
+                | "verification_failed" => failed.push(format!("{name}_{}", r.status)),
+                _ => anyhow::bail!("unknown status"),
+            }
+        }
+        let mut result = Self::verified(id);
+        if !failed.is_empty() {
+            result.outcome = if failed.iter().any(|f| f.ends_with("_timeout")) {
+                "unknown"
+            } else {
+                "failed"
+            }
+            .into();
+            result.exception = true;
+            result.reason = failed.join(", ");
+        }
+        result.harnesses = Some(json!(rows));
+        Ok(result)
     }
     fn parse(bytes: &[u8]) -> Checked<Self> {
         let v: Self = serde_json::from_slice(bytes)?;
@@ -93,8 +165,20 @@ fn finish_job(c: &mut Connection, id: &str, mut r: Run, result: Outcome) -> Resu
         .workflow
         .as_mut()
         .ok_or_else(|| bad("Missing workflow receipt"))?;
+    let operation = receipt
+        .pins
+        .as_ref()
+        .and_then(|v| v["operation"].as_str())
+        .unwrap_or(OP);
+    let label = if operation == pi::HARNESS {
+        "Harness update"
+    } else if operation == pi::OP {
+        "Managed pi Node"
+    } else {
+        "Observatory"
+    };
     if result.exception && old.as_deref() != Some(&result.reason) {
-        let exceptions = json!([{"target":OP,"reasons":[result.reason]}]);
+        let exceptions = json!([{"target":operation,"reasons":[result.reason]}]);
         receipt.event_recorded =
             crate::wakes::workflow_exception(&tx, id, r.due, receipt.id, exceptions)?;
         if receipt.event_recorded {
@@ -115,7 +199,7 @@ fn finish_job(c: &mut Connection, id: &str, mut r: Run, result: Outcome) -> Resu
         other => other,
     }
     .into();
-    r.note = format!("Observatory · {} · {}", result.outcome, result.reason);
+    r.note = format!("{label} · {} · {}", result.outcome, result.reason);
     r.progress.ended = Some(now());
     if tx.execute("UPDATE schedule_runs SET phase=?, data=? WHERE id=? AND due=? AND phase='claimed' AND json_extract(data,'$.workflow.id')=?",params![r.phase,checked(&r)?,id,r.due,r.workflow.as_ref().map(|v|v.id.to_string())]).map_err(db)?!=1{return Err(conflict("Occurrence already settled"))}
     tx.commit().map_err(db)
@@ -124,7 +208,15 @@ fn finish_job(c: &mut Connection, id: &str, mut r: Run, result: Outcome) -> Resu
 async fn dispatch(s: &AppState, job: Job, cfg: &Schedule, run: &Run) -> Checked<Outcome> {
     // One trigger-capable step. Each subsequent short Markov process can
     // only poll that UUID. The monotonic deadline includes reconnect time.
-    let budget = u64::from(job.definition.parameters.poll_seconds);
+    if matches!(job.definition.operation.as_str(), pi::OP | pi::HARNESS) {
+        return pi::dispatch(s, &job, cfg, run).await;
+    }
+    let budget = u64::from(
+        job.definition
+            .parameters
+            .poll_seconds
+            .ok_or_else(|| anyhow::anyhow!("budget"))?,
+    );
     let deadline = tokio::time::Instant::now() + Duration::from_secs(budget);
     let mut previous: Option<Outcome> = None;
     for _ in 0..budget.div_ceil(80) {
@@ -252,6 +344,9 @@ async fn step(
 
 pub(crate) async fn worker(s: Arc<AppState>) {
     let mut stop = s.shutdown.subscribe();
+    if let Err(e) = pi::provision(&s).await {
+        tracing::warn!("Managed maintenance schedule setup failed: {e}");
+    }
     loop {
         if *stop.borrow() {
             break;
