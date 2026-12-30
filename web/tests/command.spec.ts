@@ -213,20 +213,20 @@ test('Command hosts native and ACP chats, keeps worker drafts and refuses replac
  const refresh=pane.locator('.cmd-bar').getByText('Refresh',{exact:true});
  const incoming=(topic:string)=>save({id:randomUUID(),topic,revision:0,action:'create',brief:{...brief,question:topic}});
  incoming('incoming');
- await refresh.click();
+ await pane.getByLabel('More Command controls').click();await refresh.click();
  await expect(pane.locator('.cmd-brief h2')).toHaveText('incoming');
  await expect(pane.locator('.cmd-brief')).toBeVisible();
  await page.keyboard.press('Escape');
  await composer.fill('Draft in progress');
  incoming('deferred');
- await refresh.click();
+ await pane.getByLabel('More Command controls').click();await refresh.click();
  await expect(pane.locator('.cmd-cards')).toContainText('deferred');
  await expect(pane.locator('.cmd-panel')).toBeHidden();
  await expect(composer).toHaveValue('Draft in progress');
  await composer.fill('');
- await pane.getByRole('button',{name:'History',exact:true}).click();
+ await pane.getByLabel('More Command controls').click();await pane.getByRole('button',{name:'Full chat history',exact:true}).click();
  await expect(pane.locator('canvas')).toBeHidden();
- await pane.getByRole('button',{name:'Gordon',exact:true}).click();
+ await pane.getByLabel('More Command controls').click();await pane.getByRole('button',{name:'Show Gordon',exact:true}).click();
  await pane.getByRole('button',{name:'Toggle decisions'}).click();
  await pane.locator('.cmd-cards button').filter({hasText:brief.question}).click();
  await expect(pane.getByText(brief.recommendation)).toBeVisible();
@@ -238,7 +238,7 @@ test('Command hosts native and ACP chats, keeps worker drafts and refuses replac
  await expect(pane.locator('canvas')).toBeVisible();
  await expect(composer).toHaveValue('');
  const scrollback=pane.locator('.agent-history');
- for(const [width,height,min,max] of [[1440,900,120,140],[3840,2160,650,850],[2560,1440,350,450],[393,852,340,700]]){
+ for(const [width,height,min,max] of [[1440,900,180,255],[3840,2160,565,680],[2560,1440,350,450],[393,852,340,700]]){
   await page.setViewportSize({width,height});
   const wake=scrollback.locator('[data-message-id=batch]');
   await expect(wake.locator(':scope > details > summary')).toContainText('3 events · CC-73 replied, CC-139 needs approval, release.cut answered · Acknowledged');
@@ -263,7 +263,13 @@ test('Command hosts native and ACP chats, keeps worker drafts and refuses replac
  await expect(composer).toHaveValue(new RegExp(id));
  const workerSwarm=pane.getByRole('button',{name:'Worker · Machine · Working'});
  await expect(workerSwarm.locator('svg')).toHaveCount(3); // Unknown context plus two for work.
+ await workerSwarm.focus();
+ await expect(pane.locator('.cmd-hover')).toContainText('Machine · pi · working');
  await workerSwarm.press('Enter');
+ const preview=page.getByRole('dialog',{name:'Agent preview'});
+ await expect(preview).toContainText('No verified live conversation');
+ await expect(preview.getByRole('textbox')).toHaveCount(0);
+ await preview.getByText('Open agent').click();
  await expect(page.locator('#queue-pane .queue-card.selected')).toContainText('Worker');
  await expect(composer).toHaveValue('Private worker draft');
  await expect(page.locator('#queue-pane .cmd-orbit')).toHaveCount(0);
@@ -295,17 +301,17 @@ test('Command hosts native and ACP chats, keeps worker drafts and refuses replac
  // A sole coordinator discovered after a stale preference needs no picker interaction.
  await page.setViewportSize({width:1440,height:900});
  items=[worker,{...pi,attention:{instance:'discovered'}}];
- await refresh.click();
+ await pane.getByLabel('More Command controls').click();await refresh.click();
  await expect(select).toHaveValue(/discovered/);
  await expect(composer).toBeEnabled();
  await composer.fill('Keep on original process');
  items=[worker,{...pi,attention:{instance:'replacement'}}];
- await refresh.click();
+ await pane.getByLabel('More Command controls').click();await refresh.click();
  await expect(select).toHaveValue(/replacement/);
  await expect(composer).toHaveValue('');
  await expect(composer).toBeEnabled();
  items=[worker,claude];
- await refresh.click();
+ await pane.getByLabel('More Command controls').click();await refresh.click();
  await expect(pane.locator('.agent-history')).toContainText('Claude report');
  await expect(composer).toHaveValue('');
  items=[worker,pi,claude];
@@ -345,7 +351,7 @@ test('Gordon keeps butterflies through idle and partial scans, sizes by context 
  const refresh=pane.locator('.cmd-bar').getByText('Refresh',{exact:true});
  workers[0].activity.state='ready';workers[0].runtime_seconds=86400;
  workers[0].token_metrics.context.used=75;
- await refresh.click();
+ await pane.getByLabel('More Command controls').click();await refresh.click();
  await expect(atlas).toHaveAttribute('data-state','ready');
  await expect(atlas.locator('svg')).toHaveCount(4);
  expect(await offset()).toBeGreaterThan(young+400);
@@ -353,7 +359,7 @@ test('Gordon keeps butterflies through idle and partial scans, sizes by context 
  const center=await offset();
  workers[0].token_metrics.context.used=80;
  workers[0].activity.state='working';
- await refresh.click();
+ await pane.getByLabel('More Command controls').click();await refresh.click();
  await expect(atlas.locator('svg')).toHaveCount(7);
  expect(await offset()).toBeCloseTo(center);
  await page.screenshot({path:'/tmp/cc228-wide.png'});
@@ -369,15 +375,15 @@ test('Gordon keeps butterflies through idle and partial scans, sizes by context 
   const areas=(await centers()).map(({x,y},i)=>start[i].x*y-start[i].y*x);
   return Math.min(...areas)<-1&&Math.max(...areas)>1;
  }).toBe(true);
- await pane.locator('.cmd-bar').getByText('Pause',{exact:true}).click();
+ await pane.getByLabel('More Command controls').click();await pane.locator('.cmd-bar').getByText('Pause animation',{exact:true}).click();
  const paused=await centers();
  workers[3].activity.state='working';
- await refresh.click();
+ await pane.getByLabel('More Command controls').click();await refresh.click();
  await expect(all.nth(3)).toHaveAttribute('data-state','working');
  expect(await centers()).toEqual(paused);
- await pane.locator('.cmd-bar').getByText('Play',{exact:true}).click();
+ await pane.getByLabel('More Command controls').click();await pane.locator('.cmd-bar').getByText('Resume animation',{exact:true}).click();
  host.limited=true;host.items=workers.slice(1);
- await refresh.click();
+ await pane.getByLabel('More Command controls').click();await refresh.click();
  await expect(atlas).toBeDisabled();
  await expect(atlas.locator('svg')).toHaveCount(5);
  const pose=()=>atlas.evaluate(el=>[el.style.transform,el.innerHTML]);
@@ -387,7 +393,7 @@ test('Gordon keeps butterflies through idle and partial scans, sizes by context 
  expect(await pose()).toEqual(frozen);
  await expect(all).toHaveCount(11);
  host.limited=false;
- await refresh.click();
+ await pane.getByLabel('More Command controls').click();await refresh.click();
  await expect(atlas).toHaveCount(0);
  await expect(all).toHaveCount(10);
  await page.setViewportSize({width:393,height:852});
@@ -429,7 +435,7 @@ test('only a shared CC ticket synchronizes paths while each swarm keeps its own 
   expect(a[1]+b[1]).toBeCloseTo(0,1);
  }
  items[1].ticket_number=43;
- await page.locator('.cmd-bar').getByText('Refresh',{exact:true}).click();
+ await page.getByLabel('More Command controls').click();await page.locator('.cmd-bar').getByText('Refresh',{exact:true}).click();
  await expect(pair).toHaveCount(0);
  await expect(page.locator('.cmd-butterfly')).toHaveCount(3);
 });
@@ -519,7 +525,7 @@ test('Command wake controls require selection, show pending review and keep paus
  await page.screenshot({path:'/tmp/cc233-wakes-phone.png'});
  await modal.getByText('Close',{exact:true}).click();
  await page.getByRole('button',{name:'Command options'}).click();
- await expect(page.locator('.cmd-wake-toggle')).toHaveText('Wakes · 1');
+ await expect(page.locator('.cmd-wake-toggle')).toHaveText('Wakes paused · 1');
  await expect(page.locator('.cmd-wake-toggle')).toHaveAccessibleName('Wakes · Paused · 1 pending');
  await expect(page.locator('.cmd-wake-toggle')).toHaveAttribute('title',/Paused · 1 selected .*Last wake/);
  await expect(page.locator('.cmd-bar')).not.toContainText('Last wake');
@@ -742,7 +748,7 @@ test('watched live approvals use native and ACP guards, never coordinator decisi
  items=[];
  await page.keyboard.press('Escape');
  await page.setViewportSize({width:1920,height:1080});
- await page.locator('.cmd-bar').getByText('Refresh').click();
+ await page.getByLabel('More Command controls').click();await page.locator('.cmd-bar').getByText('Refresh').click();
  await expect(toggle).toHaveCount(0);
  expect(posts).toHaveLength(2);
 });
@@ -786,7 +792,7 @@ test('scheduled windows share a group and an orbit while preserving individual a
  await expect(page.locator('.cmd-butterfly')).toHaveCount(2);
  const group=page.locator('.cmd-butterfly[data-name="3 runs · Hourly watcher"]');
  await expect(group).toHaveAttribute('data-waiting','true');
- await group.click();await expect(page.locator('.queue-card.selected')).toHaveAttribute('data-agent-id','a1');
+ await group.click();await page.locator('.cmd-preview').getByText('Open agent').click();await expect(page.locator('.queue-card.selected')).toHaveAttribute('data-agent-id','a1');
 });
 
 test('capacity strip beside Gordon keeps the input centered and collapses on phones',async({page})=>{
@@ -1321,4 +1327,80 @@ for(const surface of ['command','settings'])test('stale wake owner requires inbo
  await save.click();
  await expect(panel.getByRole('button',{name:'Pause wakes'})).toBeVisible();
  expect(writes).toEqual([...expected,{action:'dismiss',revision:7,events:[88]},{action:'configure',revision:8,owner:current.key,watch_all:true,workers:[]}]);
+});
+
+test('Gordon keeps the split local and previews verified worker messages without writes',async({page})=>{
+ await page.setViewportSize({width:1536,height:864});
+ await page.emulateMedia({reducedMotion:'reduce'});
+ const items=['CC-coordinator','Studio','Review'].map((name,i)=>({
+  id:'item'+i,session:'$0',session_name:'work',window:'@'+i,window_name:name,pane:'%'+i,project:'/fixture',
+  agent:i===2?'claude':'pi',status:'live',attention:{instance:'p'+i,history_id:'thread'+i},
+  activity:{state:'ready',source:'pi_bridge'},acp:i===2?{broker:'worker',instance:'b2',conversation:'thread2'}:undefined
+ }));
+ const writes:string[]=[];
+ let stale=false,reads=0;
+ await page.route('**/api/v1/queue',r=>r.fulfill({json:{hosts:[{id:'fixture',name:'Machine',connection_revision:'rev',items}]}}));
+ await page.route('**/agents/conversation?*',r=>{
+  const i=new URL(r.request().url()).searchParams.get('pane')!.slice(1);
+  if(i==='1')reads++;
+  return r.fulfill({json:{provider:'pi',instance:'p'+i,conversations:[],association:'process',selected:'thread'+i,
+   messages:[{id:'1',role:'assistant',text:'Preview <img src=x> '+i}],send_available:true,message_token:'fixture'}});
+ });
+ await page.route('**/acp/worker?*',r=>r.fulfill({json:{instance:'b2',session_id:stale?'changed':'thread2',messages:[{role:'assistant',text:'Review report'}]}}));
+ await page.goto(base+'/#/command');
+ const area=page.locator('.agent-composer textarea'),history=page.locator('.cmd-main .agent-history');
+ await expect(area).toHaveAttribute('placeholder','Message Gordon…');
+ const height=()=>history.evaluate(el=>el.clientHeight);
+ const ambient=await height();
+ await area.fill('Keep this draft');
+ await page.getByRole('button',{name:'Conversation',exact:true}).click();
+ const conversation=await height();
+ expect(conversation).toBeGreaterThan(ambient+100);
+ await page.getByRole('button',{name:'Focus',exact:true}).click();
+ expect(await height()).toBeGreaterThan(conversation+60);
+ const split=page.getByRole('separator',{name:'Resize Gordon and conversation'});
+ const box=(await split.boundingBox())!;
+ await page.mouse.move(box.x+10,box.y+10);await page.mouse.down();
+ await page.mouse.move(box.x+10,box.y+130);await page.mouse.up();
+ const dragged=Number(await split.getAttribute('aria-valuenow'));expect(dragged).toBeGreaterThan(20);
+ await split.press('ArrowUp');await expect(split).toHaveAttribute('aria-valuenow',String(dragged-4));
+ await expect(area).toHaveValue('Keep this draft');
+ await page.reload();await expect(split).toHaveAttribute('aria-valuenow',String(dragged-4));
+ await expect(area).toBeVisible();
+ page.on('request',r=>{if(r.method()!=='GET')writes.push(r.method())});
+ const studio=page.locator('.cmd-butterfly[data-name=Studio]'),review=page.locator('.cmd-butterfly[data-name=Review]');
+ await studio.hover();await expect(page.locator('.cmd-hover')).toContainText('Studio');expect(reads).toBe(0);
+ await studio.click();
+ const preview=page.getByRole('dialog',{name:'Agent preview'});
+ await expect(preview).toContainText('Preview <img src=x> 1');
+ await expect(preview.locator('img,textarea')).toHaveCount(0);
+ await page.keyboard.press('Escape');
+ await review.click();await expect(preview).toContainText('Review report');
+ await page.keyboard.press('Escape');
+ stale=true;await review.click();await expect(preview).toContainText('No verified live conversation');
+ await expect(preview).not.toContainText('Review report');
+ await page.keyboard.press('Escape');
+ expect(writes).toEqual([]);
+ await page.getByLabel('Toggle decisions').click();
+ await page.getByText('Live prompts',{exact:true}).click();
+ await expect(page.getByRole('dialog',{name:'Needs You'})).toBeVisible();
+});
+
+test('a paused answer stays in the Wakes indicator and explains the pending delivery',async({page})=>{
+ await page.setViewportSize({width:1066,height:1333});
+ await page.route('**/api/v1/command/wakes',r=>r.fulfill({json:{
+  policy:{owner:{name:'Coordinator',host:'fixture',pane:'%1',instance:'fixture'},paused:true,workers:[]},
+  count:9,decision_warning:'Decision waiting. Coordinator wakes are paused.',pending:[],history:[]
+ }}));
+ await page.route('**/api/v1/command/wakes/targets',r=>r.fulfill({json:[]}));
+ await page.goto(base+'/#/command');
+ const wakes=page.locator('.cmd-wake-toggle');
+ await expect(wakes).toHaveText('Wakes paused · 9');
+ await expect(page.locator('.cmd-decision-warning')).toBeHidden();
+ await wakes.click();
+ await expect(page.getByRole('dialog',{name:'Coordinator wakes'})).toContainText('You answered a decision.');
+ await page.keyboard.press('Escape');
+ await page.setViewportSize({width:390,height:844});
+ await expect(page.locator('.cmd-decision-warning')).toHaveText('Answer queued · Wakes paused');
+ await expect(page.locator('.cmd-decision-warning')).toBeInViewport();
 });

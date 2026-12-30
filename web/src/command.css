@@ -6,7 +6,7 @@
 .cmd-bar {padding:10px 16px}
 .cmd-bar select {max-width:320px;margin-right:auto;background:var(--cc-surface);border:1px solid var(--cc-border);color:var(--cc-text);border-radius:8px;padding:8px;min-width:0}
 .cmd-bar button,.cmd-bar select {font-size:13px;min-height:36px}
-.cmd-bar button:first-of-type,.cmd-bar button[aria-pressed=true],.cmd-panel button[aria-pressed=true] {background:var(--cc-accent-soft);border-color:var(--cc-accent);color:var(--cc-accent)}
+.cmd-bar>button:first-of-type,.cmd-bar button[aria-pressed=true],.cmd-panel button[aria-pressed=true] {background:var(--cc-accent-soft);border-color:var(--cc-accent);color:var(--cc-accent)}
 .cmd-status:not(:empty){padding:6px 16px;color:var(--cc-yellow);text-align:center;font-size:13px}
 .cmd-main #queue-pane {display:flex;flex-direction:column;align-items:stretch;width:100%;padding:0 16px 14px;gap:0;min-height:0}
 #command-pane :is(.queue-heading,.queue-list,.queue-back,.queue-feedback[data-error=false]) {display:none}
@@ -38,10 +38,7 @@
 }
 #command-pane .cmd-main:not(.full-history) .queue-detail>:not(.cmd-orbit,.acp-integrated-chat,.agent-composer),
 #command-pane .cmd-main:not(.full-history) .acp-integrated-chat>:not(.cmd-orbit,.agent-composer) {width:var(--chat-width);margin-inline:var(--chat-left) var(--chat-right)}
-#command-pane .cmd-main:not(.full-history) .agent-history {flex:0 1 auto;max-height:min(17dvh,130px);padding:4px 0;scrollbar-width:thin;mask-image:linear-gradient(transparent,#000 7px)}
-@media (min-width:721px) and (min-height:900px) {
- #command-pane .cmd-main:not(.full-history) .agent-history {max-height:min(38dvh,50dvh - 320px)}
-}
+#command-pane .cmd-main:not(.full-history) .agent-history {padding:4px 0;scrollbar-width:thin;mask-image:linear-gradient(transparent,#000 7px)}
 #command-pane .cmd-main:not(.full-history) .agent-message {border:0;background:transparent;padding:4px 8px;margin:0;color:var(--cc-text);font-size:14px}
 #command-pane .cmd-main:not(.full-history) .agent-message.user {width:fit-content;max-width:90%;margin-left:auto;background:var(--cc-raised);border-radius:14px;padding:5px 12px}
 #command-pane .cmd-main:not(.full-history) .agent-message>small:first-child {display:none}
@@ -92,10 +89,6 @@
  .cmd-bar {padding:6px;gap:5px;flex-wrap:wrap}
  .cmd-bar select {flex:1 1 120px;min-width:120px}
  .cmd-bar button,.cmd-bar select {font-size:12px;padding:5px}
- .cmd-bar button:last-child{display:none}
- .cmd-bar button:nth-last-child(2){font-size:0;min-width:32px}
- .cmd-bar button:nth-last-child(2)::before{content:"Ⅱ";font-size:14px}
- .cmd-bar button[aria-pressed=true]:nth-last-child(2)::before{content:"▶"}
  .cmd-brief,.cmd-panel aside {padding:14px}
  .cmd-panel-heading {padding:10px;gap:5px}
  .cmd-panel-heading::before {display:none}
@@ -276,3 +269,34 @@ html:not(.compact-client) .cmd-panel .cmd-brief>.cmd-actions {
  background:var(--cc-surface);border-top:1px solid var(--cc-border)
 }
 html:not(.compact-client) .cmd-panel .cmd-brief:not(:has(.cmd-actions)) {padding-bottom:22px}
+
+.cmd-more {position:fixed;inset:auto 16px auto auto;margin:0;padding:5px;border:1px solid var(--cc-border);background:var(--cc-surface);border-radius:12px;box-shadow:0 12px 30px #0005}
+.cmd-tools {display:grid;gap:4px}
+.cmd-tools button {background:transparent;text-align:left;border-color:transparent}
+.cmd-tools button:hover {background:var(--cc-raised)}
+.cmd-layout {display:none}
+.cmd-bar .cmd-held {color:var(--cc-yellow);border-color:color-mix(in srgb,var(--cc-yellow) 45%,transparent)}
+.cmd-hover {position:fixed;z-index:3000;max-width:min(310px,90vw);padding:8px 12px;border-radius:10px;background:var(--cc-surface);border:1px solid var(--cc-border-strong);box-shadow:0 6px 20px #0004;white-space:pre-line;overflow-wrap:anywhere;pointer-events:none;color:var(--cc-muted);font-size:13px}
+.cmd-hover::first-line {font-weight:650;color:var(--cc-text)}
+.cmd-preview .ui-body>p {color:var(--cc-muted)}
+.cmd-preview section {margin-top:14px;overflow-wrap:anywhere}
+.cmd-preview strong {display:block;margin:14px 0 4px;color:var(--cc-accent);font-size:13px}
+.compact-client .cmd-tools {display:contents}
+html:not(.compact-client) #command-pane {
+ .cmd-decision-warning.cmd-queued {display:none}
+ .cmd-short .cmd-butterfly:not(:hover,:focus-visible)::after {display:none}
+ .cmd-bar select {min-width:126px}
+ .cmd-main.has-chat .cmd-orbit {flex:calc(100 - var(--cmd-chat)) 1 0;min-height:min(135px,22dvh)}
+ .cmd-main.has-chat:not(.full-history) .agent-history {flex:var(--cmd-chat) 1 0;max-height:none;min-height:min(105px,17dvh);align-content:safe end}
+ .cmd-main.has-chat .cmd-layout {display:flex;align-items:center;justify-content:center;gap:3px;margin:2px 0 5px}
+ .cmd-layout button {font-size:12px;padding:4px 10px;border-radius:18px;color:var(--cc-muted);background:none;border-color:transparent}
+ .cmd-layout button:hover {color:var(--cc-text)}
+ .cmd-layout button[aria-pressed=true] {background:var(--cc-accent-soft);color:var(--cc-accent)}
+ .cmd-divider {cursor:row-resize;touch-action:none;width:54px;height:26px;display:grid;place-items:center}
+ .cmd-divider::before {content:"";width:38px;height:4px;background:var(--cc-border-strong);border-radius:5px}
+ .cmd-divider:is(:hover,:focus-visible)::before {background:var(--cc-accent)}
+ .cmd-main:not(.full-history) .agent-message.assistant {padding-left:14px;border-left:2px solid color-mix(in srgb,var(--cc-blue) 45%,transparent);border-radius:0}
+ .cmd-main:not(.full-history) .agent-message.user {margin-block:6px}
+ .cmd-main .composer-input button[type=submit]:not([data-command=true]) {font-size:0;min-width:40px;width:40px;padding:0;flex:none;min-height:40px;border-radius:50%}
+ .cmd-main .composer-input button[type=submit]:not([data-command=true])::before {content:'↑';font-size:21px;line-height:1}
+}

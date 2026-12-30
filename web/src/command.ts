@@ -1,3 +1,4 @@
+import {commandLayout} from './command-layout';
 import {dialogClose} from './dialog-close';
 import {compactClient} from './layout';
 import {CommandMobile,type PhoneTab} from './command-mobile';
@@ -41,6 +42,11 @@ const group=(d:Decision)=>d.status==='open'?0:d.status==='answered'?1:d.status==
 export class CommandWorkspace {
  private capacity=new Capacity();
  private telemetry=new Telemetry();
+ private prompt(form:HTMLFormElement|null,gordon:boolean){
+  const area=form?.querySelector('textarea');
+  if(area&&['Message this agent…','Message Gordon…'].includes(area.placeholder))
+   area.placeholder=gordon?'Message Gordon…':'Message this agent…';
+ }
  private observedComposer:HTMLFormElement|null=null;
  private composerSize=new ResizeObserver(()=>{
   const form=this.observedComposer;
@@ -79,15 +85,16 @@ export class CommandWorkspace {
  }
  private panel=el('dialog','','cmd-panel');
  private toggle=button('Decisions',()=>this.showDecisions());
- private history=button('History',()=>this.showHistory(!this.full));
+ private live:HTMLButtonElement;
+ private history=button('Full chat history',()=>this.showHistory(!this.full));
  private full=false;
  private initialized=false;
  private close=dialogClose(()=>this.panel.close());
  private back=button('All decisions',()=>this.showDecisions());
  private error=el('div','','cmd-status');
- private motion=button('Pause',()=>{
-  const paused=this.motion.textContent==='Pause';
-  this.motion.setAttribute('aria-pressed',String(paused));this.orbit.setPaused(paused);this.motion.textContent=paused?'Play':'Pause';
+ private motion=button('Pause animation',()=>{
+  const paused=this.motion.getAttribute('aria-pressed')!=='true';
+  this.motion.setAttribute('aria-pressed',String(paused));this.orbit.setPaused(paused);this.motion.textContent=paused?'Resume animation':'Pause animation';
  });
  private preferred='';
  private active=false;
@@ -108,7 +115,8 @@ export class CommandWorkspace {
   this.approvals=new CommandApprovals(target=>{this.panel.close();openAgent(target)},refreshQueue);
   this.orbit=new CommandOrbit(openAgent);
   const bar=el('div','','cmd-bar'),body=el('div','','cmd-body');
-  const live=button('Live prompts',()=>prompts(live));
+  this.live=button('Live prompts',()=>{this.panel.close();prompts(this.toggle)});
+  commandLayout(this.main,this.orbit.element);
   this.queue.before(this.anchor);
   this.status.setAttribute('role','status');
   this.chats.setAttribute('aria-label','Coordinator');
@@ -118,7 +126,30 @@ export class CommandWorkspace {
    try{localStorage.setItem('cc.command.coordinator',this.preferred)}catch{}
    select();
   };
-  bar.append(this.chats,this.toggle,this.history,live,this.wakes.toggle,this.telemetry.toggle,this.motion,button('Refresh',()=>{this.refresh();this.refreshQueue()}));
+  const menu=el('div','','cmd-more'),more=el('button','•••');
+  more.type='button';more.className='cmd-wide-action';more.setAttribute('aria-label','More Command controls');
+  menu.popover='auto';
+  menu.ontoggle=()=>more.setAttribute('aria-expanded',String(menu.matches(':popover-open')));
+  more.onclick=()=>{
+   menu.togglePopover();
+   if(menu.matches(':popover-open')){
+    menu.style.top=more.getBoundingClientRect().bottom+5+'px';
+    this.motion.focus();
+   }
+  };
+  const refresh=button('Refresh',()=>{this.refresh();this.refreshQueue()});
+  const tools=el('div','','cmd-tools');
+  tools.append(this.motion,refresh,this.history);
+  tools.onclick=()=>{if(menu.matches(':popover-open')){menu.hidePopover();more.focus()}};
+  bar.append(this.chats,this.toggle,this.telemetry.toggle,this.wakes.toggle,more,menu);
+  this.moveTools=()=>{
+   const parent=compactClient()?bar:menu;
+   if(parent!==tools.parentElement){
+    if(menu.matches(':popover-open'))menu.hidePopover();
+    parent.append(tools);
+   }
+  };
+  this.moveTools();
   for(const b of [this.toggle,this.history,this.telemetry.toggle])b.classList.add('cmd-wide-action');
   this.toggle.setAttribute('aria-label','Toggle decisions');
   this.motion.title='Pause or resume Gordon';
@@ -144,7 +175,9 @@ export class CommandWorkspace {
   if(tab!=='Decisions')this.approvals.collapse();
   this.syncOrbit();
  }
+ private moveTools:()=>void;
  private layout(){
+  this.moveTools();
   if(!this.visible)return;
   this.signature=this.listSignature='';
   this.telemetry.show(false);
@@ -175,7 +208,7 @@ export class CommandWorkspace {
   const bottom=history&&history.scrollHeight-history.clientHeight-history.scrollTop<60;
   this.full=value;
   this.main.classList.toggle('full-history',value);
-  this.history.textContent=value?'Gordon':'History';
+  this.history.textContent=value?'Show Gordon':'Full chat history';
   this.history.setAttribute('aria-pressed',String(value));
   this.syncOrbit();
   if(history&&bottom)history.scrollTop=history.scrollHeight;
@@ -199,12 +232,14 @@ export class CommandWorkspace {
  setVisible(value:boolean){
   if(this.visible===value)return;
   this.visible=value;
+  if(value)this.moveTools();
   clearInterval(this.timer);this.generation++;
   if(!value){
    this.mobile.collapse();this.telemetry.show(false);this.capacity.dialog.close();this.wakes.dialog.close();
    this.panel.close();
    this.main.append(this.orbit.element,this.capacity.toggle);
    this.syncOrbit();
+   this.prompt(this.observedComposer,false);
    this.anchor.after(this.queue);
 
    return;
@@ -243,12 +278,16 @@ export class CommandWorkspace {
    for(const c of choices)this.chats.append(new Option(c.label,c.key));
    this.chats.value=current?.key||'';
    this.chats.disabled=!choices.length;
+   this.chats.title=current?.label||'Choose coordinator';
+   if(choices.length===1&&current)this.chats.options[0].text='Gordon';
    this.main.dataset.prompt=msgForChat(this.preferred,choices.length,loaded);
   }
   return current;
  }
  mount(form:HTMLFormElement|null){
+  this.prompt(form,true);
   if(form!==this.observedComposer){
+   this.prompt(this.observedComposer,false);
    this.composerSize.disconnect();
    this.observedComposer=form;
    if(form)this.composerSize.observe(form,{box:'border-box'});
@@ -342,6 +381,7 @@ export class CommandWorkspace {
    }else if(d.brief.about)b.append(el('p',d.brief.about,'cmd-preview'));
    b.setAttribute('aria-current',String(d===current));if(!b.parentElement)cards.append(b);
   }
+  this.list.append(this.live);
   this.list.append(cards);
   if(!rows.length&&compactClient()&&!this.shelf){
    const empty=el('div','','cmd-caught');

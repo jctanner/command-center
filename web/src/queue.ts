@@ -550,7 +550,7 @@ export class AttentionQueue {
         const used=context?.used,capacity=context?.window;
         const fill=!metrics?.stale&&metrics?.association!=='project'&&(!metrics?.instance||metrics.instance===instance)&&
           used!=null&&used>=0&&capacity!=null&&capacity>0?Math.min(1,used/capacity):undefined;
-        return [{schedule:item.schedule,watch:item.wake_watch,name:agentTitle(item),machine:h.name,state:h.error?'disconnected':state,
+        return [{provider:item.agent,acp:item.acp,conversation:item.attention?.history_id,schedule:item.schedule,watch:item.wake_watch,name:agentTitle(item),machine:h.name,state:h.error?'disconnected':state,
           runtime:item.runtime_seconds,fill,ticket:item.ticket_number,
           target:{host:h.id,connection:h.connection_revision,session:item.session,window:item.window,pane:item.pane,instance}}];
       }));
@@ -735,6 +735,7 @@ export class AttentionQueue {
     const data = this.detailData;
     this.sendButton.disabled = this.submitting || !!data?.input_request || (this.chosen() ? stateOf(this.chosen()!.item) === 'disconnected' : true) || !data?.send_available || !data.message_token || !this.composer.value.trim() || new TextEncoder().encode(this.composer.value).length > 12000 || this.uncertain.has(this.draftKey());
     this.sendButton.textContent=this.currentActivity()?.state==='working'?'Queue message':'Send message';
+    this.sendButton.title=this.sendButton.textContent;
     this.composer.readOnly = this.submitting || !data?.instance || !!data?.approval || !!data?.input_request || !!data?.attention;
     this.renderApproval();
     this.renderActivity();

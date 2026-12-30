@@ -1,10 +1,11 @@
+import {agentSummary,WorkerPreview,type PreviewAgent} from './command-preview';
 import type {WorkflowRuns} from './workflow-runs';
 import {CommandSignals} from './command-signals';
 import {Gordon,newOrbit,projectOrbit,type Orbit} from './gordon';
 import type {QueueTarget} from './queue';
 import {Swarm} from './butterfly';
 
-type Agent={schedule?:{id:string;title:string;due:number};members?:QueueTarget[];watch?:'paused'|'watched'|'muted';ticket?:number;name:string;machine:string;state:string;runtime?:number|null;fill?:number;target:QueueTarget};
+type Agent=PreviewAgent&{schedule?:{id:string;title:string;due:number};members?:QueueTarget[];watch?:'paused'|'watched'|'muted';ticket?:number;fill?:number};
 type Host={id:string;connection_revision:string;error?:string;limited:boolean;items:{pane:string;attention?:{instance:string}}[]};
 
 type Flight={id:string;agent:Agent;button:HTMLButtonElement;phase:number;orbit:Orbit;shared?:{orbit:Orbit;runtime:number};time:number;pace:number;forecast:{x:number;y:number;z:number};swarm:Swarm};
@@ -45,7 +46,12 @@ export class CommandOrbit {
  private last=0;
  private visible=false;
  private paused=false;
- constructor(private open:(target:QueueTarget)=>void){
+ private preview:WorkerPreview;
+ private hint=document.createElement('div');
+ constructor(open:(target:QueueTarget)=>void){
+  this.preview=new WorkerPreview(open);
+  this.hint.className='cmd-hover';this.hint.hidden=true;
+  this.element.append(this.hint);
   this.element.className='cmd-orbit';
   this.field.className='cmd-field';
   this.label.className='cmd-counts';
@@ -90,6 +96,8 @@ export class CommandOrbit {
     f.button.remove();this.flights.delete(id);
    }
   }
+  this.preview.check([...current.values()]);
+  this.hint.hidden=true;
   let working=0,waiting=0,offline=0;
   const initial=!this.flights.size;
   let orangeCount=Array.from(this.flights.values()).filter(f=>f.button.dataset.hue==='orange').length;
@@ -106,7 +114,22 @@ export class CommandOrbit {
     this.flights.set(id,flight);
     // Hold targets steady while aiming. A parked pointer must not stop the orbit.
     button.onpointermove=button.onpointerdown=()=>{this.holdUntil=performance.now()+1200};
-    button.onclick=()=>this.open(this.flights.get(id)!.agent.target);
+    const hint=()=>{
+     const a=this.flights.get(id)?.agent;if(!a||button.disabled)return;
+     const rect=button.getBoundingClientRect();
+     this.hint.textContent=a.name+'\n'+agentSummary(a);
+     this.hint.hidden=false;
+     this.hint.style.left=Math.max(8,Math.min(innerWidth-this.hint.offsetWidth-8,rect.left+21-this.hint.offsetWidth/2))+'px';
+     this.hint.style.top=(rect.top>this.hint.offsetHeight+16?rect.top-this.hint.offsetHeight-8:rect.bottom+8)+'px';
+    };
+    button.onfocus=hint;
+    button.onpointerenter=e=>{if(e.pointerType==='mouse')hint()};
+    button.onblur=button.onpointerleave=()=>{this.hint.hidden=true};
+    button.onclick=()=>{
+     this.hint.hidden=true;
+     const a=this.flights.get(id)?.agent;
+     if(a&&!button.disabled)void this.preview.show(a);
+    };
     this.field.append(button);
    }
    flight.agent=agent;
@@ -151,7 +174,7 @@ export class CommandOrbit {
    });
   }
  }
- setVisible(visible:boolean){this.visible=visible;this.sync()}
+ setVisible(visible:boolean){if(!visible){this.preview.close();this.hint.hidden=true}this.visible=visible;this.sync()}
  setPaused(paused:boolean){this.paused=paused;this.sync()}
  private sync(){
   cancelAnimationFrame(this.frame);this.last=0;
@@ -180,7 +203,8 @@ export class CommandOrbit {
   const flights=Array.from(this.flights.values());
   // Keep the eye clear on the short phone strip. Retain each swarm's
   // phase, depth, event endpoint and agent target on either side.
-  const band=this.element.closest('#command-pane[data-phone]:not([data-phone=Gordon])');
+  const band=this.height<240||this.element.closest('#command-pane[data-phone]:not([data-phone=Gordon])');
+  this.field.classList.toggle('cmd-short',this.height<134);
   let slot=0;
   for(const flight of flights){
    const {agent,button,shared}=flight;
@@ -203,8 +227,9 @@ export class CommandOrbit {
     const side=slot%2;
     const lanes=Math.ceil((flights.length-side)/2);
     const fraction=(Math.floor(slot/2)+.5)/lanes;
-    const spread=Math.max(0,this.width/2-54);
-    x=(side?1:-1)*(38+fraction*spread)+Math.sin(flight.phase)*4;
+    const inner=Math.max(38,this.size*.48);
+    const spread=Math.max(0,this.width/2-inner-20);
+    x=(side?1:-1)*(inner+fraction*spread)+Math.sin(flight.phase)*4;
     y=Math.cos(flight.phase)*9;
     slot++;
    }

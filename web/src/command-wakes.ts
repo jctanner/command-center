@@ -10,6 +10,8 @@ type Snapshot={
  history:{id:string;at:number;target:Binding;status:string;count:number}[];
 };
 const url='/api/v1/command/wakes';
+// Collapse only the expected paused state. Keep unfamiliar and uncertain warnings visible.
+const pausedAnswer=(s:Snapshot)=>s.policy.paused&&s.decision_warning==='Decision waiting. Coordinator wakes are paused.';
 const name=(v:Binding)=>[v.name,v.host,v.pane,v.instance.slice(0,8)].join(' · ');
 const stamp=(at:number)=>new Date(at*1000).toLocaleString();
 function capNotice(s:Snapshot){
@@ -64,13 +66,15 @@ export class CommandWakes {
   else ++this.request;
  }
  private badge(s:Snapshot){
-  this.warning.textContent=s.decision_warning??'';
+  this.warning.textContent=pausedAnswer(s)?'Answer queued · Wakes paused':s.decision_warning??'';
   this.warning.hidden=!s.decision_warning;
   const status=!s.policy.owner?'Off':s.policy.paused?'Paused':'On';
   const coverage=s.policy.owner?(s.policy.watch_all?'All agents':s.policy.workers.length+' selected'):'';
-  this.toggle.textContent='Wakes · '+s.count;
+  this.toggle.textContent=s.policy.paused?'Wakes paused · '+s.count:'Wakes · '+s.count;
+  this.toggle.classList.toggle('cmd-held',!!s.decision_warning||s.policy.paused);
+  this.warning.classList.toggle('cmd-queued',pausedAnswer(s));
   this.toggle.setAttribute('aria-label','Wakes · '+status+' · '+s.count+' pending');
-  this.toggle.title=[capNotice(s),status,coverage,s.policy.muted?.length?s.policy.muted.length+' muted':'',s.policy.owner?name(s.policy.owner):'No coordinator designated',s.cap_reached?'':s.count+' pending','Last wake '+(s.last_wake?stamp(s.last_wake):'never')].filter(Boolean).join(' · ');
+  this.toggle.title=[this.warning.textContent,capNotice(s),status,coverage,s.policy.muted?.length?s.policy.muted.length+' muted':'',s.policy.owner?name(s.policy.owner):'No coordinator designated',s.cap_reached?'':s.count+' pending','Last wake '+(s.last_wake?stamp(s.last_wake):'never')].filter(Boolean).join(' · ');
  }
  async refresh(){
   if(this.busy||this.dialog.open)return;
@@ -133,7 +137,7 @@ export class CommandWakes {
   this.recovery=el('section');
 
   this.body.append(el('small',s.count+' pending · Last wake '+(s.last_wake?stamp(s.last_wake):'never')));
-  if(s.decision_warning)this.body.append(el('p',s.decision_warning));
+  if(s.decision_warning)this.body.append(el('p',pausedAnswer(s)?'You answered a decision. Its delivery to the coordinator is waiting for wakes to resume.':s.decision_warning));
   const hold=capNotice(s)||p.reason;
   if(hold&&!p.paused)this.body.append(el('p',hold));
   this.body.append(el('p','Decision answers bypass the worker limit. CC groups answers after '+(s.batch_seconds??5)+' seconds of quiet, waiting up to 15 seconds. Worker replies and reports batch for '+(s.worker_batch_seconds??90)+' seconds. Each waits for Ready and its own previous review. Pausing keeps pending work.'));
