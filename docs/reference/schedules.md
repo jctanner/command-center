@@ -2,6 +2,10 @@
 
 Open **Schedules → New schedule** to set a name, machine, absolute project directory, harness and prompt. A run starts a fresh native agent in a detached tmux session. It appears in **Agents** through normal discovery. Schedules don't require a ticket, resume existing conversations, switch agents to ACP, install anything, or approve trust prompts.
 
+In the agent schedule editor, choose a machine and pick a pinned or discovered project, or type its absolute directory. Switching machines clears the directory and Python environment override. If suggestions are unavailable, manual entry still works. Loading suggestions never selects a project automatically.
+
+**Repeat** offers hourly on the hour, daily at 9 AM, weekdays at 9 AM and Mondays at 9 AM in the selected timezone. The cron field stays editable. Choose **Custom cron** for other recurring times, or **Once** for a local date and time. Browsers with timezone discovery suggest IANA names. Use **Preview next runs** after a timing change to verify the dates before saving.
+
 - **Recurring** uses five cron fields: minute, hour, day of month, month and day of week. For example, `0 9 * * 1-5` runs at 9 a.m. Monday through Friday in the chosen IANA timezone. Preview shows a description and the next five actual dates.
 - **Once** takes a date and local time in the chosen timezone. Ambiguous or nonexistent times around daylight-saving changes are rejected. It pauses after its occurrence is claimed, even if the launch fails.
 - **Singleton** is independent of recurrence and defaults on. If an earlier run of the same schedule is still active or cannot be proven finished, the due occurrence is skipped. A disappeared or unreachable endpoint does not prove a run finished.

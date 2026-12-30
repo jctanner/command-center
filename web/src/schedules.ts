@@ -1,5 +1,4 @@
-import {confirmAction} from './ui/dialog';
-import {editor,field as makeField} from './ui/dialog';
+import {confirmAction,editor,field as makeField} from './ui/dialog';
 import {showJob,uuid} from './schedule-job';
 import {dialogClose} from './dialog-close';
 import {inspectWorkflow,workflowRequest,type DraftLocation} from './workflow-definition';
@@ -9,7 +8,7 @@ type Timing={kind:'cron';expression:string;timezone:string}|{kind:'once';local:s
 type Fields={title:string;timing:Timing;enabled:boolean;singleton:boolean;close_when_done:boolean;host:string;path:string;provider:string;model:string|null;python_venv:string|null;prompt:string};
 type Schedule=Fields&{execution?:{kind:'workflow';fallback?:string;sources?:Record<string,string>;profile:string;revision:number;notify:'digest'|'exceptions';targets:Record<string,number>};id:string;revision:number;retired?:boolean;completed?:boolean;next_at:number|null;cadence?:string;latest_run?:Run|null};
 type Run={workflow?:WorkflowRun['workflow'];started?:number;ended?:number;final_reply?:{text:string;truncated:boolean;native_session?:string;conversation:string};close_when_done?:boolean;close_status?:string;instance?:string;host:string;endpoint:string;due:number;manual_id?:string;phase:string;note:string;launch_id:string|null;window:string|null;pane:string|null};
-type Host={id:string;name:string};
+type Host={id:string;name:string;connection_revision:string};
 const el=<K extends keyof HTMLElementTagNameMap>(tag:K,text='')=>{const n=document.createElement(tag);n.textContent=text;return n;};
 const button=(text:string,action:()=>void)=>{const n=el('button',text);n.type='button';n.onclick=action;return n;};
 async function api<T>(path:string,body?:unknown):Promise<T>{
@@ -217,16 +216,37 @@ export class SchedulesWorkspace {
   const select=(name:string,choices:[string,string][],value:string)=>{const node=el('select');for(const [id,text] of choices){const option=el('option',text);option.value=id;node.append(option);}node.value=value;field(name,node);return node;};
   const title=input('Name',item?.title||'').node;title.required=true;title.maxLength=120;
   title.parentElement!.classList.add('wide');
-  const kind=select('Repeat',[['cron','Recurring'],['once','Once']],item?.timing.kind||'cron');
+  const presets:[string,string][]=[
+   ['0 * * * *','Hourly on the hour'],['0 9 * * *','Daily at 9 AM'],
+   ['0 9 * * 1-5','Weekdays at 9 AM'],['0 9 * * 1','Mondays at 9 AM']
+  ];
+  const initialCron=item?.timing.kind==='cron'?item.timing.expression:'0 9 * * 1-5';
+  const matchingPreset=(value:string)=>presets.find(([expr])=>expr===value.trim())?.[0]||'custom';
+  const kind=select('Repeat',[['once','Once'],...presets,['custom','Custom cron']],item?.timing.kind==='once'?'once':matchingPreset(initialCron));
   kind.parentElement!.classList.add('third');
-  const cron=input('Cron expression',item?.timing.kind==='cron'?item.timing.expression:'0 9 * * 1-5');cron.node.maxLength=120;
+  const cron=input('Cron expression',initialCron);cron.node.maxLength=120;
+  const recurring=()=>kind.value!=='once';
+  kind.oninput=()=>{
+   if(recurring()&&kind.value!=='custom')cron.node.value=kind.value;
+  };
+  cron.node.oninput=()=>{kind.value=matchingPreset(cron.node.value)};
   const once=input('Run at',item?.timing.kind==='once'?item.timing.local:'','datetime-local');
   const timezone=input('IANA timezone',item?.timing.timezone||Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC').node;timezone.required=true;
   for(const control of [cron.node,once.node,timezone])control.parentElement!.classList.add('half');
-  const metadata=el('p','Cron fields: minute, hour, day of month, month, day of week.');form.append(metadata);
-  const toggle=()=>{cron.label.hidden=kind.value!=='cron';once.label.hidden=kind.value!=='once';metadata.hidden=kind.value!=='cron';};
+  const zones=el('datalist');zones.id='schedule-zones';
+  const intl=Intl as typeof Intl & {supportedValuesOf?:(key:'timeZone')=>string[]};
+  for(const zone of new Set([timezone.value,'UTC',...(intl.supportedValuesOf?.('timeZone')??[])]))zones.append(new Option("",zone));
+  timezone.setAttribute('list',zones.id);
+  timezone.after(zones);
+  const metadata=el('p','Minute · Hour · Day of month · Month · Day of week');
+  const toggle=()=>{
+   cron.label.hidden=metadata.hidden=!recurring();
+   once.label.hidden=recurring();
+   cron.node.required=recurring();
+   once.node.required=!recurring();
+  };
   toggle();
-  const timing=():Timing=>kind.value==='cron'?{kind:'cron',expression:cron.node.value.trim(),timezone:timezone.value.trim()}:{kind:'once',local:once.node.value,timezone:timezone.value.trim()};
+  const timing=():Timing=>recurring()?{kind:'cron',expression:cron.node.value.trim(),timezone:timezone.value.trim()}:{kind:'once',local:once.node.value,timezone:timezone.value.trim()};
   let check=0;
   const invalidate=()=>{check++;previewList.replaceChildren();feedback.textContent='';};
   for(const n of [kind,cron.node,once.node,timezone])n.addEventListener('input',()=>{toggle();invalidate();});
@@ -243,11 +263,46 @@ export class SchedulesWorkspace {
   const choices:[string,string][]=this.hosts.map(h=>[h.id,h.name]);
   if(item&&!choices.some(([id])=>id===item.host))choices.push([item.host,item.host+' (unavailable)']);
   const host=select('Machine',choices,item?.host||choices[0]?.[0]||'');host.required=true;
+  const project=select('Project',[['','Enter a directory manually']],'');
   const path=input('Absolute project directory',item?.path||'').node;path.required=true;
   const provider=select('Harness',['codex','claude','pi','goose'].map(x=>[x,x]),item?.provider||'codex');
   const model=input('Model (optional)',item?.model||'').node;
   const venv=input('Python venv (blank inherits project default)',item?.python_venv||'').node;
-  host.parentElement!.classList.add('third');path.parentElement!.classList.add('wide');
+  host.parentElement!.classList.add('third');project.parentElement!.classList.add('wide');
+  path.placeholder='/absolute/project/directory';
+  let request=0;
+  const machines=this.hosts;
+  const populateProjects=async()=>{
+   const seq=++request,machine=machines.find(h=>h.id===host.value);
+   project.disabled=true;
+   project.replaceChildren(new Option('Loading projects…',''));
+   const current=()=>seq===request&&form.isConnected;
+   try{
+    if(!machine?.connection_revision)throw Error();
+    const result=await api<{connection_revision:string;projects:{path:string;name:string;pinned:boolean}[]}>(
+     'hosts/'+encodeURIComponent(machine.id)+'/projects');
+    if(!current())return;
+    if(machine.connection_revision!==result.connection_revision)throw Error();
+    const options=result.projects.filter(p=>p.path.startsWith('/'))
+     .sort((a,b)=>Number(b.pinned)-Number(a.pinned)||a.name.localeCompare(b.name))
+     .map(p=>new Option((p.pinned?'★ ':'')+p.name+' · '+p.path,p.path));
+    project.replaceChildren(new Option(options.length?'Choose a project or enter a directory':'No projects found · enter a directory',''),...options);
+    project.disabled=!options.length;
+   }catch{
+    if(current())project.replaceChildren(new Option('Projects unavailable · enter a directory',''));
+   }
+  };
+  host.onchange=()=>{
+   path.value=venv.value='';
+   void populateProjects();
+  };
+  project.onchange=()=>{
+   if(path.value!==project.value)venv.value='';
+   path.value=project.value;
+   if(!project.value)path.focus();
+  };
+  path.oninput=()=>{project.value=''};
+
   for(const control of [provider,model,venv])control.parentElement!.classList.add('third');
   venv.parentElement!.firstChild!.textContent='Python venv (optional)';
   venv.placeholder='Project default';
@@ -262,6 +317,7 @@ export class SchedulesWorkspace {
   }
   const save=el('button','Save schedule');
   const busy=editor(this.dialog,item?'Edit schedule':'New schedule',form,save,feedback);
+  void populateProjects();
   const id=item?.id||uuid();let saving=false;
 
   form.onsubmit=async e=>{

@@ -390,3 +390,59 @@ test('managed jobs show harness versions and partial failures',async({page})=>{
  await expect(page.getByText(/codex · npm · needs admin/)).toBeVisible();
  await expect(page.getByText(/pi · none · absent/)).toBeVisible();
 });
+
+for(const width of [390,1440])test('agent schedule presets and scoped project suggestions at '+width,async({page})=>{
+ await page.setViewportSize({width,height:844});
+ const hosts=['first','second','third'].map(id=>({id,name:id,connection_revision:id+'-rev'}));
+ await page.route('**/api/v1/hosts',route=>route.fulfill({json:hosts}));
+ let release!:()=>void;
+ const wait=new Promise<void>(done=>release=done);
+ await page.route('**/api/v1/hosts/*/projects',async route=>{
+  const host=route.request().url().split('/').at(-2)!;
+  if(host==='first')await wait;
+  await route.fulfill({json:{connection_revision:host==='third'?'changed':host+'-rev',projects:[
+   {name:'Other',path:'/other',pinned:false},{name:'Pinned',path:'/'+host,pinned:true}
+  ]}});
+ });
+ await page.goto(base+'/#/schedules');
+ const first=page.waitForRequest('**/hosts/first/projects');
+ await page.getByRole('button',{name:'New schedule'}).click();
+ await first;
+ const form=page.getByRole('dialog',{name:'New schedule'});
+ const machine=form.getByRole('combobox',{name:'Machine',exact:true}), project=form.getByRole('combobox',{name:'Project',exact:true});
+ const path=form.getByLabel('Absolute project directory');
+ await path.fill('/typed');
+ await machine.selectOption('second');
+ await expect(path).toHaveValue('');
+ await expect(project.locator('option').nth(1)).toHaveText('★ Pinned · /second');
+ await project.selectOption('/second');
+ const firstDone=page.waitForResponse('**/hosts/first/projects');
+ release();await firstDone;
+ await expect(path).toHaveValue('/second');
+ await expect(project).toHaveValue('/second');
+ const cron=form.getByLabel('Cron expression'),repeat=form.getByLabel('Repeat');
+ await repeat.selectOption({label:'Hourly on the hour'});
+ await expect(cron).toHaveValue('0 * * * *');
+ await form.getByLabel('IANA timezone').fill('UTC');
+ await form.getByText('Preview next runs').click();
+ await expect(form.getByRole('listitem')).toHaveCount(5);
+ await cron.fill('27 * * * *');
+ await expect(repeat).toHaveValue('custom');
+ await expect(form.getByRole('listitem')).toHaveCount(0);
+ await repeat.selectOption('once');
+ await expect(cron).toBeHidden();
+ await expect(form.getByLabel('Run at')).toBeVisible();
+ await repeat.selectOption('custom');
+ await expect(cron).toHaveValue('27 * * * *');
+ await machine.selectOption('third');
+ await expect(project.locator('option')).toContainText('Projects unavailable');
+ await expect(project).toBeDisabled();
+ await path.fill('/manual');
+ await form.getByLabel('Name',{exact:true}).fill('Example');
+ await form.getByLabel('Prompt for each new agent').fill('Report');
+ await page.route('**/api/v1/schedules',route=>route.request().method()==='POST'?route.fulfill({json:{}}):route.continue());
+ const saving=page.waitForRequest(r=>r.method()==='POST'&&r.url().endsWith('/schedules'));
+ await form.getByText('Save schedule').click();
+ expect((await saving).postDataJSON().entry).toMatchObject({host:'third',path:'/manual',enabled:false,timing:{expression:'27 * * * *',timezone:'UTC',kind:'cron'}});
+ await expect(form).toBeHidden();
+});
