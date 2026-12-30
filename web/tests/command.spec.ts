@@ -238,6 +238,10 @@ test('Command hosts native and ACP chats, keeps worker drafts and refuses replac
  await expect(pane.locator('canvas')).toBeVisible();
  await expect(composer).toHaveValue('');
  const scrollback=pane.locator('.agent-history');
+ await expect(scrollback.locator('.agent-message.assistant').first()).toHaveCSS('border-left-width','0px');
+ await scrollback.evaluate(el=>el.scrollTop=100);
+ await expect(scrollback).toHaveClass(/chat-scrolling/);
+ await expect(scrollback).not.toHaveClass(/chat-scrolling/);
  for(const [width,height,min,max] of [[1440,900,180,255],[3840,2160,565,680],[2560,1440,350,450],[393,852,340,700]]){
   await page.setViewportSize({width,height});
   const wake=scrollback.locator('[data-message-id=batch]');

@@ -38,7 +38,7 @@
 }
 #command-pane .cmd-main:not(.full-history) .queue-detail>:not(.cmd-orbit,.acp-integrated-chat,.agent-composer),
 #command-pane .cmd-main:not(.full-history) .acp-integrated-chat>:not(.cmd-orbit,.agent-composer) {width:var(--chat-width);margin-inline:var(--chat-left) var(--chat-right)}
-#command-pane .cmd-main:not(.full-history) .agent-history {padding:4px 0;scrollbar-width:thin;mask-image:linear-gradient(transparent,#000 7px)}
+#command-pane .cmd-main:not(.full-history) .agent-history {padding:4px 0;mask-image:linear-gradient(transparent,#000 7px)}
 #command-pane .cmd-main:not(.full-history) .agent-message {border:0;background:transparent;padding:4px 8px;margin:0;color:var(--cc-text);font-size:14px}
 #command-pane .cmd-main:not(.full-history) .agent-message.user {width:fit-content;max-width:90%;margin-left:auto;background:var(--cc-raised);border-radius:14px;padding:5px 12px}
 #command-pane .cmd-main:not(.full-history) .agent-message>small:first-child {display:none}
@@ -295,7 +295,6 @@ html:not(.compact-client) #command-pane {
  .cmd-divider {cursor:row-resize;touch-action:none;width:54px;height:26px;display:grid;place-items:center}
  .cmd-divider::before {content:"";width:38px;height:4px;background:var(--cc-border-strong);border-radius:5px}
  .cmd-divider:is(:hover,:focus-visible)::before {background:var(--cc-accent)}
- .cmd-main:not(.full-history) .agent-message.assistant {padding-left:14px;border-left:2px solid color-mix(in srgb,var(--cc-blue) 45%,transparent);border-radius:0}
  .cmd-main:not(.full-history) .agent-message.user {margin-block:6px}
  .cmd-main .composer-input button[type=submit]:not([data-command=true]) {font-size:0;min-width:40px;width:40px;padding:0;flex:none;min-height:40px;border-radius:50%}
  .cmd-main .composer-input button[type=submit]:not([data-command=true])::before {content:'↑';font-size:21px;line-height:1}

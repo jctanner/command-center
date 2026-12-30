@@ -8,7 +8,8 @@ Read [AGENTS.md](AGENTS.md) and the [work ledger](docs/work-ledger.md) before st
 - [Milestone 0001: maintainable project records](docs/milestones/0001-maintainable-project-records.md) — complete.
 
 ## Active work
-- [Task 0344: Gordon workspace](docs/tasks/done/0344-gordon.md) tested locally.
+- [Task 0345: Quiet chat scrollbars](docs/tasks/done/0345-chat-scrollbars.md) tested locally.
+- [Task 0344: Gordon workspace](docs/tasks/done/0344-gordon.md) deployed as `496091b`.
 - [Task 0343: Dialog rollout](docs/tasks/done/0343-dialog-rollout.md) tested locally.
 - [Task 0342: Visible launch permissions](docs/tasks/done/0342-launch-permissions.md) deployed as `217ddb3`.
 - [Task 0341: Agents filter dialog](docs/tasks/done/0341-agent-filters.md) deployed as `e9b6750`.

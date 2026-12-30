@@ -224,6 +224,15 @@ button:disabled { opacity: .5; cursor: default; }
 .queue-detail h2,.queue-detail p { margin:0; }
 .queue-back { display:none; }
 .agent-history { flex:1; min-height:200px; overflow:auto; overscroll-behavior:contain; padding:0; border:0; border-radius:0; }
+@media (forced-colors:none) {
+ .agent-history {--chat-thumb:transparent;scrollbar-width:thin;scrollbar-color:var(--chat-thumb) transparent}
+ .agent-history.chat-scrolling {--chat-thumb:var(--cc-muted)}
+ .agent-history > * {scrollbar-color:auto}
+ @supports not (scrollbar-color:transparent transparent) {
+  .agent-history::-webkit-scrollbar {width:7px;background:transparent}
+  .agent-history::-webkit-scrollbar-thumb {background:var(--chat-thumb);border-radius:8px}
+ }
+}
 .agent-message { padding:14px; margin-bottom:12px; border-radius:8px; background:var(--cc-raised); }
 .agent-message.user { background:var(--cc-accent-soft); margin-left:0; }
 .queue-detail.has-chat-color .agent-message.user:not([data-agent-command]) {

@@ -3,7 +3,7 @@ import {Workstreams} from './workstreams';
 import {WorkflowRuns,type WorkflowRun} from './workflow-runs';
 import {automatedRow} from './chat-origin';
 import type {CommandWorkspace} from './command';
-import {historyAtBottom,resizeChatComposer} from './chat-scroll';
+import {historyAtBottom,resizeChatComposer,transientScrollbar} from './chat-scroll';
 import {agentLayout,receiveAgentLayout,loadAgentLayout,saveAgentLayout,type AgentLayout} from './agent-layout';
 import {AgentDetails} from './agent-details';
 import {AcpChat,type AcpTarget,type AcpSnapshot} from './acp-chat';
@@ -250,6 +250,7 @@ export class AttentionQueue {
     this.conversationSelect.setAttribute('aria-label', 'Conversation history');
     this.conversationSelect.onchange = () => { this.openedForRead = this.selected; this.conversations.set(this.selected, this.conversationSelect.value); void this.loadDetail(true); };
     this.history.className = 'agent-history'; this.history.setAttribute('aria-label', 'Conversation messages'); this.history.tabIndex = 0;
+    transientScrollbar(this.history);
     this.history.onscroll = () => { void this.acknowledge(); };
     this.markRead.onclick = () => { void this.acknowledge(true); }; this.markRead.hidden = true;
     document.addEventListener('visibilitychange', () => { if (!document.hidden) void this.acknowledge(); });

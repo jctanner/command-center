@@ -121,3 +121,23 @@ for(const [width,height] of [[1440,900],[390,844],[844,390]])test.describe('filt
   await expect(page.locator('.queue-filter-trigger')).toBeFocused();
  });
 });
+
+test('chat scrollbar appears on scroll and hides without changing the reading position',async({page})=>{
+ const f=await fixture(page);
+ f.state.longHistory=true;
+ await page.locator('.queue-card').first().click();
+ const history=page.getByLabel('Conversation messages',{exact:true});
+ await expect(history).toContainText('Anchor paragraph');
+ await expect(history).not.toHaveClass(/chat-scrolling/);
+ const idle=await history.evaluate(el=>getComputedStyle(el).scrollbarColor);
+ const width=await history.evaluate(el=>el.clientWidth);
+ await history.focus();await history.press('Home');
+ await expect.poll(()=>history.evaluate(el=>el.scrollTop)).toBe(0);
+ await history.press('PageDown');
+ await expect(history).toHaveClass(/chat-scrolling/);
+ await expect(history).not.toHaveCSS('scrollbar-color',idle);
+ expect(await history.evaluate(el=>el.clientWidth)).toBe(width);
+ await expect(history).toHaveCSS('scrollbar-color',idle);
+ expect(await history.evaluate(el=>el.scrollTop)).toBeGreaterThan(0);
+ expect(await history.evaluate(el=>el.clientWidth)).toBe(width);
+});
