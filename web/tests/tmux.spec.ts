@@ -327,7 +327,11 @@ test('an empty machine can create its first session and window tabs can be renam
  try {
   expect(cold('display-message','-p','-t','boot-work','#{pane_current_path}')).toBe(process.env.HOME);
   const target=cold('display-message','-p','-t','boot-work','#{window_id}'), pid=cold('display-message','-p','-t','boot-work','#{pane_pid}');
-  const tab=page.locator('#windows button').first();await tab.click({button:'right'});
+  // Keep the login shell's automatic rename from racing the rename under test.
+  cold('set-window-option','-t',target,'automatic-rename-format','#{window_name}');
+  const tab=page.locator('#windows button').first();
+  await expect(tab).toContainText(cold('display-message','-p','-t',target,'#{window_name}'));
+  await tab.click({button:'right'});
   await page.getByRole('button',{name:'Rename window…',exact:true}).click();
   const rename=page.getByRole('dialog',{name:'Rename tmux window',exact:true});
   const marker=join(dir,'window-injection-marker');

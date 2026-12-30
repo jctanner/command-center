@@ -133,16 +133,17 @@ export function notify(message:string){return ask('Command Center',message,'OK',
 // For existing tools that own their focus, cancel and busy handlers. Reuse
 // their buttons so the shell cannot bypass a guarded action or its receipt.
 export function panel(dialog:HTMLDialogElement, title:HTMLElement, contents:HTMLElement[],
-                      cancel:HTMLButtonElement, actions:HTMLElement[], size:'compact'|'form'|'workspace'='form'){
+                      cancel:HTMLButtonElement, actions:HTMLElement[], size:'compact'|'form'|'workspace'='form',
+                      shell:HTMLElement=document.createElement('div')){
   dialog.classList.add('ui-dialog');
   dialog.dataset.size=size;
-  const shell=document.createElement('div'), body=document.createElement('div');
+  const body=document.createElement('div');
   shell.className='ui-shell';
   body.className='ui-body';
   body.append(...contents);
   const head=heading('',()=>cancel.click());
   head.firstElementChild!.replaceWith(title);
-  shell.append(head,body,actionBar(...actions));
+  shell.replaceChildren(head,body,actionBar(...actions));
   dialog.replaceChildren(shell);
 }
 

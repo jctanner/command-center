@@ -1,3 +1,4 @@
+import {panel} from './ui/dialog';
 type QueueActions={
  shortcutAvailable(action:'search'|'cycle'):boolean;
  cycleVisibleAgent(direction:-1|1):boolean;
@@ -28,8 +29,8 @@ function warning(key:string,command:Command){
 }
 export function initKeyboardShortcuts(queue:QueueActions){
  const dialog=node('dialog');dialog.className='keyboard-shortcuts-dialog';dialog.setAttribute('aria-label','Keyboard shortcuts');
- const header=node('header');header.append(node('h2','Keyboard shortcuts'));
- const close=node('button','Close');close.onclick=()=>dialog.close();header.append(close);
+
+ const close=node('button','Close');close.onclick=()=>dialog.close();
  const search=node('input');search.type='search';search.placeholder='Search actions or keys';search.setAttribute('aria-label','Search keyboard shortcuts');search.autocomplete='off';
  const results=node('div'),notice=node('p'),reset=node('button','Reset defaults');
  notice.setAttribute('role','status');
@@ -120,7 +121,7 @@ export function initKeyboardShortcuts(queue:QueueActions){
  dialog.addEventListener('focusin',event=>{if(recording&&event.target!==dialog.querySelector('[aria-label="Change '+recording.action+'"]')){recording=undefined;notice.textContent='';}});
  search.oninput=render;
  reset.onclick=()=>save(defaults(),'Default shortcuts restored.');
- dialog.append(header,search,node('p','Select a key to change it in this browser. Plain labels belong to their workspace. Your OS or browser may reserve other combinations.'),reset,notice,results);
+ panel(dialog,node('h2','Keyboard shortcuts'),[search,node('p','Select a key to change it in this browser. Plain labels belong to their workspace. Your OS or browser may reserve other combinations.'),notice,results],close,[reset,close],'compact');
  document.body.append(dialog);trigger.onclick=open;
  dialog.onclose=()=>{recording=undefined;restore?.focus({preventScroll:true});restore=undefined;};
  load();

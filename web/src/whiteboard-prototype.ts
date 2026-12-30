@@ -1,4 +1,4 @@
-import {confirmAction} from './ui/dialog';
+import {confirmAction, panel, field as dialogField} from './ui/dialog';
 import {dialogClose} from './dialog-close';
 import {importDrawing} from './whiteboard-import';
 import rough from 'roughjs';
@@ -210,7 +210,9 @@ const importButton=containerButton('Import diagram',()=>{
    fit();dialog.close();
   }catch(e){error.textContent=String(e);}
  };
- dialog.append(hint,file,source,error,submit,cancel);document.body.append(dialog);dialog.onclose=()=>dialog.remove();dialog.showModal();source.focus();
+ const title=document.createElement('h2');title.textContent='Import diagram';
+ submit.className='ui-button ui-primary';
+ panel(dialog,title,[hint,dialogField('File',file),dialogField('Diagram source',source),error],cancel,[cancel,submit]);document.body.append(dialog);dialog.onclose=()=>dialog.remove();dialog.showModal();source.focus();
 });
 const newFrame=containerButton('Frame selection',()=>containerDialog('frame'));
 const newGroup=containerButton('Group selection',()=>containerDialog('group'));
@@ -228,7 +230,9 @@ function containerDialog(kind:'frame'|'group',item?:Item){
  const save=document.createElement('button');save.type='submit';save.textContent='Save container';
  const cancel=document.createElement('button');cancel.type='button';cancel.textContent='Cancel';cancel.onclick=()=>dialog.close();
  const note=document.createElement('p');note.setAttribute('role','status');
- form.append(name,choices,note,save,cancel);dialog.append(form);document.body.append(dialog);dialog.onclose=()=>dialog.remove();
+ const heading=document.createElement('h2');heading.textContent=dialog.getAttribute('aria-label');
+ save.className='ui-button ui-primary';
+ panel(dialog,heading,[dialogField('Container title',name),choices,note],cancel,[cancel,save],'form',form);document.body.append(dialog);dialog.onclose=()=>dialog.remove();
  form.onsubmit=e=>{
   e.preventDefault();if(sharedMode&&!shared?.canEdit()){note.textContent='The board changed. Reopen this editor.';return;}
   if(item&&(item.locked||!items.includes(item))){note.textContent='This container changed. Reopen the editor.';return;}

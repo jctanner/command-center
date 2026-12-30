@@ -1,3 +1,4 @@
+import {panel} from './ui/dialog';
 import type {QueueTarget} from './queue';
 
 type Ticket = {id:string;number:number;title:string;status:string;priority:string;next_action?:{owner:string;text:string}};
@@ -19,11 +20,11 @@ export class NeedsYou {
  private trigger?:HTMLButtonElement;
  constructor(private agent:(target:QueueTarget)=>Promise<void>,private ticket:(id:string)=>Promise<void>){
   this.dialog.className='needs-you-dialog';this.dialog.setAttribute('aria-label','Needs You');
-  const controls=el('header');const refresh=el('button','Refresh'),close=el('button','Close');
+  const refresh=el('button','Refresh'),close=el('button','Close');
   refresh.onclick=()=>void this.refresh();close.onclick=()=>this.dialog.close();
-  controls.append(el('h2','Needs You'),refresh,close);
+  refresh.className='ui-button';
   this.status.setAttribute('role','status');
-  this.dialog.append(controls,this.status,this.results);
+  panel(this.dialog,el('h2','Needs You'),[this.status,this.results],close,[refresh,close]);
   this.dialog.onclose=()=>{this.revision++;this.trigger?.focus();};
   document.body.append(this.dialog);
  }

@@ -1,4 +1,4 @@
-import {confirmAction, notify} from './ui/dialog';
+import {confirmAction, notify, panel, field as labeled} from './ui/dialog';
 import './workstreams.css';
 import {uuid} from './uuid';
 
@@ -57,14 +57,25 @@ export class Workstreams {
   for(const g of original.groups)pick.append(new Option(g.name,g.id));
   pick.value=id||'';
   const form=el('form');
-  const close=el('button','Cancel');close.type='button';close.onclick=()=>dialog.close();
-  dialog.append(el('h2','Workstreams'),pick,form);
+  const close=el('button','Cancel');close.type='button';
+  const fields=el('div'),title=el('h2','Workstreams');
+  let dirty=false,busy=false,asking=false;
+  const discard=async()=>{
+   if(busy||asking)return false;
+   if(!dirty)return true;
+   asking=true;
+   try{return await confirmAction('Your workstream edits will be lost.','Discard changes','Discard unsaved changes?',true);}
+   finally{asking=false;}
+  };
+  fields.oninput=()=>{dirty=true;};
+  close.onclick=async()=>{if(await discard())dialog.close();};
+  dialog.oncancel=e=>{e.preventDefault();close.click();};
   function field(label:string,value:string,max:number){
    const input=el('input');input.value=value;input.maxLength=max;
-   const row=el('label',label);row.append(input);form.append(row);return input;
+   fields.append(labeled(label,input));return input;
   }
   const show=()=>{
-   form.replaceChildren();
+   dirty=false;fields.replaceChildren();
    const current=original.groups.find(g=>g.id===pick.value);
    const name=field('Name',current?.name||'',80);name.required=true;
    const ticket=field('Ticket number (optional)',String(current?.ticket||''),10);
@@ -84,17 +95,25 @@ export class Workstreams {
    }
    const error=el('p');error.setAttribute('role','alert');
    const submit=el('button','Save workstream');submit.type='submit';
-   const controls=el('div');controls.className='ws-controls';controls.append(close,submit);
+   submit.className='ui-button ui-primary';
+   const controls=[close,submit];
    const persist=async(groups:Group[])=>{
+    if(busy||asking)return;
+    busy=true;form.inert=true;
     try{await this.save(original,groups);dialog.close();}
     catch(e){error.textContent=String(e)+' Check the list before trying again.';}
+    finally{busy=false;form.inert=false;}
    };
    if(current){
     const remove=el('button','Remove group');remove.type='button';
     remove.onclick=async()=>{if(await confirmAction('Remove this group? All agents and tickets will stay unchanged.', 'Remove group','Remove group?',true))void persist(original.groups.filter(g=>g!==current));};
-    controls.prepend(remove);
+    remove.className='ui-button ui-danger';controls.unshift(remove);
    }
-   form.append(members,error,controls);
+   fields.append(members);
+   error.className='ui-feedback';
+   const focused=document.activeElement===pick;
+   panel(dialog,title,[labeled('Workstream',pick),fields,error],close,controls,'form',form);
+   if(focused)pick.focus();
    form.onsubmit=e=>{
     e.preventDefault();
     const next:Group={id:current?.id||uuid(),name:name.value.trim(),ticket:ticket.value?ticket.valueAsNumber:null,
@@ -102,7 +121,15 @@ export class Workstreams {
     void persist(current?original.groups.map(g=>g===current?next:g):[...original.groups,next]);
    };
   };
-  pick.onchange=show;show();document.body.append(dialog);dialog.onclose=()=>dialog.remove();dialog.showModal();
+  let previous=pick.value;
+  pick.onchange=async()=>{
+   const next=pick.value;
+   pick.value=previous;
+   if(!await discard()||!dialog.open)return;
+   previous=pick.value=next;
+   show();
+  };
+  show();document.body.append(dialog);dialog.onclose=()=>dialog.remove();dialog.showModal();
  }
  bind(card:HTMLButtonElement,key:string){
   if(!key||!this.data?.groups.length)return;

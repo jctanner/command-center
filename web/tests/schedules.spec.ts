@@ -315,6 +315,8 @@ for(const width of [390,1920])test('managed jobs show collector digest without P
  const save=edit.getByText('Save paused');
  await expect(save).toBeEnabled();
  await edit.getByLabel('Cron expression').fill('27 * * * *');
+ await edit.getByLabel('Close dialog').click();await answerPrompt(page,false);
+ await expect(edit.getByLabel('Cron expression')).toHaveValue('27 * * * *');
  await expect(save).toBeDisabled();
  await edit.getByText('Preview next runs').click();
  await save.click();

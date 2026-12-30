@@ -1,4 +1,4 @@
-import {confirmAction} from './ui/dialog';
+import {confirmAction,panel} from './ui/dialog';
 type Binding={key:string;name:string;host:string;pane:string;instance:string;conversation:string};
 type Target=Binding&{supported:boolean;transport:string;coordinator:boolean};
 type Snapshot={
@@ -42,11 +42,16 @@ export class CommandWakes {
  constructor(private inline?:HTMLElement){
   this.dialog.className='cmd-wakes';this.dialog.setAttribute('aria-label','Coordinator wakes');
   this.notice.setAttribute('role','status');
-  const header=el('header');
-  header.append(el('strong','Coordinator wakes'),button('Refresh',()=>void this.open()));
-  if(!inline)header.append(button('Close',()=>this.dialog.close()));
-  else {inline.hidden=true;inline.className='cmd-wakes coordinator-settings';inline.setAttribute('aria-label','Coordinator wakes');}
-  (inline??this.dialog).append(header,this.notice,this.body);
+  const refresh=button('Refresh',()=>void this.open());
+  if(inline){
+   inline.hidden=true;inline.className='cmd-wakes coordinator-settings';inline.setAttribute('aria-label','Coordinator wakes');
+   const header=el('header');
+   header.append(el('strong','Coordinator wakes'),refresh);
+   inline.append(header,this.notice,this.body);
+  }else{
+   const close=button('Close',()=>this.dialog.close());
+   panel(this.dialog,el('h2','Coordinator wakes'),[this.notice,this.body],close,[refresh,close]);
+  }
   this.warning.hidden=true;
   this.warning.className='cmd-decision-warning';
   this.warning.setAttribute('aria-live','polite');

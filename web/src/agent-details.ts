@@ -1,17 +1,18 @@
+import {dialogClose} from './dialog-close';
 import {compactClient,compactViewport} from './layout';
 let serial=0;
 
 /** One live set of controls: inline on compact screens, in a modal on desktop. */
 export class AgentDetails {
  private readonly dialog=document.createElement('dialog');
- private readonly closeButton=document.createElement('button');
+ private readonly closeButton=dialogClose(()=>this.close());
  private readonly description=document.createElement('p');
  private anchor?:Comment;
  private context='';
  constructor(private readonly trigger:HTMLButtonElement,private readonly content:HTMLElement){
   const id=++serial;this.dialog.id=`agent-details-dialog-${id}`;this.dialog.className='agent-details-dialog';this.dialog.setAttribute('aria-label','Agent details');
   const heading=document.createElement('div');heading.className='agent-details-heading';const titles=document.createElement('div');const title=document.createElement('h2');title.textContent='Agent details';titles.append(title,this.description);
-  this.closeButton.type='button';this.closeButton.textContent='Close';this.closeButton.setAttribute('aria-label','Close details');this.closeButton.onclick=()=>this.close();heading.append(titles,this.closeButton);this.dialog.append(heading);
+  this.closeButton.setAttribute('aria-label','Close details');heading.append(titles,this.closeButton);this.dialog.append(heading);
   if(!content.id)content.id=`agent-details-content-${id}`;content.hidden=true;content.after(this.dialog);
   trigger.onclick=()=>{if(compactClient()){content.hidden=!content.hidden;this.sync();}else if(this.dialog.open)this.close();else this.open();};
   this.dialog.addEventListener('cancel',event=>{event.preventDefault();this.close();});

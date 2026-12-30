@@ -1,3 +1,4 @@
+import {panel} from './ui/dialog';
 type WindowUsage={pool:string;minutes:number;at:number;resets_at:number|null;used_percent:number};
 type Source={key:string;machine:string;provider:string;revision:number;alias:string;checking:boolean;failed:boolean;
  windows:WindowUsage[];agents:{name:string;state:string;model:string|null;tokens:number|null;transport:string;limit:string|null}[]};
@@ -55,9 +56,9 @@ export class Capacity {
   this.toggle.setAttribute('aria-haspopup','dialog');
   this.meters([]);
   this.dialog.className='capacity-panel';this.dialog.setAttribute('aria-label','Provider capacity');
-  const close=node('button','Close'),header=node('header');
-  close.onclick=()=>this.dialog.close();header.append(node('strong','Provider capacity'),close);
-  this.dialog.append(header,this.body);this.toggle.onclick=()=>{this.tip.remove();this.dialog.showModal();void this.refresh()};
+  const close=node('button','Close');
+  close.onclick=()=>this.dialog.close();
+  panel(this.dialog,node('h2','Provider capacity'),[this.body],close,[close]);this.toggle.onclick=()=>{this.tip.remove();this.dialog.showModal();void this.refresh()};
  }
  async refresh(){
   if(this.busy)return;

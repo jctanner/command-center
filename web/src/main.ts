@@ -120,8 +120,8 @@ let managementTarget: ManagementTarget | undefined, managementBusy = false;
 managementTitle.id = 'tmux-management-title'; managementDialog.setAttribute('aria-labelledby', managementTitle.id);
 const nameLabel = document.createElement('label'); nameLabel.textContent = 'Name'; managementName.required = true; managementName.setAttribute('aria-label', 'Tmux name'); nameLabel.append(managementName);
 const directoryLabel = document.createElement('label'); directoryLabel.textContent = 'Directory (optional)'; managementDirectory.placeholder = 'Home directory'; managementDirectory.setAttribute('aria-label', 'Session directory'); directoryLabel.append(managementDirectory);
-managementFeedback.setAttribute('role', 'status'); managementSubmit.type = 'submit'; managementSubmit.className = 'primary'; managementCancel.type = 'button'; managementCheck.type = 'button';
-const managementActions = document.createElement('div'); managementActions.className = 'tmux-management-actions'; managementActions.append(managementSubmit, managementCheck, managementCancel);
+managementFeedback.setAttribute('role', 'status'); managementSubmit.type = 'submit'; managementCancel.type = 'button'; managementCheck.type = 'button';
+managementSubmit.className='ui-button ui-primary';
 const serverLabel = document.createElement('label'), destination = document.createElement('select');
 serverLabel.textContent = 'Server'; serverLabel.append(destination);
 destination.onchange = () => {
@@ -130,7 +130,10 @@ destination.onchange = () => {
   managementTarget = {host:target.id, connection:target.connection_revision};
   managementContext.textContent = target.name;
 };
-managementForm.append(serverLabel, nameLabel, directoryLabel, managementFeedback, managementActions); managementDialog.append(managementTitle, managementContext, managementForm); document.body.append(managementDialog);
+for(const label of [serverLabel,nameLabel,directoryLabel])label.className='ui-field';
+panel(managementDialog,managementTitle,[managementContext,serverLabel,nameLabel,directoryLabel,managementFeedback],
+  managementCancel,[managementCheck,managementCancel,managementSubmit],'compact',managementForm);
+ document.body.append(managementDialog);
 managementDialog.addEventListener('cancel', event => { if (managementBusy) event.preventDefault(); });
 function openManagement(target: ManagementTarget) {
   if (compactClient() || managementBusy) return;
@@ -201,7 +204,9 @@ el('new-window').onclick = () => createFromPane('window');
 type CloseSnapshot={name:string;index:number;panes:number;expected:string;affected_sessions:{id:string;name:string;last_window:boolean}[]};
 const closeDialog=document.createElement('dialog');closeDialog.className='tmux-management-dialog';closeDialog.setAttribute('aria-label','Close tmux window');
 const closeTitle=document.createElement('h2');closeTitle.textContent='Close tmux window';const closeContext=document.createElement('p'),closeFeedback=document.createElement('p');closeFeedback.setAttribute('role','status');
-const closeConfirm=button('Close window',()=>void closeWindow()),closeCancel=button('Cancel',()=>closeDialog.close()),closeCheck=button('Check windows',()=>{closeDialog.close();void refresh();});closeConfirm.className='danger';closeCheck.hidden=true;closeDialog.append(closeTitle,closeContext,closeFeedback,closeConfirm,closeCancel,closeCheck);document.body.append(closeDialog);
+const closeConfirm=button('Close window',()=>void closeWindow()),closeCancel=button('Cancel',()=>closeDialog.close()),closeCheck=button('Check windows',()=>{closeDialog.close();void refresh();});closeCheck.hidden=true;closeConfirm.className='ui-button ui-danger';
+panel(closeDialog,closeTitle,[closeContext,closeFeedback],closeCancel,[closeCheck,closeCancel,closeConfirm],'compact');
+document.body.append(closeDialog);
 let closingTarget:{host:string;connection:string;session:string;window:string}|undefined,closingSnapshot:CloseSnapshot|undefined,closeBusy=false,closeGeneration=0;
 closeDialog.addEventListener('cancel',event=>{if(closeBusy)event.preventDefault();else closeGeneration++;});closeCancel.onclick=()=>{closeGeneration++;closeDialog.close();};
 async function openCloseWindow(target:{host:string;connection:string;session:string;window:string}){

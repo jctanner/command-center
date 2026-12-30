@@ -1,6 +1,6 @@
 import {uuid as drawingUUID} from './uuid';
 export {drawingUUID};
-import {confirmAction, ask} from './ui/dialog';
+import {confirmAction, ask, panel} from './ui/dialog';
 // Shared scene persistence. Editor gestures remain local until acknowledged.
 export type ImageRef={id:string;width:number;height:number};
 type Port='top'|'bottom'|'left'|'right';
@@ -98,8 +98,8 @@ export class WhiteboardSync{
   const title=document.createElement('h2');title.textContent='Delete whiteboard?';
   const description=document.createElement('p');description.textContent=`Delete “${name}”? It will disappear from the board list. Stored history is retained. This does not delete linked tickets or stop agents.`;
   const cancel=document.createElement('button');cancel.type='button';cancel.textContent='Cancel';cancel.autofocus=true;
-  const remove=document.createElement('button');remove.type='button';remove.textContent='Delete whiteboard';remove.className='wb-destructive';
-  dialog.append(title,description,cancel,remove);document.body.append(dialog);
+  const remove=document.createElement('button');remove.type='button';remove.textContent='Delete whiteboard';
+  remove.className='ui-button ui-danger';panel(dialog,title,[description],cancel,[cancel,remove],'compact');document.body.append(dialog);
   return new Promise(resolve=>{let approved=false;cancel.onclick=()=>dialog.close();remove.onclick=()=>{approved=true;dialog.close();};dialog.addEventListener('close',()=>{dialog.remove();resolve(approved);},{once:true});dialog.showModal();cancel.focus();});
  }
  private async deleted(scene:SharedScene,remote=false){

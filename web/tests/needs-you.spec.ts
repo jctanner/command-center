@@ -38,12 +38,15 @@ test('Needs You separates recorded actions, verified prompts and uncertainty',as
  const writes:string[]=[];page.on('request',r=>{if(r.method()!=='GET')writes.push(r.url());});
  await page.goto(base+'/#/queue');await page.locator('#agents-needs-you').click();
  const modal=page.getByRole('dialog',{name:'Needs You'});
- for(const [width,padding] of [[393,'16px'],[1440,'22px'],[393,'16px']] as const){
+ for(const [width,padding] of [[393,'16px'],[1440,'24px'],[393,'16px']] as const){
   await page.setViewportSize({width,height:852});
-  for(const edge of ['top','right','bottom','left'])await expect(modal).toHaveCSS('padding-'+edge,padding);
+  const body=modal.locator('.ui-body');
+  for(const edge of ['right','left'])await expect(body).toHaveCSS('padding-'+edge,padding);
+  for(const edge of ['top','bottom'])await expect(body).toHaveCSS('padding-'+edge,'20px');
   const bounds=await modal.boundingBox();
-  expect(bounds!.x).toBeGreaterThanOrEqual(12);
-  expect(bounds!.x+bounds!.width).toBeLessThanOrEqual(width-12);
+  if(width===393) expect(bounds!.x).toBe(0);
+  else expect(bounds!.x).toBeGreaterThan(0);
+  expect(bounds!.x+bounds!.width).toBeLessThanOrEqual(width);
  }
  const section=(name:string)=>modal.locator('section').filter({has:page.getByRole('heading',{name,exact:true})});
  await expect(section('Waiting on you')).toContainText('Verified ACP');
@@ -58,8 +61,38 @@ test('Needs You separates recorded actions, verified prompts and uncertainty',as
  await editor.getByLabel('Waiting on').selectOption('');
  await editor.getByRole('button',{name:'Save ticket'}).click();
  await expect(editor.getByText('Saved',{exact:true})).toBeVisible();
- await editor.getByRole('button',{name:'Close',exact:true}).click();
+ await editor.getByRole('button',{name:'Close dialog',exact:true}).click();
  await page.locator('#tickets-needs-you').click();
  await expect(section('Waiting on you')).toContainText('Verified ACP');
  await expect(section('Waiting on you')).not.toContainText('Review deployment PR');
+});
+
+test('long action lists keep the controls visible and refresh reports partial coverage',async({page})=>{
+ let offline=false;
+ await page.route('**/api/v1/board/tickets',route=>route.fulfill(offline?{status:503,body:''}:{json:{
+  tickets:Array.from({length:24},(_,i)=>({id:String(i),number:i+1,title:'Review layout',priority:'medium',
+   status:'review',next_action:{owner:'human',text:'Check the preview'}}))
+ }}));
+ await page.goto(base+'/#/queue');
+ const trigger=page.locator('#agents-needs-you');
+ await trigger.click();
+ const modal=page.getByRole('dialog',{name:'Needs You'}),body=modal.locator('.ui-body');
+ const close=modal.getByLabel('Close dialog'),refresh=modal.getByRole('button',{name:'Refresh'});
+ await expect(body.getByText('Check the preview')).toHaveCount(24);
+ for(const [width,height] of [[1440,900],[390,844],[844,390]]){
+  await page.setViewportSize({width,height});
+  await body.evaluate(el=>el.scrollTop=0);
+  const start=await refresh.boundingBox();
+  await body.evaluate(el=>el.scrollTop=el.scrollHeight);
+  expect(await body.evaluate(el=>el.scrollTop)).toBeGreaterThan(0);
+  await expect(close).toBeInViewport({ratio:1});
+  await expect(refresh).toBeInViewport({ratio:1});
+  expect(await refresh.boundingBox()).toEqual(start);
+ }
+ offline=true;
+ await refresh.click();
+ await expect(modal.getByRole('status')).toContainText('Some sources were unavailable');
+ await expect(body).toContainText('Recorded ticket next actions could not be read.');
+ await close.click();
+ await expect(trigger).toBeFocused();
 });

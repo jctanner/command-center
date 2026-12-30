@@ -1,5 +1,5 @@
 import {highlightChatCode} from './chat-code';
-import {dialogClose} from './dialog-close';
+import {confirmAction,panel} from './ui/dialog';
 
 export function uuid(){
  const b=crypto.getRandomValues(new Uint8Array(16));b[6]=(b[6]&15)|64;b[8]=(b[8]&63)|128;
@@ -26,13 +26,21 @@ async function request<T>(path:string,body?:unknown):Promise<T>{
 }
 
 export function showJob(parent:HTMLDialogElement,item:{id:string;revision:number;host:string;title:string},host:string,edit:boolean,refresh:()=>void){
- const dialog=el('dialog'),head=el('div'),content=el('div'),status=el('p','Loading job…');
- dialog.className='schedule-job';head.className='schedule-history-head';
+ const dialog=el('dialog'),form=el('form'),content=el('div'),status=el('p','Loading job…');
+ dialog.className='schedule-job';status.className='ui-feedback';
  const title=edit?'Edit paused job':'Workflow definition';
  dialog.setAttribute('aria-label',title);
- const close=dialogClose(()=>dialog.close());
- head.append(el('h2',title),close);status.setAttribute('role','status');
- dialog.append(head,content,status);parent.after(dialog);
+ const close=el('button',edit?'Cancel':'Close'),preview=el('button','Preview next runs'),save=el('button','Save paused');
+ close.type=save.type='button';preview.type='submit';save.className='ui-button ui-primary';
+ save.disabled=preview.disabled=true;
+ let dirty=false;
+ close.onclick=async()=>{
+  if(!dirty||await confirmAction('Your edits will be lost.','Discard changes','Discard unsaved changes?',true))dialog.close();
+ };
+ dialog.oncancel=e=>{e.preventDefault();close.click();};
+ status.setAttribute('role','status');
+ panel(dialog,el('h2',title),[content,status],close,edit?[preview,close,save]:[close],edit?'form':'workspace',form);
+ parent.after(dialog);
  dialog.onclose=()=>dialog.remove();dialog.showModal();
  const id=encodeURIComponent(item.id);
  void request<Detail>(id).then(data=>{
@@ -67,20 +75,18 @@ export function showJob(parent:HTMLDialogElement,item:{id:string;revision:number
    highlightChatCode(content);
    return;
   }
-  const form=el('form'),slots=el('ol');
+  const fields=el('div'),slots=el('ol');fields.className='ui-fields';
   const input=(label:string,value:string)=>{
    const wrap=el('label',label),field=el('input');field.required=true;field.value=value;
-   wrap.append(field);form.append(wrap);return field;
+   wrap.className='ui-field';wrap.append(field);fields.append(wrap);return field;
   };
   const name=input('Name',d.name),cron=input('Cron expression',d.timing.expression),
    zone=input('IANA timezone',d.timing.timezone),budget=pi||harness?null:input('Polling budget in seconds',String(d.parameters.poll_seconds));
   name.maxLength=80;if(budget){budget.type='number';budget.min='20';budget.max='1800';}
-  const preview=el('button','Preview next runs'),save=el('button','Save paused');
-  save.type='button';save.disabled=true;
-  form.append(el('p','Saving invalidates any pending approval. Enabling requires a new Command decision.'),preview,slots,save);
-  content.append(form);
+  fields.append(el('p','Saving invalidates any pending approval. Enabling requires a new Command decision.'),slots);
+  content.append(fields);preview.disabled=false;
   let generation=0,reviewed:Preview|undefined;
-  form.oninput=()=>{generation++;reviewed=undefined;save.disabled=true;slots.replaceChildren();status.textContent='';};
+  form.oninput=()=>{dirty=true;generation++;reviewed=undefined;save.disabled=true;slots.replaceChildren();status.textContent='';};
   form.onsubmit=async e=>{
    e.preventDefault();
    const seq=++generation;
@@ -92,20 +98,20 @@ export function showJob(parent:HTMLDialogElement,item:{id:string;revision:number
     if(!result.registration_allowed)throw Error('Job registration is unavailable.');
     const format=new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeStyle:'short',timeZone:result.job.definition.timing.timezone});
     slots.append(...result.next_runs.map(t=>el('li',format.format(t*1000))));
-    reviewed=result;save.disabled=false;status.textContent='';
+    reviewed=result;save.disabled=false;status.textContent='';slots.scrollIntoView({block:'nearest'});
    }catch(error){if(seq===generation)status.textContent=String(error);}
   };
   save.onclick=async()=>{
    if(!reviewed||save.disabled)return;
    const operation_id=uuid();
-   form.inert=true;save.disabled=close.disabled=true;dialog.oncancel=e=>e.preventDefault();
+   fields.inert=true;preview.disabled=save.disabled=close.disabled=true;
    status.textContent='Saving…';
    try{
     await request(id,{operation_id,revision:data.revision,...reviewed.job});
     dialog.close();refresh();
    }catch(error){
     status.textContent=String(error)+' Check job and operation '+operation_id+' before another edit.';
-   }finally{close.disabled=false;dialog.oncancel=null;}
+   }finally{close.disabled=false;status.scrollIntoView({block:'nearest'});}
   };
  }).catch(error=>{status.textContent=String(error);});
 }

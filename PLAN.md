@@ -8,7 +8,8 @@ Read [AGENTS.md](AGENTS.md) and the [work ledger](docs/work-ledger.md) before st
 - [Milestone 0001: maintainable project records](docs/milestones/0001-maintainable-project-records.md) — complete.
 
 ## Active work
-- [Task 0342: Visible launch permissions](docs/tasks/done/0342-launch-permissions.md) tested locally.
+- [Task 0343: Dialog rollout](docs/tasks/done/0343-dialog-rollout.md) tested locally.
+- [Task 0342: Visible launch permissions](docs/tasks/done/0342-launch-permissions.md) deployed as `217ddb3`.
 - [Task 0341: Agents filter dialog](docs/tasks/done/0341-agent-filters.md) deployed as `e9b6750`.
 - [Task 0340: Schedule editor shortcuts](docs/tasks/done/0340-schedule-editor.md) deployed as `7aeee90`.
 - [Task 0339: Shared dialogs](docs/tasks/done/0339-dialogs.md) deployed as `56c3b40`. See [dialog conventions](docs/reference/dialogs.md) and [ADR 0009](docs/decisions/0009-shared-dialogs.md).

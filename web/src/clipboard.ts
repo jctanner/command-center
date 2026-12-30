@@ -1,3 +1,4 @@
+import {panel} from './ui/dialog';
 export const CLIPBOARD_LIMIT = 128 * 1024 - 32;
 const preference = 'cc.clipboard.application-copy';
 export function applicationCopyAllowed() { try { return localStorage.getItem(preference) === 'true'; } catch { return false; } }
@@ -37,7 +38,9 @@ export class ClipboardSettings {
     const close = document.createElement('button'); close.textContent = 'Close'; close.onclick = () => dialog.close();
     this.refresh.onclick = () => { void this.load(); };
     this.apply.onclick = () => { void this.save(); };
-    dialog.append(title, help, label, explanation, serverHelp, this.mode, this.apply, this.refresh, this.feedback, close); document.body.append(dialog);
+    label.className='ui-check';
+    this.apply.className='ui-primary';
+    panel(dialog,title,[help,label,explanation,serverHelp,this.mode,this.feedback],close,[this.refresh,close,this.apply]); document.body.append(dialog);
   }
   open(target: Target) { this.target = target; this.allowed.checked = applicationCopyAllowed(); this.dialog.showModal(); void this.load(); }
   private async load() {

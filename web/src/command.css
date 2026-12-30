@@ -186,10 +186,8 @@
 .automated-turn details {margin:auto;width:fit-content;max-width:100%;color:var(--cc-muted);overflow-wrap:anywhere;font-size:13px}
 .automated-turn summary {cursor:pointer;padding:6px 10px;border-radius:10px;background:var(--cc-accent-soft);color:var(--cc-text);line-height:1.45}
 .automated-turn details>div {white-space:pre-wrap;padding:6px;color:var(--cc-text)}
-.capacity-panel {width:min(620px,94vw);max-height:85dvh;padding:0;background:var(--cc-surface);color:var(--cc-text);border:1px solid var(--cc-border);border-radius:15px;overflow:auto}
 .capacity-panel::backdrop {background:#0008}
-.capacity-panel header {display:flex;align-items:center;justify-content:space-between;position:sticky;top:0;background:var(--cc-surface);padding:14px 18px;border-bottom:1px solid var(--cc-border)}
-.capacity-panel section {padding:0 16px 16px;font-size:14px;overflow-wrap:anywhere}
+.capacity-panel section {padding:0;font-size:14px;overflow-wrap:anywhere}
 .capacity-panel article {border:1px solid var(--cc-border);padding:14px;border-radius:12px;margin-top:12px}
 .capacity-panel small,.capacity-panel p {color:var(--cc-muted);display:block;line-height:1.45}
 .capacity-agent,.quota-window {padding-top:9px;margin-top:9px;border-top:1px solid var(--cc-border)}

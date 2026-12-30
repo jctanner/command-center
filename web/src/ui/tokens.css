@@ -41,7 +41,7 @@ dialog.ui-dialog[data-size=workspace] {width:min(1440px,100% - 40px)}
 .ui-field {flex-direction:column}
 .ui-check {align-items:center;gap:10px}
 .ui-check input {width:18px;height:18px;margin:0;accent-color:var(--cc-accent);flex:none}
-.ui-body :is(input:not([type=checkbox],[type=radio],[type=color]),textarea,select),
+.ui-body :is(input:not([type=checkbox],[type=radio],[type=color],[type=range]),textarea,select),
 .ticket-detail-sidebar>label>input {
   min-width:0;width:100%;max-width:none;box-sizing:border-box;border-radius:var(--ui-corner);
   border:1px solid var(--cc-border);background:var(--cc-bg);color:var(--cc-text);
@@ -65,7 +65,7 @@ button:is(.ui-primary,.ui-danger):enabled:hover {filter:brightness(1.1)}
 .ui-section {border-top:1px solid var(--cc-border);padding-top:14px;font-size:15px;margin:0}
 @media (max-width:680px),(pointer:coarse){
   :root {--ui-inset:16px;--ui-control:44px}
-  .ui-body :is(input:not([type=checkbox],[type=radio],[type=color]),textarea,select) {font-size:16px}
+  .ui-body :is(input:not([type=checkbox],[type=radio],[type=color],[type=range]),textarea,select) {font-size:16px}
   .ui-check {min-height:38px}
 }
 @media(max-width:680px),(pointer:coarse) and (orientation:landscape) and (max-height:540px){
@@ -83,3 +83,13 @@ button:is(.ui-primary,.ui-danger):enabled:hover {filter:brightness(1.1)}
   .ui-dialog[data-size=compact] .ui-shell {max-height:calc(var(--compact-height,100dvh) - 32px)}
   .ui-dialog[data-size=compact] {top:var(--compact-top,0px);bottom:calc(100dvh - var(--compact-height,100dvh) - var(--compact-top,0px))}
 }
+
+/* Tools with a single scrolling body keep dismissal and actions in reach. */
+.ui-dialog:where(.tmux-management-dialog,.notification-dialog,.clipboard-settings,.keyboard-shortcuts-dialog,.ws-editor,.wb-container-dialog,.queue-host-dialog,.cmd-wakes) .ui-body > :not([hidden]) + :not([hidden]) {margin-block-start:12px}
+.ui-dialog .ui-body > :is([role=status],[role=alert]):empty {display:none}
+.ui-dialog .ui-body > [role=alert] {color:var(--cc-red)}
+.ui-dialog .ui-body fieldset {min-width:0;border:1px solid var(--cc-border);border-radius:var(--ui-corner)}
+.ui-dialog .ui-body fieldset label {overflow-wrap:anywhere}
+.ui-dialog .ui-body fieldset input[type=checkbox] {flex:none;accent-color:var(--cc-accent)}
+.ui-dialog .ui-actions button {min-width:0}
+.ui-dialog .ui-heading h2 {min-width:0;overflow-wrap:anywhere}

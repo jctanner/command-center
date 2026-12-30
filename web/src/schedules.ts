@@ -265,7 +265,7 @@ export class SchedulesWorkspace {
   const host=select('Machine',choices,item?.host||choices[0]?.[0]||'');host.required=true;
   const project=select('Project',[['','Enter a directory manually']],'');
   const path=input('Absolute project directory',item?.path||'').node;path.required=true;
-  const provider=select('Harness',['codex','claude','pi','goose'].map(x=>[x,x]),item?.provider||'codex');
+  const provider=select('Harness',[['codex','Codex'],['claude','Claude'],['pi','pi'],['goose','Goose']],item?.provider||'codex');
   const model=input('Model (optional)',item?.model||'').node;
   const venv=input('Python venv (blank inherits project default)',item?.python_venv||'').node;
   host.parentElement!.classList.add('third');project.parentElement!.classList.add('wide');

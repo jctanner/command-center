@@ -44,6 +44,8 @@ with sqlite3.connect(sys.argv[1]) as c:
  await page.getByRole('menuitem',{name:'Workstream…'}).click();
  const dialog=page.getByRole('dialog',{name:'Workstreams'});
  await dialog.getByLabel('Name',{exact:true}).fill('Rubric review');
+ await page.keyboard.press('Escape');await answerPrompt(page,false);
+ await expect(dialog.getByLabel('Name',{exact:true})).toHaveValue('Rubric review');
  await dialog.getByLabel('Ticket number (optional)').fill('21');
  await dialog.getByLabel('Status or handoff').fill('Reviewer waiting on patch');
  await dialog.getByText('Save workstream').click();
@@ -65,6 +67,10 @@ with sqlite3.connect(sys.argv[1]) as c:
  await page.reload();
  await expect(group.locator('.queue-card')).toHaveCount(2);
  await group.getByRole('button',{name:'Edit Rubric review'}).click();
+ await dialog.getByLabel('Name',{exact:true}).fill('Draft name');
+ await dialog.getByLabel('Choose workstream').selectOption('');await answerPrompt(page,false);
+ await expect(dialog.getByLabel('Name',{exact:true})).toHaveValue('Draft name');
+ await expect(dialog.getByLabel('Choose workstream')).toHaveValue(data.groups[0].id);
  await dialog.getByText('Remove group').click();await answerPrompt(page,true);
  await expect(group).toHaveCount(0);
  await expect(cards(page)).toHaveCount(2);
