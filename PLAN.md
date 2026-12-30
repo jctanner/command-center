@@ -8,7 +8,8 @@ Read [AGENTS.md](AGENTS.md) and the [work ledger](docs/work-ledger.md) before st
 - [Milestone 0001: maintainable project records](docs/milestones/0001-maintainable-project-records.md) — complete.
 
 ## Active work
-- [Task 0340: Schedule editor shortcuts](docs/tasks/done/0340-schedule-editor.md) tested locally.
+- [Task 0341: Agents filter dialog](docs/tasks/done/0341-agent-filters.md) tested locally.
+- [Task 0340: Schedule editor shortcuts](docs/tasks/done/0340-schedule-editor.md) deployed as `7aeee90`.
 - [Task 0339: Shared dialogs](docs/tasks/done/0339-dialogs.md) deployed as `56c3b40`. See [dialog conventions](docs/reference/dialogs.md) and [ADR 0009](docs/decisions/0009-shared-dialogs.md).
 - [Task 0338: Claude survey](docs/tasks/done/0338-claude-survey.md) implemented and tested locally.
 - [Task 0337: Coordinator startup](docs/tasks/done/0337-coordinator-start.md) verified with dry run and fixture CLI.

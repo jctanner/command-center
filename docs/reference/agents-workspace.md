@@ -4,6 +4,8 @@ Agents is a conversation workspace independent of the selected tmux window. Its 
 
 ## Finding agents
 
+Open **Filters** to combine Status, Machine and Project. The count includes matching agents before groups collapse. **Needs attention** is a Status choice. **Clear filters** leaves the toolbar search intact. Refresh, All outboxes and Workstreams are under Tools.
+
 Search matches card names/notes, machines, harnesses, project paths and tmux names. Space-separated terms must all match and combine with the existing status/machine/project filters. Search is bounded and local to the already observed inventory, not a transcript/files scan. On desktop, `/` focuses search outside editable controls/dialogs. Arrow keys move from search to cards and between cards; Enter opens a card. Escape in search clears the query. Composer shortcuts remain owned by the composer. Compact clients search from the list; opening a chat preserves list/query and drafts. Filtering does not silently replace an explicitly opened conversation.
 
 ## Reading activity and usage

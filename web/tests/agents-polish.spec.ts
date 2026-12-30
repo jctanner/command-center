@@ -49,7 +49,7 @@ for(const [width,height] of [[393,852],[852,393],[1280,768]])test(`search toolba
 });
 
 for(const [width,height]of [[1440,900],[1366,768],[393,852],[852,393]])test(`primary toolbar, modal filters and chat tab preserve draft at ${width}x${height}`,async({page})=>{
- await page.setViewportSize({width,height});const f=await fixture(page);await page.locator('.queue-card').first().click();const input=page.getByRole('textbox',{name:'Message to agent',exact:true});await input.fill('Keep the chat draft');await expect(page.locator('.queue-heading>button')).toHaveText(['Start agent','Filters']);await expect(page.getByRole('button',{name:'All outboxes',exact:true})).toBeHidden();
+ await page.setViewportSize({width,height});const f=await fixture(page);await page.locator('.queue-card').first().click();const input=page.getByRole('textbox',{name:'Message to agent',exact:true});await input.fill('Keep the chat draft');await expect(page.locator('.queue-heading>button')).toHaveText(['Start agent','Needs You','Filters']);await expect(page.getByRole('button',{name:'All outboxes',exact:true})).toBeHidden();
  if(width>900){await expect(page.locator('.queue-chat-tabbar .queue-chat-header')).toBeVisible();await expect(page.locator('.queue-detail .queue-chat-header')).toHaveCount(0);const header=await page.locator('.queue-chat-tabbar').boundingBox(),detail=await page.locator('.queue-detail').boundingBox();expect(Math.abs(header!.x-detail!.x)).toBeLessThan(2);expect(Math.abs(header!.width-detail!.width)).toBeLessThan(2);expect(Math.abs(header!.y+header!.height-detail!.y)).toBeLessThan(2);}
  else{await expect(page.locator('.queue-detail .queue-chat-header')).toBeVisible();await expect(page.locator('.queue-chat-tabbar')).toBeHidden();await page.getByRole('button',{name:'← Agents',exact:true}).click();}
  await page.getByRole('searchbox',{name:'Search agents'}).fill('primary');const filters=await openQueueFilters(page);await expect(filters.getByLabel('Agent status')).toBeFocused();await filters.getByLabel('Queue machine').selectOption('fixture');await filters.getByLabel('Queue project').selectOption(JSON.stringify(['fixture','/projects/project0']));await filters.getByLabel('Agent status').selectOption('working');await expect(page.locator('.queue-filter-trigger')).toHaveText('Filters (3)');await filters.getByRole('button',{name:'Clear filters'}).click();await expect(page.locator('.queue-filter-trigger')).toHaveText('Filters');await page.keyboard.press('Escape');await expect(filters).toBeHidden();await expect(page.locator('.queue-filter-trigger')).toBeFocused();await expect(page.getByRole('searchbox',{name:'Search agents'})).toHaveValue('primary');if(width<=900)await page.locator('.queue-card').first().click();await expect(input).toHaveValue('Keep the chat draft');
@@ -82,9 +82,42 @@ for(const width of [1440,393])test(`runtime occupies existing context row withou
 });
 
 for(const width of [1440,393])test(`reported model shares card metadata without growing the card at ${width}px`,async({page})=>{
- await page.setViewportSize({width,height:852});const f=await fixture(page),card=page.locator('[data-agent-id="agent0"]'),row=card.locator('.queue-card-context');const before=await card.boundingBox();
+ await page.setViewportSize({width,height:852});const f=await fixture(page),card=page.locator('[data-agent-id="agent0"]'),row=card.locator('.queue-card-context');await expect(card).toBeVisible();const before=await card.boundingBox();
  (f.items[0].token_metrics as any).model='reported-model-with-a-very-long-name';await refreshQueue(page);await expect(row).toContainText('codex / reported-model-with-a-very-long-name');await expect(row).toHaveAttribute('title',/reported-model-with-a-very-long-name/);
  const after=await card.boundingBox();expect(after!.width).toBe(before!.width);expect(after!.height).toBe(before!.height);
  (f.items[0].token_metrics as any).association='project';await refreshQueue(page);await expect(row).not.toContainText('reported-model');
  (f.items[0].token_metrics as any).model=null;await refreshQueue(page);await expect(row).not.toContainText(' / ');expect(f.sockets()).toBe(0);
+});
+
+for(const [width,height] of [[1440,900],[390,844],[844,390]])test.describe('filter feedback '+width,()=>{
+ test.use({viewport:{width,height},hasTouch:width<900,isMobile:width<900});
+ test('counts matching agents, retains search and exposes each status once',async({page})=>{
+  await fixture(page);
+  await expect(page.locator('.queue-card')).toHaveCount(18);
+  const search=page.getByRole('searchbox',{name:'Search agents'});
+  await search.fill('primary');
+  const filters=await openQueueFilters(page);
+  const summary=filters.getByRole('status');
+  const reset=filters.getByRole('button',{name:'Clear filters'});
+  const done=filters.getByRole('button',{name:'Done'});
+  const status=filters.getByLabel('Agent status');
+  await expect(summary).toContainText('1 of 18 agents');
+  await expect(summary).toContainText('primary');
+  await expect(reset).toBeDisabled();
+  await expect(filters.getByRole('button',{name:/^(All agents|Needs attention)$/})).toHaveCount(0);
+  await status.selectOption('needs_attention');
+  await expect(summary).toContainText('0 of 18 agents');
+  await expect(reset).toBeEnabled();
+  await expect(done).toBeInViewport({ratio:1});
+  await expect(reset).toBeInViewport({ratio:1});
+  await filters.getByText('Workstreams',{exact:true}).scrollIntoViewIfNeeded();
+  expect(await filters.locator('.ui-body').evaluate(e=>e.scrollWidth-e.clientWidth)).toBeLessThanOrEqual(1);
+  await reset.click();
+  await expect(status).toBeFocused();
+  await expect(summary).toContainText('1 of 18 agents');
+  await done.click();
+  await expect(search).toHaveValue('primary');
+  await expect(page.locator('.queue-card')).toHaveCount(1);
+  await expect(page.locator('.queue-filter-trigger')).toBeFocused();
+ });
 });
