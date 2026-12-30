@@ -22,6 +22,7 @@ export class AgentLauncher {
   private model = element('input');
   private venv = element('input');
   private rememberVenv = element('input');
+  private permissionLink = element('button');
   private preTrust = element('input');
   private approvalPolicy = element('select');
   private initialPrompt = element('textarea');
@@ -74,7 +75,19 @@ export class AgentLauncher {
     this.approvalPolicy.setAttribute('aria-label','Codex approval policy');this.approvalPolicy.append(new Option('Harness default',''),new Option('Automatic review (workspace-write)','approve-for-me'));label('Codex approval policy',this.approvalPolicy,this.permissionOptions);help(this.approvalPolicy,'Automatic review keeps the workspace-write sandbox and requires CLI support.','agent-launch-policy-help');
     this.preTrust.type='checkbox';this.preTrust.setAttribute('aria-label','Trust exact directory for this launch');const trust=label('Trust exact directory for this launch',this.preTrust,this.permissionOptions);trust.className='agent-launch-pin launcher-checkbox';trust.prepend(this.preTrust);help(this.preTrust,'Default off. Applies only to this launch; wider scopes and other permissions still need review.','agent-launch-trust-help');this.preTrust.onchange=()=>{this.invalidate();this.update();};
     const summary=element('summary','Advanced container options (this launch only)');this.containerAdvanced.className='container-launch-options';this.containerAdvanced.append(summary,this.containerEditor.element);fields.append(this.containerAdvanced);
-    this.feedback.setAttribute('role','status');this.context.hidden=true;body.append(this.context);const footer=element('div');footer.className='launcher-footer';const actions=element('div');actions.className='agent-launch-actions';this.start.className='primary';for(const button of [this.check,this.start,this.recover,this.another,this.close])button.type='button';actions.append(this.check,this.recover,this.another,this.close,this.start);footer.append(this.feedback,actions);this.dialog.append(header,body,footer);document.body.append(this.dialog);
+    this.feedback.setAttribute('role','status');
+    const review=element('div');
+    review.className='launcher-review';
+    this.permissionOptions.id='agent-launch-permissions';
+    this.permissionLink.type='button';
+    this.permissionLink.setAttribute('aria-controls',this.permissionOptions.id);
+    this.permissionLink.onclick=()=>{
+      this.permissionOptions.open=true;
+      this.permissionSummary.focus({preventScroll:true});
+      this.permissionOptions.scrollIntoView({block:'nearest'});
+    };
+    review.append(this.feedback,this.permissionLink);
+    this.context.hidden=true;body.append(this.context);const footer=element('div');footer.className='launcher-footer';const actions=element('div');actions.className='agent-launch-actions';this.start.className='primary';for(const button of [this.check,this.start,this.recover,this.another,this.close])button.type='button';actions.append(this.check,this.recover,this.another,this.close,this.start);footer.append(review,actions);this.dialog.append(header,body,footer);document.body.append(this.dialog);
     this.machine.onchange = () => { this.preTrust.checked=false;void this.loadProjects(); };
     this.project.onchange = () => { this.preTrust.checked=false;this.invalidate(); const manual = this.project.value === ''; this.path.value = this.project.value; this.venv.value=this.projects?.projects.find(p=>p.path===this.project.value)?.python_venv||'';this.rememberVenv.checked=false; this.path.readOnly = !manual; this.pin.checked = false; this.name.value = this.projects?.projects.find(p => p.path === this.project.value)?.name || ''; this.update(); if (!manual) void this.prepare(); };
     this.path.oninput = () => { this.preTrust.checked=false;this.invalidate(); this.update(); };
@@ -143,7 +156,21 @@ export class AgentLauncher {
     this.path.closest('label')!.hidden=!!this.project.value;this.locationSummary.hidden=!this.path.value;this.locationSummary.textContent=`${this.machine.selectedOptions[0]?.textContent||'Machine'} › ${this.path.value}`;this.locationSummary.title=this.path.value;this.locationSummary.setAttribute('aria-label',this.prepared?'Resolved directory':'Working directory');
     this.sessionSummary.textContent='Tmux · '+(this.destination.value==='named'?`Named session: ${this.sessionName.value||'choose a name'}`:this.destination.selectedOptions[0]?.textContent||'New dedicated session');
     this.environmentSummary.textContent='Environment · '+(this.venv.value.trim()?`Python venv: ${this.venv.value.trim()}`:'No venv')+(this.rememberVenv.checked?' · remember (pins project)':this.pin.checked?' · pin project':'');
-    this.permissionSummary.textContent=`Permissions · ${this.approvalPolicy.value?'Automatic review':'Harness default'} · trust ${this.preTrust.checked?'ON (this launch)':'off'}`;this.permissionSummary.dataset.changed=String(!!this.approvalPolicy.value||this.preTrust.checked);
+    const codex=this.provider.value==='codex';
+    this.approvalPolicy.closest('label')!.hidden=acp||!codex;
+    const automatic=codex&&!!this.approvalPolicy.value;
+    const trust=this.preTrust.checked;
+    const changed=String(automatic||trust);
+    this.permissionSummary.textContent=`Permissions · ${automatic?'Automatic review':'Harness default'} · trust ${trust?'ON (this launch)':'off'}`;
+    this.permissionSummary.dataset.changed=changed;
+    this.permissionLink.hidden=this.permissionOptions.hidden||!!this.receipt||!!this.acpReceipt;
+    this.permissionLink.disabled=locked;
+    this.permissionLink.dataset.changed=changed;
+    this.permissionLink.textContent=automatic
+      ? (trust?'Auto review · Trust on':'Auto review · Trust off')
+      : (trust?'Permissions · Trust on':'Permissions · Default');
+    this.permissionLink.title=this.permissionSummary.textContent;
+    this.permissionLink.setAttribute('aria-label','Review launch permissions. '+this.permissionSummary.textContent);
     if(this.preTrust.checked)this.permissionOptions.open=true;
     this.pin.closest('label')!.hidden=acp||!!this.projects?.projects.find(p=>p.path===this.project.value&&p.pinned);this.name.hidden=acp||!this.pin.checked;
     if(acp){this.check.hidden=true;this.start.hidden=!!this.acpReceipt;this.start.disabled=locked||!this.projects||!this.path.value.trim()||tooLong||this.protocol.value==='acp-goose'&&!this.containerProfile.value;this.initialPrompt.disabled=locked||!this.projects;this.promptHelp.textContent=tooLong?'ACP initial prompt is limited to12,000 UTF-8 bytes.':'New '+(this.provider.value==='goose'?'Goose':this.provider.value==='codex'?'Codex':'Claude')+' ACP conversation. Model, resume, venv and pre-trust overrides are unavailable.';}

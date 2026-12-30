@@ -2,6 +2,10 @@
 
 Agents is a conversation workspace independent of the selected tmux window. Its list shows pinned/attention ordering and machine-qualified native agents. Status and message/approval capabilities remain backend-controlled; browsing or filtering never sends agent input.
 
+## Checking permissions before launch
+
+In **Start agent**, the footer for native Codex and Claude shows the current permission choices. **Permissions · Default** means the harness keeps its own policy and CC leaves folder pre-trust off. Select the footer shortcut to open the settings without changing anything. Automatic review is available only for Codex. After changing folder trust, use **Check project** and verify the exact directory before starting.
+
 ## Finding agents
 
 Open **Filters** to combine Status, Machine and Project. The count includes matching agents before groups collapse. **Needs attention** is a Status choice. **Clear filters** leaves the toolbar search intact. Refresh, All outboxes and Workstreams are under Tools.

@@ -24,3 +24,46 @@ test('keyboard options and manual directory remain usable when resizing to phone
  const start=await modal.getByRole('button',{name:'Start Codex',exact:true}).boundingBox();expect(start!.y+start!.height).toBeLessThanOrEqual(643);
  await page.keyboard.press('Escape');await expect(modal).toBeHidden();expect(writes).toEqual([]);
 });
+
+for(const [width,height] of [[1440,900],[390,844],[320,640],[844,390]])test.describe('launcher permissions '+width,()=>{
+ test.use({viewport:{width,height},hasTouch:width<900,isMobile:width<900});
+ test('footer opens permissions without changing grants or launching',async({page})=>{
+  const {modal,writes,prepares}=await open(page);
+  const shortcut=modal.getByRole('button',{name:/Review launch permissions/});
+  const policy=modal.getByLabel('Codex approval policy',{exact:true});
+  const trust=modal.getByLabel('Trust exact directory for this launch',{exact:true});
+  const provider=modal.getByLabel('Agent provider',{exact:true});
+  const start=modal.getByRole('button',{name:'Start Codex',exact:true});
+  await expect(shortcut).toBeInViewport({ratio:1});
+  await expect(shortcut).toContainText('Default');
+  await expect(start).toBeInViewport({ratio:1});
+  const previous=prepares.length;
+  if(width>900){await shortcut.focus();await page.keyboard.press('Enter');}
+  else await shortcut.tap();
+  await expect(modal.locator('.launcher-permissions>summary')).toBeFocused();
+  await expect(modal.locator('.launcher-permissions>summary')).toBeInViewport();
+  await expect(trust).not.toBeChecked();
+  expect(prepares.length).toBe(previous);
+  await policy.selectOption('approve-for-me');
+  await expect(start).toBeEnabled();
+  await expect(shortcut).toContainText('Auto review · Trust off');
+  await trust.check();
+  await expect(shortcut).toContainText('Auto review · Trust on');
+  await expect(start).toBeDisabled();
+  await modal.getByRole('button',{name:'Check project',exact:true}).click();
+  await expect(start).toBeEnabled();
+  await expect(modal.getByRole('status')).toContainText('PRE-TRUST: '+project);
+  await expect(start).toBeInViewport({ratio:1});
+  expect(await modal.evaluate((d:HTMLElement)=>d.scrollWidth-d.clientWidth)).toBeLessThanOrEqual(1);
+  await provider.selectOption('claude');
+  await expect(shortcut).toContainText('Default');
+  await expect(policy).toBeHidden();
+  await expect(trust).not.toBeChecked();
+  await provider.selectOption('pi');
+  await expect(shortcut).toBeHidden();
+  await provider.selectOption('codex');
+  await modal.getByLabel('Agent connection protocol').selectOption('acp');
+  await expect(shortcut).toBeHidden();
+  expect(writes).toEqual([]);
+ });
+});
