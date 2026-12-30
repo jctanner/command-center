@@ -1,3 +1,4 @@
+import {confirmAction, ask} from './ui/dialog';
 import {bindFileActions,fileActionsButton,fileDownloadUrl} from './file-actions';
 import {htmlPreview,largeHtmlSnapshot} from './html-preview';
 import { basicSetup } from 'codemirror';
@@ -119,7 +120,7 @@ export class FileWorkspace {
     el('reload-file').onclick = () => { const doc = this.current(); if (doc) void this.reload(doc); };
     el('reload-disk').onclick = el('reload-file').onclick;
     el('review-disk').onclick = () => { const doc = this.current(); if (doc?.disk) { const preview = el<HTMLTextAreaElement>('disk-preview'); preview.value = doc.disk.text; preview.hidden = !preview.hidden; } };
-    el('overwrite-file').onclick = () => { const doc = this.current(); if (doc?.disk && window.confirm(`Replace the reviewed disk version of ${this.machineName(doc.host)} › ${doc.path} with your editor text?`)) { doc.version = doc.disk.version; doc.disk = undefined; void this.save(doc); } };
+    el('overwrite-file').onclick = async () => { const doc = this.current(), disk=doc?.disk, reviewed=doc?.state; if (doc && disk && await confirmAction(`Replace the reviewed disk version of ${this.machineName(doc.host)} › ${doc.path} with your editor text?`, 'Replace file','Overwrite disk version?',true) && doc===this.current() && doc.disk===disk && doc.state===reviewed) { doc.version = doc.disk.version; doc.disk = undefined; void this.save(doc); } };
     window.addEventListener('beforeunload', event => { if ([...this.documents.values()].some(d => this.dirty(d))) { event.preventDefault(); event.returnValue = ''; } });
     window.addEventListener('focus', () => { if (this.visible) void this.checkExternal(); });
     window.setInterval(() => { if (this.visible && !document.hidden) { void this.loadProjects(); void this.checkExternal(); } }, 10000);
@@ -229,7 +230,7 @@ export class FileWorkspace {
         label.append(title, location); summary.append(label);
         const pin = button(project.pinned ? '★' : '☆', () => void this.pin(project, !project.pinned), `${project.pinned ? 'Unpin' : 'Pin'} project ${project.path}`);
         pin.onclick = event => { event.preventDefault(); event.stopPropagation(); void this.pin(project, !project.pinned); }; summary.append(pin);
-        if (project.pinned) { const rename = button('✎', () => {}, `Rename project ${project.path}`); rename.onclick = event => { event.preventDefault(); event.stopPropagation(); const name = window.prompt('Project name', project.name); if (name?.trim()) void this.pin({ ...project, name: name.trim() }, true); }; summary.append(rename); }
+        if (project.pinned) { const rename = button('✎', () => {}, `Rename project ${project.path}`); rename.onclick = async event => { event.preventDefault(); event.stopPropagation(); const name = await ask('Project name','Rename this project shortcut.', 'Rename',project.name); if (name?.trim()) void this.pin({ ...project, name: name.trim() }, true); }; summary.append(rename); }
         return node;
       });
       if (roots.length) el('project-roots').replaceChildren(...roots); else el('project-roots').textContent = 'No tmux project folders yet. Browse anywhere and pin a directory.';
@@ -343,7 +344,7 @@ export class FileWorkspace {
     el('file-tabs').replaceChildren(...[...this.documents.values()].map(doc => {
       const tab = document.createElement('div'); tab.className = this.active === doc.key ? 'file-tab active' : 'file-tab';
       const b = button(`${this.machineName(doc.host)} · ${basename(doc.path)}${this.dirty(doc) ? ' ●' : ''}`, () => this.activate(doc)); b.title = `${this.machineName(doc.host)} › ${doc.path}`; b.setAttribute('aria-current', String(this.active === doc.key));
-      const close = button('×', () => { if (this.dirty(doc) && !window.confirm(`Discard unsaved edits to ${this.machineName(doc.host)} › ${doc.path}?`)) return;
+      const close = button('×', async () => { if (this.dirty(doc) && !await confirmAction(`Discard unsaved edits to ${this.machineName(doc.host)} › ${doc.path}?`, 'Discard changes','Unsaved file',true)) return;
         this.documents.delete(doc.key); if (this.active === doc.key) { this.active = undefined; const next = [...this.documents.values()].at(-1); if (next) this.activate(next); }
         this.renderTabs(); this.renderEditor(); this.persistTabs();
       }, `Close file ${this.machineName(doc.host)} › ${doc.path}`); tab.append(b, close); return tab;
@@ -401,7 +402,7 @@ export class FileWorkspace {
   }
   private async reload(doc: Document) {
     if(doc.snapshot!==undefined){await this.openFile(doc.host,doc.path,true);return;}
-    if (doc.saving || (this.dirty(doc) && !window.confirm(`Discard your edits and reload ${this.machineName(doc.host)} › ${doc.path}?`))) return;
+    if (doc.saving || (this.dirty(doc) && !await confirmAction(`Discard your edits and reload ${this.machineName(doc.host)} › ${doc.path}?`, 'Reload file','Discard changes?',true))) return;
     const before = doc.state;
     try {
       const data = await request<FileData>(this.url(doc.host, 'file', doc.path, doc.connection));

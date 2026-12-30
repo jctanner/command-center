@@ -1,3 +1,4 @@
+import {answerPrompt} from './ui-prompt';
 import {test,expect,type Page} from '@playwright/test';
 import {mkdtempSync,writeFileSync,rmSync} from 'node:fs';import {tmpdir} from 'node:os';import {join,resolve} from 'node:path';import {spawn,type ChildProcess} from 'node:child_process';import {createServer} from 'node:net';import {randomUUID} from 'node:crypto';
 let dir:string,base:string,backend:ChildProcess;
@@ -27,7 +28,7 @@ for(const width of [1440,393])test(`file drop inserts image and rejects SVG at $
 test('image draft can be kept as a new board without borrowing another board blobs',async({page})=>{
  const {board,frame,path}=await open(page);await drop(page);await expect.poll(async()=>(await api(path)).elements.length).toBe(1);
  let reject=true;await page.route('**/api/v1/whiteboards/*/operations',r=>{if(reject&&r.request().method()==='POST'){reject=false;return r.fulfill({status:409,json:{error:'Synthetic conflict'}});}return r.continue();});
- await frame.getByRole('button',{name:'Duplicate selected',exact:true}).click();await expect(frame.locator('.wb-sync-status')).toContainText('draft kept');page.once('dialog',d=>d.accept('Copied image fixture'));await frame.getByRole('button',{name:'Keep as new board',exact:true}).click();
+ await frame.getByRole('button',{name:'Duplicate selected',exact:true}).click();await expect(frame.locator('.wb-sync-status')).toContainText('draft kept');await frame.getByRole('button',{name:'Keep as new board',exact:true}).click();await answerPrompt(frame,'Copied image fixture');
  await expect(frame.getByLabel('Whiteboard',{exact:true})).not.toHaveValue(board.id);const id=await frame.getByLabel('Whiteboard',{exact:true}).inputValue();await expect.poll(async()=>(await api('whiteboards/'+id)).elements.length).toBe(2);const scene=await api('whiteboards/'+id);expect(scene.elements[0].image).toEqual(scene.elements[1].image);const r=await fetch(`${base}/api/v1/whiteboards/${id}/images/${scene.elements[0].image.id}`);expect(r.ok).toBe(true);expect((await api(path)).elements).toHaveLength(1);await expect(frame.locator('[data-kind="image"] image')).toHaveCount(2);
 });
 

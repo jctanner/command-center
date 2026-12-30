@@ -1,3 +1,4 @@
+import {confirmAction} from './ui/dialog';
 export type Host = { tmux_parent?: string; tmux_server?: string; id: string; name: string; remote: boolean; connection_revision: string };
 export function preferredServer(host: string) {
   try { return localStorage.getItem('cc.tmux.default.' + host) || host; } catch { return host; }
@@ -56,10 +57,10 @@ export function initMachines(onChange: (hosts: Host[]) => void, onClose:()=>void
     try{showBridge(await request<BridgeStatus>(`/hosts/${encodeURIComponent(host)}/pi-bridge`));}
     catch(error){bridgeFeedback.textContent=String(error);}
   });};
-  installBridge.onclick=()=>{
+  installBridge.onclick=async()=>{
     const host=selected,value=reviewedBridge;
     if(!host||!value||dirty||busy||value.state==='current')return;
-    if(!confirm(`${value.state==='missing'?'Install':'Replace'} the bundled pi bridge at ${value.destination} on ${name.value}?\nInstalled SHA-256: ${value.installed_hash||'missing'}\nBundled SHA-256: ${value.bundle_hash}\nNo running agent will be reloaded or restarted.`))return;
+    if(!await confirmAction(`${value.state==='missing'?'Install':'Replace'} the bundled pi bridge at ${value.destination} on ${name.value}?\nInstalled SHA-256: ${value.installed_hash||'missing'}\nBundled SHA-256: ${value.bundle_hash}\nNo running agent will be reloaded or restarted.`, 'Apply bridge', 'Review pi bridge')||host!==selected||reviewedBridge!==value||dirty||busy)return;
     const bytes=crypto.getRandomValues(new Uint8Array(16));bytes[6]=(bytes[6]&15)|64;bytes[8]=(bytes[8]&63)|128;
     const id=Array.from(bytes,x=>x.toString(16).padStart(2,'0')).join('').replace(/^(........)(....)(....)(....)(............)$/,'$1-$2-$3-$4-$5');
     const route=`/hosts/${encodeURIComponent(host)}/pi-bridge`;
@@ -93,11 +94,11 @@ export function initMachines(onChange: (hosts: Host[]) => void, onClose:()=>void
     el('machine-list').replaceChildren(...settings.hosts.map(host => {
       const button = document.createElement('button'); button.type = 'button'; button.textContent = host.name;
       button.className = host.id === selected ? 'selected' : ''; button.setAttribute('aria-current', String(host.id === selected));
-      button.onclick = () => { if (!busy && discard()) fill(host); }; return button;
+      button.onclick = async () => { if (!busy && await discard()) fill(host); }; return button;
     }));
     controls();
   }
-  function discard() { return !dirty || window.confirm('Discard unsaved machine changes?'); }
+  function discard() { return !dirty || confirmAction('Discard unsaved machine changes?', 'Discard changes','Unsaved machine',true); }
   function fill(host?: ConfiguredHost) {
     operation++; selected = host?.id; dirty = false;
     name.value = host?.name ?? ''; kind.value = host?.ssh ? 'ssh' : 'local'; ssh.value = host?.ssh ?? ''; jump.value = host?.ssh_jump ?? '';
@@ -126,11 +127,11 @@ export function initMachines(onChange: (hosts: Host[]) => void, onClose:()=>void
       fill(settings.hosts[0]);
     });
   };
-  function close() { if (canLeave()) { operation++; onClose(); } }
-  function canLeave(){if(busy||!discard())return false;dirty=false;return true;}
+  async function close() { if (await canLeave()) { operation++; onClose(); } }
+  async function canLeave(){if(busy||!await discard())return false;dirty=false;return true;}
   el('close-machines').onclick = close;
   form.oninput = () => { dirty = JSON.stringify(draft()) !== savedDraft; operation++; resetBridge(); controls(); showConnection(); say(); };
-  el('add-machine').onclick = () => { if (!busy && discard()) fill(); };
+  el('add-machine').onclick = async () => { if (!busy && await discard()) fill(); };
   reload.onclick = () => void run(async () => {
     settings = await request<Settings>('/settings/hosts'); list(); reload.hidden = true;
     say('Machine list reloaded. Your draft has been kept.');

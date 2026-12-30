@@ -1,3 +1,4 @@
+import {answerPrompt} from './ui-prompt';
 import {refreshQueue,openQueueFilters} from './queue-controls';
 import {test,expect}from'@playwright/test';
 import{mkdtempSync,writeFileSync,rmSync}from'node:fs';import{tmpdir}from'node:os';import{join,resolve}from'node:path';import{spawn,spawnSync,type ChildProcess}from'node:child_process';import{createServer}from'node:net';
@@ -64,8 +65,7 @@ with sqlite3.connect(sys.argv[1]) as c:
  await page.reload();
  await expect(group.locator('.queue-card')).toHaveCount(2);
  await group.getByRole('button',{name:'Edit Rubric review'}).click();
- page.once('dialog',d=>d.accept());
- await dialog.getByText('Remove group').click();
+ await dialog.getByText('Remove group').click();await answerPrompt(page,true);
  await expect(group).toHaveCount(0);
  await expect(cards(page)).toHaveCount(2);
  expect((await get()).groups).toEqual([]);

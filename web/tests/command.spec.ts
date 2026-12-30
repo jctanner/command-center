@@ -1,3 +1,4 @@
+import {answerPrompt} from './ui-prompt';
 import {test,expect} from '@playwright/test';
 import {mkdtempSync,writeFileSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -1310,8 +1311,7 @@ for(const surface of ['command','settings'])test('stale wake owner requires inbo
  await expect(dismiss).toBeInViewport();
  const expected=surface==='command'?[]:[{action:'resume',revision:7}];
  expect(writes).toEqual(expected);
- page.once('dialog',d=>d.accept());
- await dismiss.click();
+ await dismiss.click();await answerPrompt(page,true);
  await expect(dismiss).toHaveCount(0);
  const select=panel.getByLabel('Designated coordinator');
  await expect(select).toHaveValue('');

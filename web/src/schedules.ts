@@ -1,3 +1,5 @@
+import {confirmAction} from './ui/dialog';
+import {editor,field as makeField} from './ui/dialog';
 import {showJob,uuid} from './schedule-job';
 import {dialogClose} from './dialog-close';
 import {inspectWorkflow,workflowRequest,type DraftLocation} from './workflow-definition';
@@ -181,8 +183,8 @@ export class SchedulesWorkspace {
  private async change(item:Schedule,action:'run'|'retire'|'pause'){
   if(this.pending.has(item.id)||item.completed)return;
   const host=this.hosts.find(h=>h.id===item.host)?.name||item.host;
-  if(action==='pause'&&!confirm('Pause '+item.title+'? Running agents will not be stopped.'))return;
-  if(action!=='pause'&&!confirm(action==='run'?`Run “${item.title}” once now on ${host}?\n${item.provider} · ${item.path}\nThis leaves its timer unchanged and respects the singleton setting.`:`Retire “${item.title}”? Its history will remain and running agents will not be stopped.`))return;
+  if(action==='pause'&&!await confirmAction('Pause '+item.title+'? Running agents will not be stopped.', 'Pause schedule', 'Pause timer?'))return;
+  if(action!=='pause'&&!await confirmAction(action==='run'?`Run “${item.title}” once now on ${host}?\n${item.provider} · ${item.path}\nThis leaves its timer unchanged and respects the singleton setting.`:`Retire “${item.title}”? Its history will remain and running agents will not be stopped.`, action==='run'?'Run now':'Retire schedule', 'Review schedule action', action==='retire'))return;
   this.pending.add(item.id);
   const path='schedules/'+encodeURIComponent(item.id), id=uuid();
   void this.refresh();
@@ -210,14 +212,17 @@ export class SchedulesWorkspace {
  private edit(item?:Schedule,reserved=false){
   if(this.dialog.open)return;
   const form=el('form'), feedback=el('p');feedback.setAttribute('role','status');const previewList=el('ul');
-  const field=(name:string,control:HTMLElement)=>{const label=el('label',name);label.append(control);form.append(label);return label;};
+  const field=(name:string,control:HTMLElement)=>{const label=makeField(name,control);form.append(label);return label;};
   const input=(name:string,value:string,kind='text')=>{const node=el('input');node.type=kind;node.value=value;return {node,label:field(name,node)};};
   const select=(name:string,choices:[string,string][],value:string)=>{const node=el('select');for(const [id,text] of choices){const option=el('option',text);option.value=id;node.append(option);}node.value=value;field(name,node);return node;};
   const title=input('Name',item?.title||'').node;title.required=true;title.maxLength=120;
+  title.parentElement!.classList.add('wide');
   const kind=select('Repeat',[['cron','Recurring'],['once','Once']],item?.timing.kind||'cron');
+  kind.parentElement!.classList.add('third');
   const cron=input('Cron expression',item?.timing.kind==='cron'?item.timing.expression:'0 9 * * 1-5');cron.node.maxLength=120;
   const once=input('Run at',item?.timing.kind==='once'?item.timing.local:'','datetime-local');
   const timezone=input('IANA timezone',item?.timing.timezone||Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC').node;timezone.required=true;
+  for(const control of [cron.node,once.node,timezone])control.parentElement!.classList.add('half');
   const metadata=el('p','Cron fields: minute, hour, day of month, month, day of week.');form.append(metadata);
   const toggle=()=>{cron.label.hidden=kind.value!=='cron';once.label.hidden=kind.value!=='once';metadata.hidden=kind.value!=='cron';};
   toggle();
@@ -233,7 +238,8 @@ export class SchedulesWorkspace {
     feedback.textContent=rows.length?description:'No future run.';
    }).catch(e=>{if(generation===check){previewList.replaceChildren();feedback.textContent=String(e);}});
   });
-  form.append(preview,previewList);
+  preview.className='ui-button';const timingRow=el('div');timingRow.className='schedule-timing-preview';timingRow.append(metadata,preview);form.append(timingRow,previewList);
+  const launch=el('h3','Agent launch');launch.className='ui-section';form.append(launch);
   const choices:[string,string][]=this.hosts.map(h=>[h.id,h.name]);
   if(item&&!choices.some(([id])=>id===item.host))choices.push([item.host,item.host+' (unavailable)']);
   const host=select('Machine',choices,item?.host||choices[0]?.[0]||'');host.required=true;
@@ -241,7 +247,11 @@ export class SchedulesWorkspace {
   const provider=select('Harness',['codex','claude','pi','goose'].map(x=>[x,x]),item?.provider||'codex');
   const model=input('Model (optional)',item?.model||'').node;
   const venv=input('Python venv (blank inherits project default)',item?.python_venv||'').node;
-  const prompt=el('textarea');prompt.rows=6;prompt.required=true;prompt.maxLength=24000;prompt.value=item?.prompt||'';field('Prompt for each new agent',prompt);
+  host.parentElement!.classList.add('third');path.parentElement!.classList.add('wide');
+  for(const control of [provider,model,venv])control.parentElement!.classList.add('third');
+  venv.parentElement!.firstChild!.textContent='Python venv (optional)';
+  venv.placeholder='Project default';
+  const prompt=el('textarea');prompt.rows=4;prompt.required=true;prompt.maxLength=24000;prompt.value=item?.prompt||'';field('Prompt for each new agent',prompt);
   const singleton=input('Singleton (skip while an earlier run is active)', '', 'checkbox').node;singleton.checked=item?.singleton??true;
   const close=input('Close when done (scheduled launches only)', '', 'checkbox').node;close.checked=item?.close_when_done??false;
   form.append(el('small','Saves up to 16,000 characters of the final reply in run history. Requires verified Ready and waits at least 10 minutes after coordinator acknowledgement. Manual runs stay open.'));
@@ -250,16 +260,16 @@ export class SchedulesWorkspace {
    host.disabled=enabled.disabled=true;
    form.append(el('small','Markov owns the active timer. This fallback stays paused on its current machine.'));
   }
-  const save=el('button','Save schedule'), cancel=button('Cancel',()=>this.dialog.close());form.append(feedback,save,cancel);
-  this.dialog.replaceChildren(el('h2',item?'Edit schedule':'New schedule'),form);this.dialog.showModal();
+  const save=el('button','Save schedule');
+  const busy=editor(this.dialog,item?'Edit schedule':'New schedule',form,save,feedback);
   const id=item?.id||uuid();let saving=false;
-  this.dialog.oncancel=e=>{if(saving)e.preventDefault();};
+
   form.onsubmit=async e=>{
-   e.preventDefault();if(saving)return;saving=true;check++;save.disabled=cancel.disabled=true;feedback.textContent='Saving…';
+   e.preventDefault();if(saving)return;saving=true;check++;busy(true);feedback.textContent='Saving…';
    try{
     const entry:Fields={title:title.value.trim(),timing:timing(),enabled:enabled.checked,singleton:singleton.checked,close_when_done:close.checked,host:host.value,path:path.value.trim(),provider:provider.value,model:model.value.trim()||null,python_venv:venv.value.trim()||null,prompt:prompt.value};
     await api('schedules',{id,revision:item?.revision??null,entry});this.dialog.close();await this.refresh();
-   }catch(e){feedback.textContent=String(e);}finally{saving=false;save.disabled=cancel.disabled=false;}
+   }catch(e){feedback.textContent=String(e);}finally{saving=false;busy(false);}
   };
  }
 }

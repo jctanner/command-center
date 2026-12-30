@@ -1,3 +1,4 @@
+import {answerPrompt} from './ui-prompt';
 import {test, expect} from '@playwright/test';
 import {mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -33,13 +34,13 @@ test('mobile preview, save paused by default, and read run history',async({page}
  await page.goto(base+'/#/schedules');
  const pane=page.locator('#schedules-pane');await expect(pane).toBeVisible();
  await pane.getByRole('button',{name:'New schedule'}).click();
- const edit=page.getByRole('dialog',{name:'Schedule editor'});await expect(edit).toBeVisible();
- for(const [width,padding] of [[393,'16px'],[1440,'22px'],[393,'16px']] as const){
+ const edit=page.getByRole('dialog',{name:'New schedule'});await expect(edit).toBeVisible();
+ for(const [width,padding] of [[393,'16px'],[1440,'24px'],[393,'16px']] as const){
   await page.setViewportSize({width,height:852});
-  for(const edge of ['top','right','bottom','left'])await expect(edit).toHaveCSS('padding-'+edge,padding);
+  for(const edge of ['right','left'])await expect(edit.locator('.ui-body')).toHaveCSS('padding-'+edge,padding);
   const bounds=await edit.boundingBox();
-  expect(bounds!.x).toBeGreaterThanOrEqual(12);
-  expect(bounds!.x+bounds!.width).toBeLessThanOrEqual(width-12);
+  expect(bounds!.x).toBeGreaterThanOrEqual(0);
+  expect(bounds!.x+bounds!.width).toBeLessThanOrEqual(width);
  }
  await edit.getByLabel('Name',{exact:true}).fill('Weekday report');
  await edit.getByLabel('IANA timezone').fill('America/New_York');
@@ -93,22 +94,19 @@ test('Run now on a paused schedule preserves its timer and receipts, including a
  const card=page.locator('article').filter({has:page.getByRole('heading',{name:entry.title,exact:true})});
  const runPath='schedules/'+id+'/runs';
  await expect(card).toContainText('Paused');
- page.once('dialog',d=>void d.dismiss());
- await card.getByRole('button',{name:'Run now…'}).click();
+ await card.getByRole('button',{name:'Run now…'}).click();await answerPrompt(page,false);
  expect(await (await api(runPath)).json()).toEqual([]);
  const response=page.waitForResponse(r=>r.url().endsWith('/'+runPath)&&r.request().method()==='POST');
- page.once('dialog',d=>void d.accept());
- await card.getByRole('button',{name:'Run now…'}).click();
+ await card.getByRole('button',{name:'Run now…'}).click();await answerPrompt(page,true);
  const result=await response;
  const first=await result.json();expect(first.phase,JSON.stringify(first)).toBe('launched');
- await expect.poll(()=>readFileSync(join(dir,'fixture-prompt'),'utf8')).toBe(prompt);
+ await expect.poll(()=>{try{return readFileSync(join(dir,'fixture-prompt'),'utf8');}catch{return '';}}).toBe(prompt);
  const current=(await (await api('schedules')).json()).find((v:{id:string})=>v.id===id);
  expect(current).toMatchObject({...original,completed:false,latest_run:first});
  const again=await (await api(runPath,{id:manual,revision:current.revision})).json();expect(again.phase).toBe('skipped');
  expect(await (await api(runPath,{id:manual,revision:current.revision})).json()).toEqual(again);
  expect(await (await api(runPath+'/'+first.manual_id)).json()).toEqual(first);
- page.once('dialog',d=>void d.accept());
- await card.getByRole('button',{name:'Retire…'}).click();
+ await card.getByRole('button',{name:'Retire…'}).click();await answerPrompt(page,true);
  await expect(card).toContainText('Retired');
  await expect(card.getByRole('button',{name:'Run now…'})).toHaveCount(0);
  expect((await api(runPath,{id:randomUUID(),revision:current.revision+1})).status).toBe(409);
@@ -143,7 +141,7 @@ test('next and latest run are visible and the original agent opens without termi
  await page.goto(base+'/#/schedules');
  const card=page.locator('.schedule-row').filter({has:page.getByRole('heading',{name:title,exact:true})});
  await expect(card).toContainText('Next run');await expect(card).toContainText('America/New_York');await expect(card).toContainText('Launched');
- page.once('dialog',d=>void d.accept());await card.getByRole('button',{name:'Pause',exact:true}).click();
+ await card.getByRole('button',{name:'Pause',exact:true}).click();await answerPrompt(page,true);
  await expect(card).toContainText('Paused');
  const saved=(await (await api('schedules')).json()).find((e:any)=>e.id===id);
  expect(saved.endpoint).toBe(endpoint);expect(saved.revision).toBe(revision+1);expect(saved.next_at).toBeNull();

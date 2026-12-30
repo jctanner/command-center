@@ -1,3 +1,4 @@
+import {editor,field,disclosure} from './ui/dialog';
 function uuid(){
  const bytes=crypto.getRandomValues(new Uint8Array(16));bytes[6]=(bytes[6]&15)|64;bytes[8]=(bytes[8]&63)|128;
  return Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('').replace(/^(........)(....)(....)(....)(............)$/,'$1-$2-$3-$4-$5');
@@ -23,7 +24,7 @@ export class MemoryWorkspace {
   toolbar.append(this.query,el('button','Search'),button('New record',()=>this.edit()));toolbar.onsubmit=e=>{e.preventDefault();void this.search();};
   this.feedback.setAttribute('role','status');this.results.className='memory-results';const body=el('div');body.className='memory-body';body.append(this.results,this.detail);
   this.root.append(el('h2','Memory'),toolbar,this.feedback,body,this.dialog);
-  this.dialog.setAttribute('aria-label','Edit memory record');
+
  }
  setVisible(value:boolean){if(value===this.visible)return;this.visible=value;if(value)void this.search();}
  private async search(){
@@ -55,16 +56,15 @@ export class MemoryWorkspace {
  }
  private edit(entry?:Entry){
   const form=el('form'), error=el('p');error.setAttribute('role','alert');
-  const field=(label:string,control:HTMLElement)=>{const wrap=el('label',label);wrap.append(control);form.append(wrap);};
-  const title=el('input');title.value=entry?.title||'';title.required=true;title.maxLength=240;field('Title',title);
-  const type=el('select');for(const t of types){const option=el('option',t);option.value=t;type.append(option);}type.value=entry?.type||'note';field('Type',type);
-  const lines=(label:string,items:string[]=[])=>{const area=el('textarea');area.value=items.join('\n');area.rows=2;field(label,area);return area;};
-  const aliases=lines('Aliases (one per line)',entry?.aliases),tags=lines('Tags (one per line)',entry?.tags),sources=lines('Sources (ticket, file or URL, one per line)',entry?.sources);
-  const body=el('textarea');body.value=entry?.body||'';body.rows=6;body.maxLength=24000;field('Notes (Markdown source)',body);
-  const observed=el('input');observed.type='date';observed.value=entry?.observation?date(entry.observation.observed_at):'';field('Last observed date (optional)',observed);
-  const observedSummary=el('input');observedSummary.value=entry?.observation?.summary||'';field('Observed state',observedSummary);
-  const observedSource=el('input');observedSource.value=entry?.observation?.source||'';field('Observation source',observedSource);
-  const links=el('fieldset');links.append(el('legend','Relationships'));form.append(links);
+  const title=el('input');title.value=entry?.title||'';title.required=true;title.maxLength=240;
+  const type=el('select');for(const t of types){const option=el('option',t);option.value=t;type.append(option);}type.value=entry?.type||'note';
+  const lines=(items:string[]=[])=>{const area=el('textarea');area.value=items.join('\n');area.rows=2;return area;};
+  const aliases=lines(entry?.aliases),tags=lines(entry?.tags),sources=lines(entry?.sources);
+  const body=el('textarea');body.value=entry?.body||'';body.rows=6;body.maxLength=24000;
+  const observed=el('input');observed.type='date';observed.value=entry?.observation?date(entry.observation.observed_at):'';
+  const observedSummary=el('input');observedSummary.value=entry?.observation?.summary||'';
+  const observedSource=el('input');observedSource.value=entry?.observation?.source||'';
+  const links=el('fieldset');links.append(el('legend','Relationships'));
   const relations:{kind:HTMLSelectElement;target:HTMLInputElement;source:HTMLInputElement;effective:HTMLInputElement}[]=[];
   const add=(r?:Relation)=>{
    const row=el('div');row.className='memory-relation-edit';const kind=el('select');kind.setAttribute('aria-label','Relationship type');for(const k of kinds){const option=el('option',k);option.value=k;kind.append(option);}kind.value=r?.kind||'related_to';
@@ -73,12 +73,21 @@ export class MemoryWorkspace {
    const rel={kind,target,source,effective};relations.push(rel);row.append(kind,target,source,effective,button('Remove relationship',()=>{relations.splice(relations.indexOf(rel),1);row.remove();}));links.insertBefore(row,addButton);
   };
   const addButton=button('Add relationship',()=>add());links.append(addButton);entry?.relationships.forEach(add);
-  const archived=el('input');archived.type='checkbox';archived.checked=entry?.archived||false;field('Archive record',archived);
-  const save=el('button','Save record');form.append(error,save,button('Cancel',()=>this.dialog.close()));
+  const archived=el('input');archived.type='checkbox';archived.checked=entry?.archived||false;
+  const nameField=field('Title',title),typeField=field('Type',type);
+  nameField.classList.add('wide');typeField.classList.add('third');
+  const observation=disclosure('Observation',field('Last observed date (optional)',observed),field('Observed state',observedSummary),field('Observation source',observedSource));
+  observation.open=!!entry?.observation;
+  const meta=disclosure('Aliases, tags and sources',field('Aliases (one per line)',aliases),field('Tags (one per line)',tags),field('Sources (ticket, file or URL, one per line)',sources));
+  meta.open=!!(aliases.value||tags.value||sources.value);
+  form.append(nameField,typeField,field('Notes (Markdown source)',body),meta,observation,links);
+  if(entry)form.append(field('Archive record',archived));
+  const save=el('button','Save record');
+  const busy=editor(this.dialog,entry?'Edit memory record':'New memory record',form,save,error);
   const id=entry?.id||uuid();
-  form.onsubmit=async e=>{e.preventDefault();save.disabled=true;error.textContent='';const values=(n:HTMLTextAreaElement)=>n.value.split('\n').map(s=>s.trim()).filter(Boolean);
-   try{await request('',{id,revision:entry?.revision??null,entry:{title:title.value.trim(),type:type.value,aliases:values(aliases),tags:values(tags),sources:values(sources),body:body.value,observation:observed.value||observedSummary.value||observedSource.value?{summary:observedSummary.value.trim(),source:observedSource.value.trim(),observed_at:observed.value?(entry?.observation&&observed.value===date(entry.observation.observed_at)?entry.observation.observed_at:Date.parse(observed.value)/1000):0}:null,archived:archived.checked,relationships:relations.map(r=>({kind:r.kind.value,target:r.target.value.trim(),source:r.source.value.trim(),effective_at:r.effective.value?Date.parse(r.effective.value)/1000:null}))}});this.dialog.close();await Promise.all([this.search(),this.open(id)]);}catch(e){error.textContent=String(e);}finally{save.disabled=false;}
+  form.onsubmit=async e=>{e.preventDefault();if(save.disabled)return;busy(true);error.textContent='';const values=(n:HTMLTextAreaElement)=>n.value.split('\n').map(s=>s.trim()).filter(Boolean);
+   try{await request('',{id,revision:entry?.revision??null,entry:{title:title.value.trim(),type:type.value,aliases:values(aliases),tags:values(tags),sources:values(sources),body:body.value,observation:observed.value||observedSummary.value||observedSource.value?{summary:observedSummary.value.trim(),source:observedSource.value.trim(),observed_at:observed.value?(entry?.observation&&observed.value===date(entry.observation.observed_at)?entry.observation.observed_at:Date.parse(observed.value)/1000):0}:null,archived:archived.checked,relationships:relations.map(r=>({kind:r.kind.value,target:r.target.value.trim(),source:r.source.value.trim(),effective_at:r.effective.value?Date.parse(r.effective.value)/1000:null}))}});this.dialog.close();await Promise.all([this.search(),this.open(id)]);}catch(e){error.textContent=String(e);}finally{busy(false);}
   };
-  this.dialog.replaceChildren(el('h2',entry?'Edit record':'New memory record'),form);this.dialog.showModal();
+
  }
 }

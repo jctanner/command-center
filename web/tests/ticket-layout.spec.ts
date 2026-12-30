@@ -1,3 +1,4 @@
+import {answerPrompt} from './ui-prompt';
 import {test,expect} from '@playwright/test';
 import {mkdtempSync,writeFileSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';import {join,resolve} from 'node:path';import {spawn,type ChildProcess} from 'node:child_process';import {createServer} from 'node:net';import {randomUUID} from 'node:crypto';
@@ -25,8 +26,8 @@ test('compact cards, sortable list, spacious details and safe sequential ticket 
  await page.locator('.ticket-list-title').first().click();const dialog=page.getByRole('dialog',{name:'Ticket',exact:true});await expect(dialog).toBeVisible();const bounds=await dialog.boundingBox();expect(bounds!.width).toBeGreaterThan(1440*.9);expect(bounds!.height).toBeGreaterThan(900*.9);
  await expect(dialog.locator('.ticket-markdown h2').first()).toHaveText('Intent');await expect(dialog.getByLabel('Ticket Markdown description',{exact:true})).toBeHidden();await expect(dialog.getByLabel('Directory',{exact:true})).toHaveValue('/workspace/synthetic/project/with/a/long/location');
  await expect(dialog.getByRole('button',{name:'Previous ticket',exact:true})).toBeDisabled();await dialog.getByRole('button',{name:'Next ticket',exact:true}).click();await expect(dialog.getByLabel('Ticket title',{exact:true})).toHaveValue(tickets[1].title);
- const edited='Keep this unsaved draft';await dialog.getByLabel('Ticket title',{exact:true}).fill(edited);page.once('dialog',d=>d.dismiss());await dialog.getByRole('button',{name:'Next ticket',exact:true}).click();await expect(dialog.getByLabel('Ticket title',{exact:true})).toHaveValue(edited);
- page.once('dialog',d=>d.accept());await dialog.getByRole('button',{name:'Next ticket',exact:true}).click();await expect(dialog.getByLabel('Ticket title',{exact:true})).toHaveValue(tickets[2].title);expect((await api('board/tickets/'+tickets[1].id)).title).toBe(tickets[1].title);
+ const edited='Keep this unsaved draft';await dialog.getByLabel('Ticket title',{exact:true}).fill(edited);await dialog.getByRole('button',{name:'Next ticket',exact:true}).click();await answerPrompt(page,false);await expect(dialog.getByLabel('Ticket title',{exact:true})).toHaveValue(edited);
+ await dialog.getByRole('button',{name:'Next ticket',exact:true}).click();await answerPrompt(page,true);await expect(dialog.getByLabel('Ticket title',{exact:true})).toHaveValue(tickets[2].title);expect((await api('board/tickets/'+tickets[1].id)).title).toBe(tickets[1].title);
  await dialog.getByRole('button',{name:'Edit Markdown',exact:true}).click();await expect(dialog.getByLabel('Ticket Markdown description',{exact:true})).toBeVisible();await dialog.getByRole('button',{name:'Preview Markdown',exact:true}).click();await expect(dialog.locator('.ticket-markdown h2').first()).toHaveText('Intent');await page.screenshot({path:'../test-results/ticket-detail-after.png'});
  await dialog.getByRole('button',{name:'Close dialog',exact:true}).click();await page.reload();await expect(page.getByRole('button',{name:'List view',exact:true})).toHaveAttribute('aria-pressed','true');expect(sockets).toBe(0);
 });
@@ -129,13 +130,11 @@ for(const width of [1440,390,320])test('ticket header dismissal preserves ticket
  expect(bounds.x+bounds.width-box.x-box.width).toBeLessThan(30);
  expect(box.y-bounds.y).toBeLessThan(24);
  await dialog.getByLabel('Ticket title',{exact:true}).fill('Unsaved draft');
- page.once('dialog',d=>d.dismiss());
- await close.click();
+ await close.click();await answerPrompt(page,false);
  await expect(dialog.getByLabel('Ticket title',{exact:true})).toHaveValue('Unsaved draft');
- page.once('dialog',d=>d.accept());
- await close.focus();await page.keyboard.press('Enter');
+ await close.focus();await page.keyboard.press('Enter');await answerPrompt(page,true);
  await expect(dialog).toBeHidden();
- await open.click();await page.keyboard.press('Escape');await expect(dialog).toBeHidden();
+ await open.click();await expect(dialog).toBeVisible();await page.keyboard.press('Escape');await expect(dialog).toBeHidden();
  expect(await api('board/tickets/'+tickets[0].id)).toEqual(before);
 });
 

@@ -1,3 +1,4 @@
+import {panel} from './ui/dialog';
 import type {CardTarget} from './agent-card-editor';
 type Preview={name:string;index:number;panes:number;expected:string;affected_sessions:{name:string;last_window:boolean}[]};
 const el=<K extends keyof HTMLElementTagNameMap>(tag:K,text='')=>{const n=document.createElement(tag);n.textContent=text;return n;};
@@ -6,7 +7,9 @@ export class AgentCloser {
  constructor(private changed:()=>Promise<void>){
   this.dialog.className='agent-close-dialog';this.dialog.setAttribute('aria-label','Close agent');this.description.id='agent-close-description';this.dialog.setAttribute('aria-describedby',this.description.id);this.feedback.setAttribute('role','status');this.confirm.className='danger';
   for(const b of [this.cancel,this.confirm,this.check])b.type='button';
-  const actions=el('div');actions.className='agent-card-actions';actions.append(this.cancel,this.confirm,this.check);this.dialog.append(el('h2','Close agent and tmux window?'),this.description,this.feedback,actions);document.body.append(this.dialog);
+  this.confirm.classList.add('ui-danger');
+  panel(this.dialog,el('h2','Close agent and tmux window?'),[this.description,this.feedback],this.cancel,[this.cancel,this.confirm,this.check],'compact');
+  document.body.append(this.dialog);
   this.cancel.onclick=()=>{this.epoch++;this.dialog.close();};this.confirm.onclick=()=>void this.close();this.check.onclick=async()=>{this.dialog.close();await this.changed();};
   this.dialog.addEventListener('cancel',e=>{if(this.busy)e.preventDefault();else this.epoch++;});
  }

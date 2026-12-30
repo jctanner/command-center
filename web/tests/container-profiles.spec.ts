@@ -1,3 +1,4 @@
+import {answerPrompt} from './ui-prompt';
 import {test,expect} from '@playwright/test';
 import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,rmSync,chmodSync}from'node:fs';import{tmpdir}from'node:os';import{join,resolve}from'node:path';import{spawn,type ChildProcess}from'node:child_process';import{createServer}from'node:net';
 let dir:string,home:string,project:string,base:string,backend:ChildProcess,revision:string,calls:string;
@@ -36,6 +37,6 @@ test('profile shortcut targets the selected machine and honors unsaved draft nav
  await page.route('**/api/v1/hosts/second/acp/profiles?*',r=>r.fulfill({json:[]}));
  await page.route('**/api/v1/hosts/second/acp/profile-settings?*',r=>r.fulfill({json:{revision:'absent',profiles:[]}}));
  let writes=0;page.on('request',r=>{if(r.method()!=='GET')writes++;});await page.goto(base+'/#/queue');await page.getByRole('button',{name:'Start agent',exact:true}).click();const dialog=page.getByRole('dialog',{name:'Start an agent',exact:true});await dialog.getByLabel('Agent machine').selectOption('second');await dialog.getByLabel('Agent connection protocol').selectOption('acp-goose');await dialog.getByRole('button',{name:'New container profile…',exact:true}).click();const panel=page.locator('#settings-containers');await expect(panel.getByLabel('Container profile machine')).toHaveValue('second');await expect(panel.getByLabel('Profile ID',{exact:true})).toHaveValue('goose-1');
- page.once('dialog',d=>d.dismiss());await page.locator('#show-queue').click();await expect(panel).toBeVisible();await expect(panel.getByLabel('Profile ID',{exact:true})).toHaveValue('goose-1');
- page.once('dialog',d=>d.accept());await page.locator('#show-queue').click();await expect(panel).toBeHidden();expect(writes).toBe(0);
+ await page.locator('#show-queue').click();await answerPrompt(page,false);await expect(panel).toBeVisible();await expect(panel.getByLabel('Profile ID',{exact:true})).toHaveValue('goose-1');
+ await page.locator('#show-queue').click();await answerPrompt(page,true);await expect(panel).toBeHidden();expect(writes).toBe(0);
 });

@@ -1,3 +1,4 @@
+import {panel} from './ui/dialog';
 import {CommandWorkspace} from './command';
 import {initKeyboardShortcuts} from './keyboard-shortcuts';
 import {NeedsYou} from './needs-you';
@@ -13,6 +14,7 @@ import {EmailWorkspace} from './email';
 import { SlackWorkspace } from './slack';
 import { ClipboardSettings } from './clipboard';
 import './style.css';
+import './ui/tokens.css';
 import { compactClient, compactViewport } from './layout';
 import { AttentionQueue, type QueueTarget } from './queue';
 import { createTerminal, type TerminalView } from './terminal';
@@ -29,6 +31,8 @@ const el = <T extends HTMLElement>(id: string) => document.getElementById(id) as
 const machineNav = el('machines'), windowNav = el('windows'), sessionSelect = el<HTMLSelectElement>('sessions');
 startHeaderClock(el<HTMLTimeElement>('header-clock'));
 const reloadDialog = el<HTMLDialogElement>('reload-app-dialog');
+const cancelReload=el<HTMLButtonElement>('cancel-app-reload');
+panel(reloadDialog,el('reload-app-title'),[el('reload-app-description')],cancelReload,[cancelReload,el('confirm-app-reload')],'compact');
 el('reload-app').onclick = () => { reloadDialog.showModal(); el('cancel-app-reload').focus(); };
 el('cancel-app-reload').onclick = () => reloadDialog.close();
 el('confirm-app-reload').onclick = () => window.location.reload();
@@ -78,7 +82,7 @@ const attention = new AttentionQueue(openTicketTerminal,async target=>{
   if(!current()||!files){notice('Machine changed or Files is unavailable. Refresh before opening this file.');return;}
   const machine=hosts.find(h=>h.id===parentId(target.host))!;
   try{await files.openDocument(machine.id,target.path,machine.connection_revision);}catch(error){notice(String(error));}
-},host=>{if(!settingsWorkspace.newContainerProfile(host))return false;navigateWorkspace('settings');return currentWorkspace()==='settings';});
+},async host=>{if(!await settingsWorkspace.newContainerProfile(host))return false;navigateWorkspace('settings');return currentWorkspace()==='settings';});
 initKeyboardShortcuts(attention);
 const board = new TicketBoard(openTicketTerminal,async(host,path)=>{el('toggle-files').click();await ensureFiles('workspace');files?.openLocation(parentId(host),path);},async target=>{el('show-queue').click();await attention.openTarget(target);});
 const needsYou=new NeedsYou(async target=>{navigateWorkspace('queue');if(currentWorkspace()==='queue')await attention.openTarget(target);},async id=>{navigateWorkspace('board');if(currentWorkspace()==='board')await board.open(id);});
@@ -525,10 +529,10 @@ async function ensureFiles(mode:'workspace'|'context'){
   workspace.setMode(mode,fileContext(),mode==='context');workspace.setVisible(true);
 }
 function currentWorkspace():Workspace{return settingsVisible?'settings':whiteboardVisible?'whiteboard':commandVisible?'command':memoryVisible?'memory':schedulesVisible?'schedules':boardVisible?'board':jiraVisible?'jira':emailVisible?'email':slackVisible?'slack':fileWorkspaceVisible?'files':queueVisible?'queue':'terminal';}
-function navigateWorkspace(requested:Workspace,replace=false){
+async function navigateWorkspace(requested:Workspace,replace=false){
   let next=compactClient()&&requested==='terminal'?'queue':requested;
   if((next==='slack'||next==='email'||next==='jira')&&!featureFlags[next]){next='settings';settingsWorkspace.select('features');settingsReturn='queue';}
-  if(settingsVisible&&next!=='settings'&&!settingsWorkspace.canLeave()){writeWorkspace('settings',true);return;}
+  if(settingsVisible&&next!=='settings'&&!await settingsWorkspace.canLeave()){writeWorkspace('settings',true);return;}
   if(next==='settings'&&!settingsVisible&&requested==='settings'){const previous=currentWorkspace();settingsReturn=(previous==='slack'||previous==='email'||previous==='jira')&&!featureFlags[previous]?'queue':previous;}
   settingsVisible=next==='settings';
   writeWorkspace(next,replace);

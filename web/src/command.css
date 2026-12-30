@@ -86,7 +86,7 @@
 .cmd-brief textarea {display:block;width:100%;border-radius:10px;background:var(--cc-input);color:inherit;font:inherit;padding:12px;border:1px solid var(--cc-border);margin:16px 0 10px;resize:vertical}
 .cmd-actions {flex-wrap:wrap}
 .cmd-actions button {min-height:40px}
-.cmd-actions .cmd-primary {background:var(--cc-accent);color:var(--cc-bg);font-weight:650;margin-right:auto}
+.cmd-actions .cmd-primary {background:var(--cc-accent);color:var(--cc-bg);font-weight:650;margin-left:auto}
 .cmd-brief button:disabled {opacity:.48;cursor:default}
 @media(max-width:720px){
  .cmd-bar {padding:6px;gap:5px;flex-wrap:wrap}

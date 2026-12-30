@@ -1,3 +1,4 @@
+import {answerPrompt} from './ui-prompt';
 import {openQueueFilters} from './queue-controls';
 import {test,expect} from '@playwright/test';
 import {mkdtempSync,mkdirSync,copyFileSync,writeFileSync,readFileSync,appendFileSync,rmSync,chmodSync,symlinkSync} from 'node:fs';
@@ -190,16 +191,16 @@ test('mobile bulk controls require confirmation and preserve browser-only receip
  await page.addInitScript(()=>localStorage.setItem('cc-agent-outbox-pending-v1',JSON.stringify([{id:'cccccccc-cccc-4ccc-8ccc-cccccccccccc',host:'local',session:'$0',window:'@0',pane:'%12345',instance:'0'.repeat(64),text:'BROWSER_ONLY_RECEIPT',status:'uncertain',note:'Fixture browser-only uncertainty',revision:0,created_at:Date.now(),updated_at:Date.now()}])));
  await page.setViewportSize({width:393,height:852});await page.goto(base+'/#/queue');await openQueueFilters(page);await page.getByRole('button',{name:'All outboxes',exact:true}).click();const dialog=page.getByRole('dialog',{name:'All outboxes',exact:true});
  let posts=0;page.on('request',r=>{if(r.url().endsWith('/outbox/bulk')&&r.method()==='POST')posts++;});
- page.once('dialog',async d=>{expect(d.message()).toContain('all 2');expect(d.message()).toContain('browser-only');await d.dismiss();});await dialog.getByRole('button',{name:'Cancel all queued',exact:true}).click();await expect(dialog).toContainText('Nothing was changed');expect(posts).toBe(0);
- const before=tmux('capture-pane','-p','-t',pane);page.once('dialog',d=>d.accept());await dialog.getByRole('button',{name:'Cancel all queued',exact:true}).click();await expect(dialog).toContainText('Cancelled 2 messages');
- page.once('dialog',d=>d.accept());await dialog.getByRole('button',{name:'Archive all receipts',exact:true}).click();await expect(dialog).toContainText('Archived 2 receipts');await expect(dialog).toContainText('BROWSER_ONLY_RECEIPT');expect(posts).toBe(2);expect(tmux('capture-pane','-p','-t',pane)).toBe(before);expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);await page.screenshot({path:'../test-results/outbox-bulk-phone.png'});
+ await dialog.getByRole('button',{name:'Cancel all queued',exact:true}).click();await answerPrompt(page,false, ['all 2', 'browser-only']);await expect(dialog).toContainText('Nothing was changed');expect(posts).toBe(0);
+ const before=tmux('capture-pane','-p','-t',pane);await dialog.getByRole('button',{name:'Cancel all queued',exact:true}).click();await answerPrompt(page,true);await expect(dialog).toContainText('Cancelled 2 messages');
+ await dialog.getByRole('button',{name:'Archive all receipts',exact:true}).click();await answerPrompt(page,true);await expect(dialog).toContainText('Archived 2 receipts');await expect(dialog).toContainText('BROWSER_ONLY_RECEIPT');expect(posts).toBe(2);expect(tmux('capture-pane','-p','-t',pane)).toBe(before);expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);await page.screenshot({path:'../test-results/outbox-bulk-phone.png'});
 });
 
 test('bulk archive discloses uncertainty and a lost apply response is never retried',async({page})=>{
  writeFileSync(join(dir,'fail-enter'),'fail');const receipt=await enqueue('CC_BULK_UNCERTAIN');phase('ready');await expect.poll(async()=>(await entry(receipt.id)).status,{timeout:15000}).toBe('uncertain');const preview=await bulkPreview('cancel');expect(preview.count).toBe(0);expect(preview.skipped).toBe(1);
  await page.setViewportSize({width:393,height:852});await page.goto(base+'/#/queue');await openQueueFilters(page);await page.getByRole('button',{name:'All outboxes',exact:true}).click();const dialog=page.getByRole('dialog',{name:'All outboxes'});
- let posts=0;await page.route('**/outbox/bulk',async route=>{posts++;await route.fetch();await route.abort('connectionfailed');});page.once('dialog',async d=>{expect(d.message()).toContain('1 uncertain');expect(d.message()).toContain('may proceed');await d.accept();});
- const before=tmux('capture-pane','-p','-t',pane);await dialog.getByRole('button',{name:'Archive all receipts',exact:true}).click();await expect(dialog).toContainText('will not be retried automatically');expect(posts).toBe(1);await dialog.getByRole('button',{name:'Refresh outbox',exact:true}).click();await expect(dialog.locator('.agent-outbox-message')).toHaveCount(0);expect(posts).toBe(1);expect(tmux('capture-pane','-p','-t',pane)).toBe(before);
+ let posts=0;await page.route('**/outbox/bulk',async route=>{posts++;await route.fetch();await route.abort('connectionfailed');});
+ const before=tmux('capture-pane','-p','-t',pane);await dialog.getByRole('button',{name:'Archive all receipts',exact:true}).click();await answerPrompt(page,true, ['1 uncertain', 'may proceed']);await expect(dialog).toContainText('will not be retried automatically');expect(posts).toBe(1);await dialog.getByRole('button',{name:'Refresh outbox',exact:true}).click();await expect(dialog.locator('.agent-outbox-message')).toHaveCount(0);expect(posts).toBe(1);expect(tmux('capture-pane','-p','-t',pane)).toBe(before);
 });
 
 
@@ -366,8 +367,7 @@ with sqlite3.connect(sys.argv[1]) as db:
  const refreshed=page.waitForResponse(r=>r.url().endsWith('/agents/outbox'));
  await dialog.getByText('Refresh outbox').click();await refreshed;
  await expect(row).toContainText('OLD_SCOPED_RECEIPT');
- page.once('dialog',d=>d.accept());
- await button!.click();
+ await button!.click();await answerPrompt(page,true);
  await expect.poll(()=>fixtureSql(`import sqlite3,sys
 print(sqlite3.connect(sys.argv[1]).execute("select phase from agent_outbox where seq=1").fetchone()[0])`)).toBe('archived');
  await expect(dialog).toContainText('No outbox messages');
@@ -383,8 +383,7 @@ test('dismissing a local receipt survives another tab refreshing its outbox',asy
   await openQueueFilters(tab);await tab.getByRole('button',{name:'All outboxes',exact:true}).click();
   await expect(tab.locator('.agent-outbox-list')).toContainText('LOCAL_ONLY');
  }
- page.once('dialog',d=>d.accept());
- await page.getByText('Dismiss local receipt').click();
+ await page.getByText('Dismiss local receipt').click();await answerPrompt(page,true);
  await expect(page.locator('.agent-outbox-list')).not.toContainText('LOCAL_ONLY');
  const refreshed=other.waitForResponse(r=>r.url().endsWith('/agents/outbox'));
  await other.getByText('Refresh outbox').click();await refreshed;

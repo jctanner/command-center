@@ -1,3 +1,4 @@
+import {answerPrompt} from './ui-prompt';
 import palettes from "../src/whiteboard-palettes.json" with {type:"json"};
 import {test,expect} from '@playwright/test';
 import {mkdtempSync,writeFileSync,rmSync} from 'node:fs';import {tmpdir} from 'node:os';import {join,resolve} from 'node:path';import {spawn,type ChildProcess} from 'node:child_process';import {createServer} from 'node:net';
@@ -23,7 +24,7 @@ for(const width of [1440,393])test(`shared drawing and coordinator edits at ${wi
  await frames[0].getByRole('button',{name:'Undo',exact:true}).click();await expect.poll(async()=>(await api(path)).elements.find((e:any)=>e.id===nodes[0].id).text).toBe('Human');expect((await api(path)).elements.find((e:any)=>e.id===nodes[1].id).text).toBe('Agent edited');
  // A concurrent edit to the same object must keep the unsaved human proposal.
  object=frames[0].locator(`[data-element-id="${nodes[0].id}"]`);await object.dblclick();await editor.fill('Keep my draft');await patch(path,nodes[0].id,{text:'Concurrent coordinator edit'});await editor.press('Enter');await expect(frames[0].locator('.wb-sync-status')).toContainText('draft kept');await expect(object).toContainText('Keep my draft');expect((await api(path)).elements.find((e:any)=>e.id===nodes[0].id).text).toBe('Concurrent coordinator edit');
- pages[0].once('dialog',d=>d.accept());await frames[0].getByRole('button',{name:'Use server version',exact:true}).click();await expect(object).toContainText('Concurrent coordinator edit');
+ await frames[0].getByRole('button',{name:'Use server version',exact:true}).click();await answerPrompt(frames[0],true);await expect(object).toContainText('Concurrent coordinator edit');
  // Undo/redo of a newly saved object restores its retained identity safely.
  await frames[0].getByRole('button',{name:'Rectangle',exact:true}).click();const area=(await frames[0].locator('#wb-canvas').boundingBox())!;await pages[0].mouse.click(area.x+area.width*.7,area.y+area.height*.25);await expect.poll(async()=>(await api(path)).elements.length).toBe(5);await frames[0].getByRole('button',{name:'Undo',exact:true}).click();await expect.poll(async()=>(await api(path)).elements.length).toBe(4);await frames[0].getByRole('button',{name:'Redo',exact:true}).click();await expect.poll(async()=>(await api(path)).elements.length).toBe(5);
  await pages[0].screenshot({path:`../test-results/whiteboard-shared-${width}.png`});await pages[0].reload();await expect(pages[0].frameLocator('#whiteboard-frame').getByLabel('Whiteboard',{exact:true})).toHaveValue(board.id);expect(terminal).toEqual([]);expect(errors).toEqual([]);for(const context of contexts)await context.close();
@@ -106,14 +107,12 @@ test('a locked frame shields its members and a locked board preserves an in-flig
  await expect(page.locator('.wb-sync-status')).toContainText('draft kept');
  await expect(noteNode).toContainText('Draft while locking');
  expect((await api(path)).elements.find((e:any)=>e.id===note).text).toBe('Locked note');
- page.once('dialog',d=>d.accept());
- await page.getByRole('button',{name:'Use server version',exact:true}).click();
+ await page.getByRole('button',{name:'Use server version',exact:true}).click();await answerPrompt(page,true);
  await expect(noteNode).toContainText('Locked note');
  const before=await page.locator('#wb-world').getAttribute('transform');
  await page.getByRole('button',{name:'Zoom in',exact:true}).click();
  await expect(page.locator('#wb-world')).not.toHaveAttribute('transform',before!);
- page.once('dialog',d=>d.accept());
- await page.getByRole('button',{name:'Unlock board',exact:true}).click();
+ await page.getByRole('button',{name:'Unlock board',exact:true}).click();await answerPrompt(page,true);
  await expect(page.locator('.wb-lock-badge')).toBeHidden();
  expect((await api(path)).locked).toBe(false);
  await page.getByRole('button',{name:'Lock board',exact:true}).click();

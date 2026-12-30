@@ -1,3 +1,4 @@
+import {panel} from './ui/dialog';
 import type {CardTarget} from './agent-card-editor';
 type Receipt={legacy_failed_recovery?:boolean;container?:{profile:string;image:string;model:string;volume:string;review?:unknown}|null;connection_revision?:string;installation?:{package:string;version:string;prefix:string}|null;mode:string;python_venv?:string|null;id:string;state:string;note:string;provider:string;session:string;project:string;command:string[]};
 const el=<K extends keyof HTMLElementTagNameMap>(tag:K,text='')=>{const e=document.createElement(tag);e.textContent=text;return e;};
@@ -9,7 +10,9 @@ export class AgentModeSwitcher {
   this.notice.className='agent-restart-notice';this.notice.setAttribute('role','status');this.notice.setAttribute('aria-label','Agent connection mode result');this.notice.hidden=true;document.body.append(this.notice);
   this.dialog.className='agent-close-dialog agent-restart-dialog';this.dialog.setAttribute('aria-label','Switch connection mode');this.feedback.setAttribute('role','status');this.confirm.className='danger';this.command.style.whiteSpace='pre-wrap';this.command.style.overflowWrap='anywhere';this.description.style.overflowWrap='anywhere';
   for(const b of [this.cancel,this.confirm,this.installAdapter,this.check,this.dismiss,this.resolveRecovery])b.type='button';
-  const actions=el('div');actions.className='agent-card-actions';actions.append(this.cancel,this.confirm,this.installAdapter,this.check,this.dismiss,this.resolveRecovery);this.dialog.append(el('h2','Switch connection mode in this pane?'),this.description,this.command,this.feedback,actions);document.body.append(this.dialog);
+  this.confirm.classList.add('ui-danger');
+  panel(this.dialog,el('h2','Switch connection mode in this pane?'),[this.description,this.command,this.feedback],this.cancel,[this.cancel,this.confirm,this.installAdapter,this.check,this.dismiss,this.resolveRecovery],'form');
+  document.body.append(this.dialog);
   this.resolveRecovery.hidden=true;this.resolveRecovery.onclick=()=>void this.recover();this.installAdapter.hidden=true;this.installAdapter.onclick=()=>void this.install();this.cancel.onclick=()=>this.close();this.confirm.onclick=()=>void this.start();this.check.onclick=()=>void this.status(this.epoch,this.receipt?.state==='installing'?180:0);
   this.dismiss.onclick=()=>{if(this.target)localStorage.removeItem(this.key(this.target));this.close();};
   this.dialog.addEventListener('cancel',event=>{if(this.busy)event.preventDefault();else{clearTimeout(this.timer);this.epoch++;}});

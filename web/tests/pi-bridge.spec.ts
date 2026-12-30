@@ -1,3 +1,4 @@
+import {answerPrompt} from './ui-prompt';
 import {test, expect} from '@playwright/test';
 import {mkdtempSync, writeFileSync, readFileSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -32,12 +33,10 @@ test('inspect, explicitly install and recover a bridge receipt in Settings',asyn
  await section.getByRole('button',{name:'Check pi bridge'}).click();
  await expect(section.getByRole('status')).toContainText('On disk: missing');
  await expect(section.getByRole('status')).toContainText(target);
- page.once('dialog',dialog=>void dialog.dismiss());
- await section.getByRole('button',{name:'Install bridge…'}).click();
+ await section.getByRole('button',{name:'Install bridge…'}).click();await answerPrompt(page,false);
  expect((await (await api(route)).json()).state).toBe('missing');
  const attempt=page.waitForResponse(r=>r.url().endsWith(route)&&r.request().method()==='POST');
- page.once('dialog',dialog=>void dialog.accept());
- await section.getByRole('button',{name:'Install bridge…'}).click();
+ await section.getByRole('button',{name:'Install bridge…'}).click();await answerPrompt(page,true);
  const res=await attempt;expect(res.status()).toBe(200);
  const receipt=await res.json();expect(receipt.phase).toBe('verified');
  await expect(section.getByRole('status')).toContainText('Run /reload manually');

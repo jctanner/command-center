@@ -1,3 +1,4 @@
+import {confirmAction} from './ui/dialog';
 import {ProviderSettings} from './capacity';
 import {CommandWakes} from './command-wakes';
 import {AgentLayoutSettings} from './agent-layout';
@@ -5,7 +6,7 @@ import {ContainerProfilesSettings} from './container-profiles';
 import {TokenUsage} from './token-usage';
 export type FeatureFlags={slack:boolean;email:boolean;jira:boolean};
 type Snapshot={revision:string;features:FeatureFlags};
-type Machines={activate():void;canLeave():boolean};
+type Machines={activate():void;canLeave():Promise<boolean>};
 const el=<T extends HTMLElement>(id:string)=>document.getElementById(id) as T;
 export class SettingsWorkspace {
  private providers=new ProviderSettings();
@@ -24,8 +25,8 @@ export class SettingsWorkspace {
   el('settings-usage-tab').onclick=()=>this.select('usage');
   el('settings-appearance-tab').onclick=()=>this.select('appearance');
   el('settings-machines-tab').onclick=()=>this.select('machines');el('settings-features-tab').onclick=()=>this.select('features');
-  for(const name of ['slack','email','jira'] as const){const field=el<HTMLInputElement>('feature-'+name);this.fields.set(name,field);field.onchange=()=>{this.dirty=JSON.stringify(this.draft())!==JSON.stringify(this.saved?.features);this.controls();};el('open-feature-'+name).onclick=()=>{if(this.saved?.features[name]&&this.canLeave())this.open(name);};}
-  el('save-features').onclick=()=>void this.save();el('reload-features').onclick=()=>{if(!this.busy&&(!this.dirty||confirm('Discard unsaved feature changes?')))void this.refresh(true);};
+  for(const name of ['slack','email','jira'] as const){const field=el<HTMLInputElement>('feature-'+name);this.fields.set(name,field);field.onchange=()=>{this.dirty=JSON.stringify(this.draft())!==JSON.stringify(this.saved?.features);this.controls();};el('open-feature-'+name).onclick=async()=>{if(this.saved?.features[name]&&await this.canLeave())this.open(name);};}
+  el('save-features').onclick=()=>void this.save();el('reload-features').onclick=async()=>{if(!this.busy&&(!this.dirty||await confirmAction('Discard unsaved feature changes?', 'Discard changes','Unsaved settings',true)))void this.refresh(true);};
   this.controls();
  }
  private draft():FeatureFlags{return{slack:this.fields.get('slack')!.checked,email:this.fields.get('email')!.checked,jira:this.fields.get('jira')!.checked};}
@@ -46,9 +47,9 @@ export class SettingsWorkspace {
   try{const r=await fetch('/api/v1/settings/features',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision:this.draftRevision,features:this.draft()}),signal:AbortSignal.timeout(30000)});const data=await r.json();if(!r.ok){if(r.status===409)this.conflict=true;throw Error(data.error||'Could not save features');}this.receive(data,true);this.feedback.textContent='Features saved for all clients. Source settings and saved data are retained.';}
   catch(error){this.feedback.textContent=String(error);}finally{this.busy=false;this.controls();}
  }
- newContainerProfile(host:string){if(!this.canLeave())return false;this.containers.requestCreate(host);this.select('containers',true);return true;}
- canLeave(){if(this.section==='agents')return this.agents.canLeave();if(this.section==='containers')return this.containers.canLeave();if(this.section==='appearance'||this.section==='usage')return true;if(this.section==='machines')return this.machines.canLeave();if(this.busy)return false;if(this.dirty&&!confirm('Discard unsaved feature changes?'))return false;this.dirty=false;if(this.saved)this.receive(this.saved,true);return true;}
- select(section:'machines'|'features'|'appearance'|'usage'|'containers'|'agents'|'coordinator'|'providers',force=false){if(section!==this.section&&!force&&!this.canLeave())return;this.section=section;
+ async newContainerProfile(host:string){if(!await this.canLeave())return false;this.containers.requestCreate(host);this.select('containers',true);return true;}
+ async canLeave(){if(this.section==='agents')return this.agents.canLeave();if(this.section==='containers')return this.containers.canLeave();if(this.section==='appearance'||this.section==='usage')return true;if(this.section==='machines')return this.machines.canLeave();if(this.busy)return false;if(this.dirty&&!await confirmAction('Discard unsaved feature changes?', 'Discard changes','Unsaved settings',true))return false;this.dirty=false;if(this.saved)this.receive(this.saved,true);return true;}
+ async select(section:'machines'|'features'|'appearance'|'usage'|'containers'|'agents'|'coordinator'|'providers',force=false){if(section!==this.section&&!force&&!await this.canLeave())return;this.section=section;
   void this.providers.setVisible(this.visible&&section==='providers');el('settings-providers-tab').setAttribute('aria-pressed',String(section==='providers'));
   this.coordinator.setVisible(this.visible&&section==='coordinator');
   el('settings-coordinator-tab').setAttribute('aria-pressed',String(section==='coordinator'));

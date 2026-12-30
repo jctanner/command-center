@@ -1,3 +1,4 @@
+import {sourceSettings} from './ui/dialog';
 import type {Host} from './machines';
 export const myOpenJql='assignee = currentUser() AND resolution = Unresolved ORDER BY updated DESC';
 type Settings={revision:string;source?:{host:string;project:string}|null;connection_revision?:string|null};
@@ -21,7 +22,11 @@ export class JiraWorkspace {
   this.feedback.className='jira-feedback';this.feedback.setAttribute('role','status');this.listFeedback.setAttribute('role','status');this.detailFeedback.setAttribute('role','status');
   const body=el('div');body.className='jira-body';const sidebar=el('section');sidebar.className='jira-list-pane';this.list.className='jira-list';this.list.setAttribute('aria-label','Jira issues');this.more.hidden=true;sidebar.append(this.resultTitle,this.listFeedback,this.list,this.more);
   const detail=el('section');detail.className='jira-reader-pane';const bar=el('div');bar.className='jira-reader-bar';const back=button('Back to issues',()=>{this.root.classList.remove('reading');this.list.querySelector<HTMLButtonElement>('[aria-current=true]')?.focus();});back.className='jira-back';this.refreshIssue.hidden=true;bar.append(back,this.title,this.refreshIssue);this.reader.className='jira-reader';this.reader.setAttribute('aria-label','Jira issue details');this.moreComments.hidden=true;detail.append(bar,this.detailFeedback,this.reader);body.append(sidebar,detail);this.root.append(toolbar,this.feedback,body);
-  this.dialog.className='jira-settings';this.dialog.setAttribute('aria-label','Jira source');const settings=el('form');settings.onsubmit=event=>event.preventDefault();const hostLabel=el('label','Machine');this.host.setAttribute('aria-label','Jira source machine');hostLabel.append(this.host);const pathLabel=el('label','Personal-assistant project');this.project.setAttribute('aria-label','Jira source project');this.project.placeholder='/absolute/path/to/personal-assistant';pathLabel.append(this.project);settings.append(el('h2','Jira source'),hostLabel,pathLabel,this.settingsFeedback,this.save,button('Cancel',()=>this.dialog.close()));this.dialog.append(settings);this.root.append(this.dialog);
+  this.host.setAttribute('aria-label','Jira source machine');
+  this.project.setAttribute('aria-label','Jira source project');
+  this.project.placeholder='/absolute/path/to/personal-assistant';
+  sourceSettings(this.dialog,'Jira source',this.host,this.project,this.settingsFeedback,this.save);
+  this.root.append(this.dialog);
  }
  setHosts(hosts:Host[]){this.hosts=hosts;const s=this.settings;if(s?.source&&hosts.find(h=>h.id===s.source!.host)?.connection_revision!==s.connection_revision){this.invalidate();this.settings=undefined;this.feedback.textContent='Jira source connection changed. Refresh Jira to reload.';}}
  setVisible(visible:boolean){if(visible===this.visible)return;this.visible=visible;if(!visible){this.epoch++;for(const c of this.pending)c.abort();this.pending.clear();if(this.dialog.open)this.dialog.close();return;}void this.activate();}

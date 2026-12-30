@@ -100,7 +100,15 @@ async function wrappedHarness(provider:string,mode='foreground'){
  await expect.poll(()=>tmux('display-message','-p','-t',pane,'#{pane_current_command}')).toMatch(mode==='background'?/sleep|bash/:/bash|SESSION/);
 }
 for(const provider of ['codex','claude','pi'])test(`foreground ${provider} behind SESSION.sh is discovered and can safely resume`,async({page})=>{
- await wrappedHarness(provider);const snapshot=await json('/api/v1/queue');const item=snapshot.hosts.find((h:any)=>h.id==='local').items.find((i:any)=>i.pane===pane);expect(item).toBeTruthy();expect(item.agent).toBe(provider);expect(item.attention.instance).toBeTruthy();
+ await wrappedHarness(provider);
+ // Inventory can still contain the pre-respawn scan. Wait for this exact pane.
+ const readPane=async()=>{
+   const snapshot=await json('/api/v1/queue');
+   return snapshot.hosts.find((h:any)=>h.id==='local').items.find((i:any)=>i.pane===pane);
+ };
+ await expect.poll(readPane,{timeout:10000}).toBeTruthy(); // Allow a full 4 s queue cache cycle.
+ const item=await readPane();
+ expect(item.agent).toBe(provider);expect(item.attention.instance).toBeTruthy();
  const t=await target();expect(t.instance).toBe(item.attention.instance);const before=tmux('display-message','-p','-t',pane,'#{pane_pid}');
  await page.goto(base+'/#/queue');await expect(page.locator('.queue-card')).toContainText(provider);
  const prepared=await prepare(t);expect(prepared.session).toBe(native);expect((await post('/api/v1/hosts/local/agents/restart',{id:prepared.id})).status).toBe(200);await complete(prepared.id);expect(tmux('display-message','-p','-t',pane,'#{pane_pid}')).not.toBe(before);

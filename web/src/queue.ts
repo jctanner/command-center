@@ -1,3 +1,4 @@
+import {actionBar,heading as dialogHeading} from './ui/dialog';
 import {Workstreams} from './workstreams';
 import {WorkflowRuns,type WorkflowRun} from './workflow-runs';
 import {automatedRow} from './chat-origin';
@@ -131,7 +132,7 @@ export class AttentionQueue {
   private approvalPending = new Set<string>();
   private filterPanel = node('dialog');private filterTrigger=node('button','Filters');private filterChecked=node('p');private chatTabbar=node('div');private dockedHeader?:HTMLElement;private headerAnchor?:Comment;
   private inboxControls = node('div');
-  constructor(private open: (target: QueueTarget) => Promise<void>,private openFile:(target:AgentFileTarget)=>Promise<void>,private openProfiles:(host:string)=>boolean) {
+  constructor(private open: (target: QueueTarget) => Promise<void>,private openFile:(target:AgentFileTarget)=>Promise<void>,private openProfiles:(host:string)=>Promise<boolean>) {
     window.addEventListener('cc-agent-layout',()=>this.render());window.addEventListener('blur',()=>{if(this.dragging){this.clearPinnedDrag();this.render();}});
     this.modeSwitcher=new AgentModeSwitcher(async()=>{await this.refresh();if(this.selected)await this.loadDetail(true);});
     this.agentRestarter=new AgentRestarter(async()=>{await this.refresh();if(this.selected)await this.loadDetail(true);});
@@ -197,10 +198,14 @@ export class AttentionQueue {
     const done=node('button','Done');done.type='button';done.className='queue-filters-done';done.onclick=()=>this.closeFilters();
     const reset=node('button','Clear filters');reset.type='button';reset.onclick=()=>{this.host=this.project='';this.statusSelect.value='';this.openedForRead='';this.render();};
     const label=(text:string,control:HTMLElement)=>{const label=node('label',text);label.append(control);return label;};filters.append(label('Status',this.statusSelect),label('Machine',this.hostSelect),label('Project',this.projectSelect));
-    this.filterPanel.className='queue-filter-dialog';this.filterPanel.id='queue-filter-dialog';this.filterPanel.setAttribute('aria-labelledby','queue-filter-title');const filterTitle=node('h2','Agent filters and tools');filterTitle.id='queue-filter-title';const explanation=node('p','Search stays in the toolbar. These filters narrow the agent list; Clear filters leaves your search intact.');
+    this.filterPanel.className='queue-filter-dialog';this.filterPanel.id='queue-filter-dialog';this.filterPanel.setAttribute('aria-labelledby','queue-filter-title');const filterTitle=dialogHeading('Agent filters and tools',()=>this.closeFilters());filterTitle.querySelector('h2')!.id='queue-filter-title';const explanation=node('p','Search stays in the toolbar. These filters narrow the agent list; Clear filters leaves your search intact.');
     this.filterTrigger.type='button';this.filterTrigger.className='queue-filter-trigger';this.filterTrigger.setAttribute('aria-haspopup','dialog');this.filterTrigger.setAttribute('aria-controls',this.filterPanel.id);this.filterTrigger.onclick=()=>{this.filterPanel.showModal();this.statusSelect.focus();};this.filterPanel.addEventListener('cancel',e=>{e.preventDefault();this.closeFilters();});
     const needsYou=node('button','Needs You');needsYou.type='button';needsYou.id='agents-needs-you';needsYou.setAttribute('aria-haspopup','dialog');
-    const tools=node('div');tools.className='queue-filter-tools';const allOutboxes=node('button','All outboxes');allOutboxes.type='button';allOutboxes.onclick=()=>{this.closeFilters();this.outbox.open();};const manage=node('button','Workstreams');manage.type='button';manage.onclick=()=>{this.closeFilters();this.streams.edit();};tools.append(refresh,allOutboxes,manage,reset,done);this.filterPanel.append(filterTitle,explanation,filters,this.inboxControls,tools,this.filterChecked);document.body.append(this.filterPanel);heading.append(title,startAgent,needsYou,this.search,this.filterTrigger,this.searchStatus);
+    const tools=node('div');tools.className='queue-filter-tools';const allOutboxes=node('button','All outboxes');allOutboxes.type='button';allOutboxes.onclick=()=>{this.closeFilters();this.outbox.open();};const manage=node('button','Workstreams');manage.type='button';manage.onclick=()=>{this.closeFilters();this.streams.edit();};tools.append(refresh,allOutboxes,manage);
+    const body=node('div');body.className='ui-body';
+    const labelTools=node('h3','Tools');labelTools.className='ui-section';
+    body.append(explanation,filters,this.inboxControls,labelTools,tools,this.filterChecked);
+    done.classList.add('ui-primary');this.filterPanel.append(filterTitle,body,actionBar(reset,done));document.body.append(this.filterPanel);heading.append(title,startAgent,needsYou,this.search,this.filterTrigger,this.searchStatus);
     this.inboxControls.className = 'queue-inbox-controls';
     for (const [value, label] of [['', 'All agents'], ['needs_attention', 'Needs attention']]) {
       const b = node('button', label); b.dataset.filter = value; b.onclick = () => { this.statusSelect.value = value; this.openedForRead = ''; this.render(); }; this.inboxControls.append(b);

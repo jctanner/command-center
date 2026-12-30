@@ -1,3 +1,4 @@
+import {answerPrompt} from './ui-prompt';
 import {test,expect} from '@playwright/test';
 import {mkdtempSync,writeFileSync,readFileSync,statSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';import {join,resolve} from 'node:path';
@@ -54,6 +55,6 @@ test('shared changes redirect an open integration and preserve conflicting featu
 test('disabled bookmarks respect an unsaved machine draft',async({page})=>{
  const current=await snapshot();await save({...current,features:{slack:false,email:false,jira:false}});
  await page.goto(base+'/#/settings');await page.locator('#machine-name').fill('Keep this draft');
- page.once('dialog',dialog=>dialog.dismiss());await page.evaluate(()=>location.hash='#/slack');
+ await page.evaluate(()=>location.hash='#/slack');await answerPrompt(page,false);
  await expect(page).toHaveURL(/#\/settings$/);await expect(page.locator('#settings-machines')).toBeVisible();await expect(page.locator('#machine-name')).toHaveValue('Keep this draft');
 });

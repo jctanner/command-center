@@ -1,3 +1,5 @@
+import {panel} from './ui/dialog';
+import {confirmAction} from './ui/dialog';
 import {automatedRow,type Origin} from './chat-origin';
 export class OutboxSendError extends Error {constructor(message:string,public uncertain:boolean,public rejectedId?:string){super(message);}}
 export type OutboxEntry = Origin & {
@@ -44,7 +46,7 @@ export class AgentOutbox {
   this.cancelAll.type=this.archiveAll.type='button';this.cancelAll.onclick=()=>{void this.bulk('cancel');};this.archiveAll.onclick=()=>{void this.bulk('archive');};
   const bulk=element('div');bulk.className='outbox-bulk-actions';bulk.append(this.cancelAll,this.archiveAll);
   this.notice.setAttribute('role','status');this.content.className='agent-outbox-list';
-  this.dialog.append(this.heading,this.scopeNote,element('p','Messages stay here until their delivery is resolved. Submitted input is never retried automatically.'),close,refresh,bulk,this.notice,this.content);
+  panel(this.dialog,this.heading,[this.scopeNote,element('p','Submitted input is never retried automatically.'),bulk,this.notice,this.content],close,[refresh,close]);
   document.body.append(this.dialog);
  }
  entries(){const ids=new Set(this.server.map(r=>r.id));return [...this.server,...this.local.filter(r=>!ids.has(r.id))].sort((a,b)=>a.created_at-b.created_at);}
@@ -223,8 +225,8 @@ export class AgentOutbox {
   }else{
    const dismiss=element('button','Dismiss local receipt');
    dismiss.type='button';
-   dismiss.onclick=()=>{
-    if(!confirm('Dismiss this local receipt? This does not undo any input or remove a message already saved in CC.'))return;
+   dismiss.onclick=async()=>{
+    if(!await confirmAction('Dismiss this local receipt? This does not undo any input or remove a message already saved in CC.', 'Dismiss receipt', 'Dismiss local receipt?'))return;
     this.readLocal();
     const before=this.local;
     this.local=before.filter(e=>e.id!==r.id);
@@ -245,7 +247,7 @@ export class AgentOutbox {
    if(!preview.count){this.bulkFeedback='No eligible messages or receipts.';return;}
    const local=this.local.length?` ${this.local.length} browser-only receipt(s) will be kept for individual review.`:'';
    const warning=action==='cancel'?`Cancel all ${preview.count} queued/blocked messages across ALL machines? Already submitting, submitted or uncertain input cannot be cancelled.`:`Archive all ${preview.count} eligible receipts across ALL machines and remove their stored message text? This includes ${preview.submitted} submitted and ${preview.uncertain} uncertain receipt(s). Archiving does not undo terminal input. Queued messages behind these receipts may proceed.`;
-   if(!confirm(`${warning} ${preview.skipped} ineligible record(s) will be left unchanged.${local}`)){this.bulkFeedback='Bulk action cancelled. Nothing was changed.';return;}
+   if(!await confirmAction(`${warning} ${preview.skipped} ineligible record(s) will be left unchanged.${local}`,action==='cancel'?'Cancel queued messages':'Archive receipts','Review bulk action',true)){this.bulkFeedback='Bulk action cancelled. Nothing was changed.';return;}
    this.bulkFeedback='Applying the reviewed batch…';this.update();
    const applied=await fetch('/api/v1/agents/outbox/bulk',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,expected:preview.expected}),signal:AbortSignal.timeout(15000)});const data=await applied.json();
    if(!applied.ok)throw Error(data.error||'Bulk action failed');
@@ -255,8 +257,8 @@ export class AgentOutbox {
   finally{this.bulkBusy=false;this.update();}
  }
  private async act(r:OutboxEntry,action:string,button:HTMLButtonElement){
-  if(action==='submit'&&!confirm('Submit this message to the terminal now? The CLI may queue or ignore input while busy. CC will keep the receipt; it will not retry uncertain input.'))return;
-  if(action==='archive'&&!confirm('Archive this receipt and remove its text from CC? This does not undo terminal input. Any queued messages behind it may proceed.'))return;
+  if(action==='submit'&&!await confirmAction('Submit this message to the terminal now? The CLI may queue or ignore input while busy. CC will keep the receipt; it will not retry uncertain input.', 'Submit now','Submit to terminal?'))return;
+  if(action==='archive'&&!await confirmAction('Archive this receipt and remove its text from CC? This does not undo terminal input. Any queued messages behind it may proceed.', 'Archive receipt','Archive message?',true))return;
   if(this.bulkBusy||this.activeActions.has(r.id))return;
   this.activeActions.add(r.id);this.actionErrors.delete(r.id);button.disabled=true;
   try{

@@ -1,3 +1,4 @@
+import {confirmAction} from './ui/dialog';
 import {dialogClose} from './dialog-close';
 import {importDrawing} from './whiteboard-import';
 import rough from 'roughjs';
@@ -302,7 +303,7 @@ if(editorDots){
 $('wb-clean').onchange=()=>{clean=$<HTMLInputElement>('wb-clean').checked;change(()=>{for(const s of items.filter(s=>selected.has(s.id)&&!itemLocked(s))){s.clean=clean;s.author='Human';}});};
 $('wb-undo').onclick=()=>history(true);$('wb-redo').onclick=()=>history(false);$('wb-delete').onclick=removeSelected;$('wb-duplicate').onclick=duplicate;$('wb-fit').onclick=fit;$('wb-zoom-in').onclick=()=>zoom(1.2);$('wb-zoom-out').onclick=()=>zoom(1/1.2);
 function seed(){color='ink';clean=false;const a=make('rectangle',40,90,190,95,'Human'),b=make('rectangle',350,90,205,95,'Whiteboard'),c=make('rectangle',675,90,190,95,'Rust backend'),d=make('rectangle',350,335,205,95,'Coordinator');b.color='accent';c.color='blue';d.color='magenta';const edge=(from:Item,to:Item)=>({...make('arrow',center(from).x,center(from).y,center(to).x-center(from).x,center(to).y-center(from).y),from:from.id,to:to.id,color:'accent'});const sticky=make('sticky',665,310,215,150,'Start with the idea.\nKeep the system simple.');sticky.color='yellow';items=[edge(a,b),edge(b,c),edge(d,b),a,b,c,d,sticky,make('text',135,220,180,55,'draw + discuss'),make('text',375,225,180,55,'read + sketch')];selected.clear();}
-$('wb-reset').onclick=()=>{if(!confirm('Replace this local sketch with the demo? You can undo this.'))return;change(seed);fit();};
+$('wb-reset').onclick=async()=>{if(!await confirmAction('Replace this local sketch with the demo? You can undo this.', 'Reset sketch','Replace sketch?'))return;change(seed);fit();};
 $('wb-agent-toggle').onclick=()=>{const section=$('wb-agent');section.hidden=!section.hidden;$('wb-agent-toggle').setAttribute('aria-expanded',String(!section.hidden));};
 $('wb-add-flow').onclick=()=>{change(()=>{const y=Math.max(0,...items.map(s=>s.y+Math.abs(s.h)))+110;const flow=['Describe the idea','Lay out the pieces','Discuss + refine'].map((text,i)=>({...make('rectangle',70+i*290,y,205,90,text,'Coordinator (demo)'),color:'magenta'}));const edges=flow.slice(0,-1).map((s,i)=>({...make('arrow',s.x+s.w,s.y+s.h/2,85,0,'','Coordinator (demo)'),from:s.id,to:flow[i+1].id,color:'magenta'}));items.push(...edges,...flow);selected=new Set(flow.map(s=>s.id));});fit();};
 function sceneJSON(){return JSON.stringify(sharedMode?{type:'cc-whiteboard',version:1,local_draft:true,scene:{...shared?.current,elements:items}}:{type:'cc-whiteboard-prototype',version:1,items},null,2);}

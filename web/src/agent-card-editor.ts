@@ -1,3 +1,5 @@
+import {confirmAction} from './ui/dialog';
+import {dialogShell,actionBar} from './ui/dialog';
 export type AgentCard={order_key?:string;revision:number;name:string;notes:string;color?:string;pinned?:boolean;chat_color?:boolean};
 export type CardTarget={acp?:string;host:string;connection_revision:string;session:string;window:string;pane:string;instance:string;label:string};
 const el=<K extends keyof HTMLElementTagNameMap>(tag:K,text='')=>{const n=document.createElement(tag);n.textContent=text;return n;};
@@ -11,9 +13,13 @@ export class AgentCardEditor {
   this.pinned.type='checkbox';this.pinned.setAttribute('aria-label','Pin agent card');const pinLabel=el('label','Pin to the top of matching agents');pinLabel.className='agent-card-pin-control';pinLabel.prepend(this.pinned);
   this.chatColor.type='checkbox';const chatColorLabel=el('label','Use card color in chat');chatColorLabel.className='agent-card-pin-control';chatColorLabel.prepend(this.chatColor);
   const form=el('form');form.onsubmit=e=>{e.preventDefault();void this.submit();};this.save.type='submit';this.save.className='primary';for(const b of [this.reload,this.cancel,this.automatic,this.resetColor])b.type='button';
-  const actions=el('div');actions.className='agent-card-actions';actions.append(this.save,this.reload,this.cancel);form.append(el('h2','Edit agent card'),el('p','Press Save card to apply your changes for this agent process. Leave the name blank to use the automatic title.'),n,this.automatic,colorLabel,chatColorLabel,pinLabel,notes,this.feedback,actions);this.dialog.append(form);document.body.append(this.dialog);
+  const body=el('div');
+  body.append(el('p','Leave the name blank to use the automatic title.'),n,this.automatic,colorLabel,chatColorLabel,pinLabel,notes,this.feedback);
+  this.save.classList.add('ui-primary');
+  dialogShell(this.dialog,'Edit agent card','form',form,body,actionBar(this.reload,this.cancel,this.save),()=>this.cancel.click());
+  document.body.append(this.dialog);
   this.name.oninput=this.notes.oninput=()=>{this.dirty=true;};this.chatColor.onchange=this.pinned.onchange=()=>{this.dirty=true;};this.color.oninput=this.color.onchange=()=>{this.chosenColor=this.color.value;this.colorValue.textContent=this.chosenColor;this.dirty=true;};this.resetColor.onclick=()=>{this.chosenColor='';this.color.value='#70e0b1';this.colorValue.textContent='Default';this.dirty=true;};
-  this.automatic.onclick=()=>{this.name.value='';this.dirty=true;this.name.focus();};this.cancel.onclick=()=>{if(!this.busy&&(!this.dirty||confirm('Discard unsaved card changes?'))){this.epoch++;this.dialog.close();}};this.reload.onclick=()=>{if(this.target&&(!this.dirty||confirm('Discard your draft and reload the saved card?')))void this.open(this.target);};this.dialog.addEventListener('cancel',e=>{if(this.busy||this.dirty&&!confirm('Discard unsaved card changes?'))e.preventDefault();else this.epoch++;});
+  this.automatic.onclick=()=>{this.name.value='';this.dirty=true;this.name.focus();};this.cancel.onclick=async()=>{if(!this.busy&&(!this.dirty||await confirmAction('Discard unsaved card changes?', 'Discard changes','Unsaved agent card',true))){this.epoch++;this.dialog.close();}};this.reload.onclick=async()=>{if(this.target&&(!this.dirty||await confirmAction('Discard your draft and reload the saved card?', 'Reload saved card','Discard changes?',true)))void this.open(this.target);};
  }
  private fields(disabled:boolean){for(const control of [this.save,this.name,this.notes,this.automatic,this.color,this.pinned,this.chatColor,this.resetColor])control.disabled=disabled;}
  private async request(target:CardTarget,body?:unknown):Promise<AgentCard>{const {host,label,...query}=target;const url=`/api/v1/hosts/${encodeURIComponent(host)}/agents/card`+(body===undefined?'?'+new URLSearchParams(query):'');const response=await fetch(url,{method:body===undefined?'GET':'PUT',headers:{...(body===undefined?{}:{'Content-Type':'application/json'})},body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(25000),cache:'no-store'});const value=await response.json();if(!response.ok)throw new Error(value.error||'Agent card could not be saved');return value;}

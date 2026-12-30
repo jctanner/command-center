@@ -1,3 +1,4 @@
+import {answerPrompt} from './ui-prompt';
 import { test, expect, type Page } from '@playwright/test';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync, symlinkSync, truncateSync } from 'node:fs';
 import { tmpdir, userInfo } from 'node:os';
@@ -67,8 +68,7 @@ test('projects deduplicate pane folders, retain pins, and allow arbitrary browsi
   expect(readFileSync(join(projectA, 'main.py'), 'utf8')).toContain('edited in Command Center');
   await project.getByRole('button', { name: `Pin project ${projectA}`, exact: true }).click();
   await expect(project.getByRole('button', { name: `Unpin project ${projectA}`, exact: true })).toBeVisible();
-  page.once('dialog', dialog => dialog.accept('My project'));
-  await project.getByRole('button', { name: `Rename project ${projectA}`, exact: true }).click();
+  await project.getByRole('button', { name: `Rename project ${projectA}`, exact: true }).click();await answerPrompt(page,'My project');
   await expect(project.locator('.project-label strong')).toHaveText('My project');
   expect(readFileSync(config, 'utf8')).toContain('name = "My project"');
   await browse(page, outside);
@@ -111,7 +111,7 @@ test('machine-qualified SSH tabs preserve drafts and enforce file and connection
   await expect(page.locator('#file-conflict-message')).toContainText('File changed on disk');
   expect(readFileSync(join(projectA, 'main.py'), 'utf8')).toBe('print("saved over SSH")\n');
   await page.locator('#review-disk').click(); await expect(page.getByLabel('Disk version', { exact: true })).toHaveValue('print("saved over SSH")\n');
-  page.once('dialog', dialog => dialog.accept()); await page.locator('#overwrite-file').click();
+   await page.locator('#overwrite-file').click();await answerPrompt(page,true);
   await expect(page.locator('#editor-status')).toHaveText('Saved · UTF-8');
   expect(readFileSync(join(projectA, 'main.py'), 'utf8')).toBe('local unsaved draft\n');
   await edit(page, 'retained when connection changes\n');
@@ -125,8 +125,7 @@ test('machine-qualified SSH tabs preserve drafts and enforce file and connection
   await expect(page.locator('#code-editor .cm-content')).toContainText('retained when connection changes');
   expect(readFileSync(join(projectA, 'main.py'), 'utf8')).toBe('local unsaved draft\n');
   expect((await edited.json()).hosts.find((h: { id: string }) => h.id === 'local').projects).toEqual(host.projects);
-  page.once('dialog', dialog => dialog.accept());
-  await page.getByRole('button', { name: `Close file Renamed local › ${join(projectA, 'main.py')}`, exact: true }).click();
+  await page.getByRole('button', { name: `Close file Renamed local › ${join(projectA, 'main.py')}`, exact: true }).click();await answerPrompt(page,true);
   // A token from one machine must never authorize a save through another ID.
   const data = await (await page.request.get(`${base}/api/v1/hosts/remote/file?path=${encodeURIComponent(join(projectA, 'main.py'))}`)).json();
   const currentHosts = await (await page.request.get(`${base}/api/v1/hosts`)).json();

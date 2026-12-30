@@ -1,3 +1,4 @@
+import {panel} from './ui/dialog';
 import type {CardTarget} from './agent-card-editor';
 type Receipt={python_venv?:string|null;id:string;state:string;note:string;provider:string;session:string;project:string;command:string[]};
 const el=<K extends keyof HTMLElementTagNameMap>(tag:K,text='')=>{const e=document.createElement(tag);e.textContent=text;return e;};
@@ -19,7 +20,9 @@ export class AgentRestarter {
    this.review.hidden=false;this.review.disabled=!this.model.value.trim();this.feedback.textContent='Review the command before restarting.';
   };
   this.model.onkeydown=event=>{if(event.key==='Enter'&&!event.isComposing){event.preventDefault();if(!this.review.hidden)this.review.click();}};
-  const actions=el('div');actions.className='agent-card-actions';actions.append(this.cancel,this.review,this.confirm,this.check,this.dismiss);this.dialog.append(this.heading,this.description,this.modelField,this.choices,this.command,this.feedback,actions);document.body.append(this.dialog);
+  this.confirm.classList.add('ui-danger');
+  panel(this.dialog,this.heading,[this.description,this.modelField,this.choices,this.command,this.feedback],this.cancel,[this.cancel,this.review,this.confirm,this.check,this.dismiss],'form');
+  document.body.append(this.dialog);
   this.cancel.onclick=()=>this.close();this.confirm.onclick=()=>void this.start();this.check.onclick=()=>void this.status(this.epoch,0);
   this.dismiss.onclick=()=>{if(this.target)localStorage.removeItem(this.key(this.target));this.close();};
   this.dialog.addEventListener('cancel',event=>{if(this.busy)event.preventDefault();else{clearTimeout(this.timer);this.epoch++;}});

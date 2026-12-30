@@ -1,3 +1,4 @@
+import {sourceSettings} from './ui/dialog';
 import type { Host } from './machines';
 import {SlackComposer} from './slack_composer';
 import {messageThreadGestures} from './slack_message_gestures';
@@ -89,9 +90,14 @@ export class SlackWorkspace {
   this.followedPane.className='slack-followed';this.followedPane.setAttribute('aria-label','Followed Slack threads');const followedHeading=el('div');followedHeading.className='slack-pane-heading';followedHeading.append(el('h2','Followed threads'),this.refreshFollowed,this.stopRefresh);this.refreshFollowed.onclick=()=>{void this.refreshThreads();};this.stopRefresh.onclick=()=>this.stopThreadRefresh();this.stopRefresh.hidden=true;this.followedFeedback.setAttribute('role','status');this.followedList.className='slack-followed-list';this.followedPane.append(followedHeading,el('p','Follow threads from their conversation. Follows and unread indicators are local to CC.'),this.followedFeedback,this.followedList);
   const sections=el('nav');sections.className='slack-sections';sections.setAttribute('aria-label','Slack views');const tabs=el('div');tabs.className='slack-view-tabs';tabs.append(this.inboxTab,channels,this.dmTab,this.threadsTab);sections.append(tabs,this.feedback);
   this.body.append(sidebar,main,this.followedPane,this.inbox.root,thread);this.root.append(tools,sections,this.body);this.renderFollowed();
-  this.dialog.className='slack-settings';this.dialog.setAttribute('aria-label','Slack source settings');const settingsForm=el('form');const hostLabel=el('label','Source machine');this.hostSelect.setAttribute('aria-label','Slack source machine');hostLabel.append(this.hostSelect);const projectLabel=el('label','Personal-assistant project directory');this.project.setAttribute('aria-label','Slack source project');this.project.required=true;this.project.placeholder='/absolute/path/to/personal_assistant';projectLabel.append(this.project);
+  this.hostSelect.setAttribute('aria-label','Slack source machine');
+  this.project.setAttribute('aria-label','Slack source project');
+  this.project.required=true;this.project.placeholder='/absolute/path/to/personal_assistant';
   const explanation=el('p','CC uses this project’s existing Slack client and credentials over the machine’s SSH connection. No credentials are copied here. Messages are sent only when you press Send, subject to this project’s Slack write permission.');
-  this.settingsFeedback.setAttribute('role','status');const closeSettings=el('button','Close');closeSettings.type='button';closeSettings.onclick=()=>this.dialog.close();this.save.type='submit';settingsForm.onsubmit=event=>{event.preventDefault();void this.saveSettings();};settingsForm.append(hostLabel,projectLabel,this.settingsFeedback,this.save,closeSettings);this.dialog.append(el('h2','Slack source'),explanation,settingsForm);document.body.append(this.dialog);
+  this.save.type='submit';
+  const settingsForm=sourceSettings(this.dialog,'Slack source settings',this.hostSelect,this.project,this.settingsFeedback,this.save,explanation,'Close');
+  settingsForm.onsubmit=event=>{event.preventDefault();void this.saveSettings()};
+  document.body.append(this.dialog);
   messageThreadGestures(this.history,()=>this.compactMessages.matches,article=>{const message=this.messages.find(m=>m.id===article.dataset.messageId);if(this.visible&&this.body.dataset.view==='messages'&&message)void this.openThread(message.channel,message.thread_ts||message.ts);});this.compactMessages.addEventListener('change',()=>{for(const article of this.history.querySelectorAll<HTMLElement>('article.slack-message'))article.tabIndex=this.compactMessages.matches?0:-1;});this.history.setAttribute('aria-description','Double-tap or hold a message to open its thread. With a keyboard, focus the message and press Enter.');
   this.threadHistory.addEventListener('scroll',()=>this.scheduleRead());this.history.addEventListener('scroll',()=>{this.remember();this.scheduleRead();});document.addEventListener('visibilitychange',()=>{if(document.hidden)clearTimeout(this.readTimer);else this.scheduleRead();});
   this.showEmpty();

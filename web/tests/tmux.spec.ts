@@ -1,3 +1,4 @@
+import {answerPrompt} from './ui-prompt';
 import { test, expect } from '@playwright/test';
 import { mkdtempSync, mkdirSync, existsSync, writeFileSync, readFileSync, symlinkSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -212,8 +213,7 @@ test('manage machines live across browsers without reconnecting unaffected termi
   await expect(peerDialog.locator('#machine-feedback')).toContainText('changed in another browser');
   await expect(peerDialog.getByLabel('Display name', { exact: true })).toHaveValue('Stale draft');
   expect(readFileSync(configFile, 'utf8')).toContain('Newest alias');
-  peer.once('dialog', d => d.accept());
-  await peerDialog.getByRole('button', { name: 'Done editing machines', exact: true }).click();
+  await peerDialog.getByRole('button', { name: 'Done editing machines', exact: true }).click();await answerPrompt(peer,true);
   expect(connections).toBe(0); expect(peerConnections).toBe(0);
 
   // Mutations require Origin, even for nonbrowser clients.

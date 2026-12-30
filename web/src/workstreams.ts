@@ -1,5 +1,6 @@
+import {confirmAction, notify} from './ui/dialog';
 import './workstreams.css';
-import {drawingUUID as uuid} from './whiteboard-sync';
+import {uuid} from './uuid';
 
 type Group={id:string;name:string;status:string;ticket:number|null;members:string[]};
 type Decision={id:string;ticket:number;question:string};
@@ -49,7 +50,7 @@ export class Workstreams {
  group(key:string){return this.data?.groups.find(g=>g.members.includes(key));}
  edit(key='',id=this.group(key)?.id){
   const original=this.data;
-  if(!original){void this.refresh();alert('Workstreams unavailable. Refresh the queue and try again.');return;}
+  if(!original){void this.refresh();void notify('Workstreams unavailable. Refresh the queue and try again.');return;}
   const dialog=el('dialog');dialog.className='ws-editor';dialog.setAttribute('aria-label','Workstreams');
   const pick=el('select');pick.setAttribute('aria-label','Choose workstream');
   pick.append(new Option('New workstream',''));
@@ -90,7 +91,7 @@ export class Workstreams {
    };
    if(current){
     const remove=el('button','Remove group');remove.type='button';
-    remove.onclick=()=>{if(confirm('Remove this group? All agents and tickets will stay unchanged.'))void persist(original.groups.filter(g=>g!==current));};
+    remove.onclick=async()=>{if(await confirmAction('Remove this group? All agents and tickets will stay unchanged.', 'Remove group','Remove group?',true))void persist(original.groups.filter(g=>g!==current));};
     controls.prepend(remove);
    }
    form.append(members,error,controls);
@@ -138,7 +139,7 @@ export class Workstreams {
    if(!k||g.members.includes(k))return;
    e.preventDefault();
    const groups=snapshot.groups.map(v=>({...v,members:v===g?[...v.members,k]:v.members.filter(key=>key!==k)}));
-   void this.save(snapshot,groups).catch(e=>alert(String(e)+' Check groups before trying again.'));
+   void this.save(snapshot,groups).catch(e=>void notify(String(e)+' Check groups before trying again.'));
   };
   if(expanded)section.append(...cards);
   return section;

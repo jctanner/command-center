@@ -188,7 +188,7 @@ for(const width of [1440,390]){
   await expect(rows.last()).toContainText('Paused fallback');
   await expect(rows.last().getByText('Run now…')).toHaveCount(0);
   await rows.last().getByText('Edit',{exact:true}).click();
-  const fallbackEditor=page.getByRole('dialog',{name:'Schedule editor'});
+  const fallbackEditor=page.getByRole('dialog',{name:'Edit schedule'});
   await expect(fallbackEditor.getByLabel('Enabled',{exact:false})).toBeDisabled();
   await expect(fallbackEditor.getByLabel('Machine')).toBeDisabled();
   await expect(fallbackEditor.getByLabel('Prompt for each new agent')).toHaveValue(fallback.prompt);

@@ -1,3 +1,4 @@
+import {confirmAction} from './ui/dialog';
 type Binding={key:string;name:string;host:string;pane:string;instance:string;conversation:string};
 type Target=Binding&{supported:boolean;transport:string;coordinator:boolean};
 type Snapshot={
@@ -164,8 +165,8 @@ export class CommandWakes {
    this.inbox.append(row);
   }
   if(s.pending.length){
-   const dismiss=button('Dismiss displayed items',()=>{
-    if(confirm('Mark these '+s.pending.length+' items reviewed without another wake? Already submitted prompts cannot be recalled.'))void this.change('dismiss',p.revision,{events:s.pending.map(v=>v.seq)});
+   const dismiss=button('Dismiss displayed items',async()=>{
+    if(await confirmAction('Mark these '+s.pending.length+' items reviewed without another wake? Already submitted prompts cannot be recalled.', 'Dismiss items','Mark reviewed?'))void this.change('dismiss',p.revision,{events:s.pending.map(v=>v.seq)});
    });
    this.inbox.append(dismiss,el('small','Review pending items before changing targets. Acknowledgements are independent of chat read status.'));
   }

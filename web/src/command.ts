@@ -422,7 +422,7 @@ export class CommandWorkspace {
   const choices=el('div','','cmd-options'),input=el('textarea'),actions=el('div','','cmd-actions');
   const draft=this.drafts.get(d.id);
   const save=button('Record answer',()=>this.save(d,{action:'answer',answer:input.value.trim()}));
-  save.className='cmd-primary';
+  save.className='cmd-primary ui-primary';
   input.placeholder='Choose an option or write your own answer…';input.setAttribute('aria-label','Your answer');
   input.value=draft?.revision===d.revision?draft.text:'';
   const update=()=>{
@@ -464,7 +464,7 @@ export class CommandWorkspace {
    more.append(el('summary','More'),...Array.from(actions.children).slice(1));
    actions.prepend(more);
    this.detail.append(choices,write);
-  }else this.detail.append(choices);
+  }else {actions.append(save);this.detail.append(choices);}
   this.detail.append(input,actions,el('small','Records your choice. Enabled wakes may prompt a review. No tool approval.'));
  }
  private async save(d:Decision,change:object){

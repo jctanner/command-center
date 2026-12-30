@@ -1,3 +1,4 @@
+import {answerPrompt} from './ui-prompt';
 import {test,expect} from '@playwright/test';
 import {mkdtempSync,mkdirSync,writeFileSync,copyFileSync,chmodSync,rmSync,readFileSync,existsSync} from 'node:fs';
 import {tmpdir} from 'node:os';import {join,resolve} from 'node:path';import {spawn,spawnSync,type ChildProcess} from 'node:child_process';import {createServer} from 'node:net';
@@ -85,8 +86,7 @@ for(const provider of ['claude','codex','goose'])for(const width of [1440,393])t
  await expect(clearHold).toBeVisible();
  await expect(submit).toBeDisabled();
  await expect(clearHold).toHaveAttribute('type','button');
- page.once('dialog',dialog=>dialog.accept());
- await clearHold.click();
+ await clearHold.click();await answerPrompt(page,true);
  await expect(submit).toBeEnabled();
  await expect(input).toHaveValue('keep this draft');
  expect(attempts).toBe(2);
